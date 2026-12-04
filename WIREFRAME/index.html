@@ -2377,7 +2377,11 @@
     @media(forced-colors:active) {
       select.select-control { appearance:auto; background-image:none; }
     }
-</style>
+    room-fixed-memo { display:block; min-width:0; }
+    room-fixed-memo:empty { display:none; }
+    .admin-fixed-memo, .maid-fixed-memo { background:var(--surface, white); border:1px solid var(--line); border-radius:14px; padding:16px; }
+    .fixed-memo-text { white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 0; }
+  </style>
 </head>
 <body>
   <a class="skip-link" href="#main-content">본문으로 건너뛰기</a>
@@ -3099,6 +3103,8 @@
         cleaning:initialCleaningState(),
         roomOperations:new Map()
       };}
+      const visibleRoomMemoReads=new Map(),pendingRoomMemoSaves=new Map();
+      let roomMemoEditor=null;
       function liveMode(){return LIVE_RUNTIME.mode==='live';}
       function liveRoleAllowed(...roles){return liveMode()&&state.remote.auth.status==='authenticated'&&!state.remote.auth.user?.mustChangePassword&&roles.includes(state.remote.auth.user?.role);}
       function liveReasonLabel(code){return ({ADMIN_ROOM_STATE_UPDATED:'관리자 운영 상태 변경',ADMIN_ROOM_STATE_RESOLVED:'관리자 현장 확인·해결',ADMIN_MASTER_DATA_UPDATED:'객실 기본정보 수정',ADMIN_MANUAL_CHECKOUT:'관리자 수동 체크아웃',ADMIN_OCCUPANCY_CORRECTION:'실제 점유 정정',ADMIN_DISPLAY_STATUS_OVERRIDE:'표시 상태 정정'})[code]||LIVE_ROOM_REASON_LABELS[code]||code;}
@@ -3920,6 +3926,7 @@
         const next={...session,user:safe,remember:!!remember};state.remote.auth={...state.remote.auth,status:'authenticated',user:safe,session:persistLiveSession(next,remember)||next,error:null,remember:!!remember,passwordMode:false};const pushProjection=readSafePushProjection(safe.profileId);if(pushProjection)state.remote.push={...state.remote.push,status:pushProjection.status==='active'?'active':'idle',subscription:pushProjection};state.role=safe.role;state.liveView=requestedLiveView(safe.role)||defaultLiveView(safe.role);applyLiveLocationRoute();syncLiveViewUrl();syncAuthState(state);scheduleLiveRefresh();return safe;
       }
       function clearLiveAuthSurface(){
+        visibleRoomMemoReads.clear();pendingRoomMemoSaves.clear();roomMemoEditor=null;
         liveConnectionReview=null;liveConnectionBusy=false;
         livePinTransfer=null;livePinExportBusy=false;
         LIVE_PHOTO_QUEUE.forEach(releaseLivePhotoJob);LIVE_PHOTO_QUEUE.length=0;LIVE_OFFLINE_COMPLETIONS.clear();
@@ -4991,6 +4998,7 @@
       syncScrollTopButton();
 
       function renderLiveSurface(){
+        if(roomMemoEditor&&!roomMemoEditorCurrent(roomMemoEditor))rawCloseModal();
         if(!liveMode()||!state.loggedIn||state.remote.auth.user?.mustChangePassword||state.remote.auth.passwordMode)return false;
         syncAuthState(state);const app=document.getElementById('app'),main=document.getElementById('main-content'),topbar=app?.querySelector('.topbar');
         if(!app||!main||!topbar||app.dataset.liveShellRole!==state.role)return false;
@@ -5001,6 +5009,8 @@
       }
 
       function render() {
+        if(roomMemoEditor&&!roomMemoEditorCurrent(roomMemoEditor))rawCloseModal();
+        if(!liveRoleAllowed('admin'))pendingRoomMemoSaves.clear();
         if(liveRoomExport?.operation&&liveRoomExport.operation.scope!==liveRoomExportScope())liveRoomExport.operation.cancelled=true;
         const verifyDurable=!liveMode(),durableRenderSameState=verifyDurable&&durableRenderStateRef===state,durableBefore=verifyDurable?durableLedgerFingerprint(state):'';
         syncAuthState(state);
@@ -5062,7 +5072,7 @@
       function historyIndex(entry=history.state) { return isWireframeHistory(entry)&&Number.isInteger(entry.index)?entry.index:0; }
       function cloneHistoryPayload(payload) { return payload==null?null:JSON.parse(JSON.stringify(payload)); }
       function isPinHistoryKind(kind) { return kind==='pin-editor'||kind==='pin-review'; }
-      function omitsModalHtml(kind) { return String(kind||'').startsWith('cleaning-')||isPinHistoryKind(kind)||kind==='reservation'||kind==='photo-viewer'||kind==='temporary-password'||kind==='room-recovery'; }
+      function omitsModalHtml(kind) { return String(kind||'').startsWith('cleaning-')||isPinHistoryKind(kind)||kind==='reservation'||kind==='photo-viewer'||kind==='temporary-password'||kind==='room-recovery'||kind==='room-fixed-memo'; }
       function safeModalHistoryPayload(kind,payload) {
         if(kind==='temporary-password'||String(kind||'').startsWith('cleaning-'))return null;
         if(isPinHistoryKind(kind))return payload?.room?{room:String(payload.room)}:null;
@@ -5228,7 +5238,7 @@
       }
       function rawCloseModal({restoreFocus=false,restoreScroll=true}={}) {
         const root=document.getElementById('modal-root'),wasPin=!!root?.querySelector('.pin-sheet'),trigger=modalTrigger;
-        liveRoomOperationsEditor=null;liveRoomExport=null;liveRatesEditor=null;liveReadyRecovery=null;
+        liveRoomOperationsEditor=null;liveRoomExport=null;liveRatesEditor=null;liveReadyRecovery=null;roomMemoEditor=null;
         if(root)root.innerHTML='';restoreModalViewport({restore:restoreScroll});setModalBackgroundLocked(false);
         if(restoreFocus)trigger?.focus?.({preventScroll:true});modalTrigger=null;if(wasPin){pinCardTrigger=null;activePinModalSessionId=null;}
       }
@@ -9613,6 +9623,145 @@
         const submission=attempt?cleaningCurrentSubmission(attempt.attemptId):null;
         return {assignment,attempt,submission};
       }
+      // A fixed memo belongs to a room. A maid reads it only while the current assignment detail is open.
+      function roomMemoPath(roomId){return '/v1/rooms/'+encodeURIComponent(roomId)+'/fixed-memo';}
+      function roomMemoValue(data,roomId){
+        const value=data?.fixedMemo;
+        if(!value||value.roomId!==roomId||!Number.isSafeInteger(value.version)||value.version<0||
+            !(value.memo===null||typeof value.memo==='string'&&value.memo.length<=500)||
+            !(value.updatedAt===null||typeof value.updatedAt==='string'&&Number.isFinite(Date.parse(value.updatedAt)))){
+          throw new ApiRequestError('invalid room memo',{status:502,code:'INVALID_RESPONSE'});
+        }
+        return value;
+      }
+      function roomMemoScope(element){
+        const {room,assignment,revision}=element.dataset;
+        if(!room||state.remote.auth.passwordMode||document.hidden)return null;
+        if(assignment){
+          if(!liveRoleAllowed('maid')||state.liveView!=='my'||!cleaningState().expandedMaidAssignments.has(assignment))return null;
+          const owner=state.remote.auth.user.profileId;
+          const current=cleaningState().assignments.find(row=>row.assignmentId===assignment);
+          if(!current||current.roomId!==room||current.maidProfileId!==owner||String(current.revision)!==revision||
+              !current.isCurrent||!current.notifiedAt||current.targetStatus==='cancelled')return null;
+        }else if(!liveRoleAllowed('admin')||liveRoomDetail?.id!==room)return null;
+        return [LIVE_RUNTIME.authGeneration,state.remote.auth.user.profileId,room,assignment||'admin',revision||''].join(':');
+      }
+      function roomMemoMarkup(roomId,assignment){
+        if(!roomId)return '';
+        const scope=assignment?' data-assignment="'+esc(assignment.assignmentId)+'" data-revision="'+esc(String(assignment.revision))+'"':'';
+        return '<room-fixed-memo data-room="'+esc(roomId)+'"'+scope+' class="'+(assignment?'maid-fixed-memo':'admin-fixed-memo')+'"></room-fixed-memo>';
+      }
+      class RoomFixedMemo extends HTMLElement {
+        connectedCallback(){void this.read();}
+        disconnectedCallback(){this.clear();}
+        clear(){
+          this.sequence=(this.sequence||0)+1;this.value=null;this.replaceChildren();
+          const read=this.readBinding;if(!read)return;
+          this.readBinding=null;read.users--;
+          // App renders replace DOM nodes even when the same detail stays open.
+          queueMicrotask(()=>{if(!read.users&&visibleRoomMemoReads.get(read.scope)===read)visibleRoomMemoReads.delete(read.scope);});
+        }
+        async read(fresh=false){
+          this.clear();
+          const scope=roomMemoScope(this);if(!scope||!this.isConnected)return;
+          const sequence=this.sequence,room=this.dataset.room;
+          this.innerHTML='<div class="section-head"><h3>객실 고정 메모</h3><div class="actions"></div></div><p class="fixed-memo-text" role="status"></p>';
+          const status=this.querySelector('p'),actions=this.querySelector('.actions');
+          status.textContent='불러오는 중…';
+          const active=()=>this.isConnected&&sequence===this.sequence&&scope===roomMemoScope(this);
+          const action=(label,run)=>{const b=document.createElement('button');b.type='button';b.className='btn btn-outline';b.textContent=label;b.addEventListener('click',()=>{if(active())run(b);});actions.append(b);};
+          try{
+            const model=this.dataset.assignment?cleaningState().assignments.find(row=>row.assignmentId===this.dataset.assignment):liveRoomDetail;
+            let read=visibleRoomMemoReads.get(scope);
+            if(fresh||!read||read.model!==model){
+              read={scope,model,users:0,promise:apiRequest(roomMemoPath(room))};
+              visibleRoomMemoReads.set(scope,read);
+            }
+            this.readBinding=read;read.users++;
+            const result=await read.promise;
+            if(!active())return;
+            this.value=roomMemoValue(result.data,room);
+            status.textContent=this.value.memo||'등록된 고정 메모가 없습니다.';
+            if(!this.dataset.assignment)action('수정',trigger=>openRoomMemoEditor(this,trigger));
+          }catch(error){
+            if(!active())return;
+            status.textContent=error.status===403?'이 객실의 고정 메모를 볼 권한이 없습니다.':apiErrorCopy(error,'고정 메모를 불러오지 못했습니다.');
+            action('다시 조회',()=>void this.read(true));
+          }
+        }
+      }
+      customElements.define('room-fixed-memo',RoomFixedMemo);
+      function refreshRoomMemoElements(roomId){
+        document.querySelectorAll('room-fixed-memo').forEach(element=>{if(element.dataset.room===roomId)void element.read(true);});
+      }
+      document.addEventListener('visibilitychange',()=>{
+        document.querySelectorAll('room-fixed-memo').forEach(element=>{if(document.hidden)element.clear();else void element.read(true);});
+      });
+      function openRoomMemoEditor(element,trigger){
+        const room=element.dataset.room;
+        if(!roomMemoScope(element)||element.dataset.assignment||!element.value)return;
+        const scope=roomMemoScope(element),pending=pendingRoomMemoSaves.get(scope);
+        if(pending?.sending){toast('고정 메모를 저장하고 있습니다.');return;}
+        const editor={room,scope,version:element.value.version,busy:false};
+        roomMemoEditor=editor;
+        showModal({title:'객실 고정 메모 수정',subtitle:esc(liveRoomDetail.roomNumber)+'호',trigger,historyKind:'room-fixed-memo',
+          body:'<div class="field"><label for="room-fixed-memo-input">객실 고정 메모</label><textarea id="room-fixed-memo-input" class="input-control" rows="4" maxlength="500" aria-describedby="room-fixed-memo-hint"></textarea><p id="room-fixed-memo-hint" class="meta">최대 500자 · 개인정보, 객실 비밀번호, 링크는 입력할 수 없습니다.</p></div><p id="room-fixed-memo-status" role="status" class="fixed-memo-text"></p>',
+          secondaryLabel:'비우기',secondaryAction:'room-fixed-memo-clear',confirmLabel:'저장',confirmAction:'room-fixed-memo-save'});
+        document.getElementById('room-fixed-memo-input').value=(pending?pending.body.memo:element.value.memo)||'';
+        syncRoomMemoEditor(editor,pending?'이전 저장 결과를 확인하지 못했습니다. 같은 내용으로 다시 시도해 주세요.':'');
+      }
+      function roomMemoEditorCurrent(editor){
+        return roomMemoEditor===editor&&liveRoleAllowed('admin')&&!state.remote.auth.passwordMode&&liveRoomDetail?.id===editor.room&&
+          editor.scope===[LIVE_RUNTIME.authGeneration,state.remote.auth.user.profileId,editor.room,'admin',''].join(':')&&document.getElementById('room-fixed-memo-input');
+      }
+      function syncRoomMemoEditor(editor,message){
+        const field=roomMemoEditorCurrent(editor);if(!field)return;
+        const pending=pendingRoomMemoSaves.get(editor.scope);
+        field.readOnly=editor.busy||!!pending||editor.version===null;
+        document.getElementById('room-fixed-memo-status').textContent=message;
+        const save=document.querySelector('[data-action="room-fixed-memo-save"]');
+        save.disabled=editor.busy;save.textContent=editor.version===null?'최신 메모 조회':pending?'같은 요청 다시 시도':'저장';
+        document.querySelector('[data-action="room-fixed-memo-clear"]').disabled=field.readOnly;
+      }
+      async function rebaseRoomMemoEditor(editor){
+        const {data}=await apiRequest(roomMemoPath(editor.room));
+        if(!roomMemoEditorCurrent(editor))return;
+        const latest=roomMemoValue(data,editor.room);editor.version=latest.version;
+        refreshRoomMemoElements(editor.room);
+        return '다른 변경이 있어 입력한 내용을 유지했습니다. 최신 메모를 확인한 뒤 다시 저장해 주세요.\n최신 메모: '+(latest.memo||'(비어 있음)');
+      }
+      async function saveRoomMemoEditor(){
+        const editor=roomMemoEditor;
+        if(!editor||editor.busy)return;
+        const field=roomMemoEditorCurrent(editor);if(!field||!field.reportValidity())return;
+        if(field.value.length>500){syncRoomMemoEditor(editor,'500자 이내로 입력해 주세요.');return;}
+        let message='',command;editor.busy=true;syncRoomMemoEditor(editor,'처리 중…');
+        try{
+          if(editor.version===null){message=await rebaseRoomMemoEditor(editor);return;}
+          command=pendingRoomMemoSaves.get(editor.scope)||{body:{memo:field.value.trim()||null,expectedVersion:editor.version},key:crypto.randomUUID()};
+          command.sending=true;pendingRoomMemoSaves.set(editor.scope,command);
+          const {data}=await apiRequest(roomMemoPath(editor.room),{method:'PUT',body:command.body,idempotencyKey:command.key});
+          const saved=roomMemoValue(data,editor.room);
+          if(saved.version<=command.body.expectedVersion||saved.memo!==command.body.memo)throw new ApiRequestError('invalid room memo receipt',{status:502,code:'INVALID_RESPONSE'});
+          if(pendingRoomMemoSaves.get(editor.scope)!==command)return;
+          pendingRoomMemoSaves.delete(editor.scope);
+          if(roomMemoEditorCurrent(editor)){closeModal();toast('객실 고정 메모를 저장했습니다.');}
+          refreshRoomMemoElements(editor.room);
+        }catch(error){
+          const definitive=error.status>=400&&error.status<500&&![408,425,429].includes(error.status);
+          if(definitive&&command&&pendingRoomMemoSaves.get(editor.scope)===command)pendingRoomMemoSaves.delete(editor.scope);
+          if(!roomMemoEditorCurrent(editor))return;
+          if(error.status===403||error.status===401){closeModal();refreshRoomMemoElements(editor.room);toast(apiErrorCopy(error),'error');return;}
+          if(error.status===409&&error.code==='STALE_VERSION'){
+            editor.version=null;
+            try{message=await rebaseRoomMemoEditor(editor);}
+            catch{message='메모가 변경됐습니다. 최신 메모를 다시 조회해 주세요.';}
+          }else message=editor.version===null?'최신 메모를 불러오지 못했습니다. 다시 조회해 주세요.':definitive?apiErrorCopy(error,'고정 메모를 저장하지 못했습니다.'):'저장 결과를 확인하지 못했습니다. 같은 요청으로 다시 시도해 주세요.';
+        }finally{
+          if(command)command.sending=false;
+          editor.busy=false;syncRoomMemoEditor(editor,message||'');
+        }
+      }
       function liveRoomTimeline(room){
         const record=state.remote.roomRecords.get(room.id),markup=renderLiveRemoteState(record||{status:'loading'},{label:'객실 사건',retryAction:'refresh-live-room-records'});if(markup)return markup;
         const labels={'room.master_data_changed':'객실 정보 변경','room.create_block':'운영 중지','room.release_block':'운영 재개','room.set_candle_count':'촛불 수량 변경','room.report_issue':'특이사항 등록','room.resolve_issue':'특이사항 해결','room.record_pin_sync':'PIN 상태 확인','room.pin_change_prepared':'PIN 변경 시작','room.pin_change_confirmed':'PIN 변경 완료','room.pin_mismatch_resolved':'PIN 불일치 해결',scheduled_check_in:'예정 체크인',manual_checkout:'수동 체크아웃',scheduled_checkout:'예정 체크아웃',occupancy_resumed:'점유 재개',occupancy_correction:'점유 정정'};
@@ -9625,6 +9774,7 @@
         const operations=[...state.remote.roomOperations.entries()].filter(([,item])=>item.roomId===room.id&&item.kind==='issue'),blocked=(room.reasonCodes||[]).includes('OPERATION_BLOCKED');
         return `${detailHeader(`${esc(room.roomNumber)}호`,`${esc(typeLabel)} · ${esc(room.elevatorZone||'미기재')} 엘리베이터`)}<div class="detail-grid"><div class="detail-stack">
           <section class="card card-pad" aria-labelledby="live-room-basics-${esc(room.id)}"><div class="section-head"><div><h3 id="live-room-basics-${esc(room.id)}">객실 기본정보</h3></div><button class="btn btn-outline" type="button" data-action="open-live-room-master-data" data-id="${esc(room.id)}">객실 정보 수정</button></div><div class="info-grid"><div class="info-item"><span>객실번호</span><strong>${esc(room.roomNumber)}호</strong></div><div class="info-item"><span>객실 타입</span><strong>${esc(typeLabel)}</strong></div><div class="info-item"><span>엘리베이터</span><strong>${esc(room.elevatorZone||'미기재')} 엘리베이터</strong></div><div class="info-item"><span>기본 청소요금</span><strong>${roomTypeCatalog?money(roomTypeCatalog.baseCleaningFee):'API 조회 필요'}</strong></div></div></section>
+          ${roomMemoMarkup(room.id)}
           <section class="card card-pad"><div class="room-card-head"><div><h3>${esc(room.roomNumber)}호 현재 상태</h3><p>예약 가능과 현재 입실 가능을 별도로 판단합니다.</p></div><div class="badge-row">${statusBadge(primary.label,primary.tone)}${roomAxisBadges(axes,primary)}</div></div><div class="time-band" aria-label="한 고객 예약의 체크인부터 체크아웃까지"><span>체크인 <strong>${esc(checkinDisplay)}</strong></span><span>→</span><span>체크아웃 <strong>${esc(checkoutDisplay)}</strong></span>${timing?.early?`<span class="special">${esc(reservationStatusText(timing,'checkin'))}</span>`:''}${timing?.late?`<span class="special">${esc(reservationStatusText(timing,'checkout'))}</span>`:''}</div><div class="status-band ${tone}"><div><strong>${esc(primary.label)}</strong><span>${esc(primary.key==='cleaning'?'청소·검수 미완료':primary.key==='occupied'?'예약 일정에 따라 투숙 중':primary.key==='ready'?'청소·검수 완료':'운영 상태 확인 필요')}</span></div>${statusBadge(allocationReady?'현재 입실 가능':'현재 입실 불가',allocationReady?'green':primary.key==='blocked'?'red':'neutral')}</div>${axes.arrivalAt?`<p>다음 입실 <strong>${esc(liveKstDateTimeLabel(axes.arrivalAt))}</strong>${axes.arrival?' · 입실 예정':''}</p>`:''}${renderLiveRoomPinManager(room)}</section>
           <section class="card card-pad"><div class="section-head"><h3>예약·입퇴실</h3><div class="actions">${reservationAction}</div></div><div class="info-grid"><div class="info-item"><span>예약 등록</span><strong>기간 지정 후 확인</strong></div><div class="info-item"><span>현재 입실</span><strong>${allocationReady?'가능':'불가'}</strong></div><div class="info-item"><span>체크인 일시</span><strong>${esc(checkinDisplay)}</strong></div><div class="info-item"><span>체크아웃 일시</span><strong>${esc(checkoutDisplay)}</strong></div><div class="info-item"><span>체크인 상태 · 16:00 기준</span><strong>${timing?esc(reservationStatusText(timing,'checkin')):reservation?'장기 투숙':'일정 없음'}</strong></div><div class="info-item"><span>체크아웃 상태 · 11:00 기준</span><strong>${timing?esc(reservationStatusText(timing,'checkout')):reservation?'종료일 미정':'일정 없음'}</strong></div></div>${allocationReady?'':`<p class="room-action-reason">현재 입실 준비 미완료 · ${esc(reasonText)}</p>`}<p class="audit-note" style="margin:10px 0 0">미래 예약 가능 여부는 선택한 기간의 서버 판정으로 확인합니다. 현재 입실 가능 여부는 청소·PIN 준비 상태와 별도입니다.</p></section>
           <section class="card card-pad"><div class="section-head"><div><h3>현재 투숙 상태</h3><p class="audit-note">예약에 저장된 체크인·체크아웃 일시를 기준으로 표시합니다.</p></div>${statusBadge(stayLabel,stayTone)}</div><div class="info-grid"><div class="info-item"><span>현재 상태</span><strong>${esc(stayLabel)}</strong></div><div class="info-item"><span>${stayLabel==='투숙 중'?'체크인':'다음 체크인'}</span><strong>${esc(checkinDisplay)}</strong></div><div class="info-item"><span>${stayLabel==='투숙 중'?'예정 체크아웃':'다음 체크아웃'}</span><strong>${esc(checkoutDisplay)}</strong></div></div><div class="notice notice-info" style="margin:12px 0 0"><div><strong>입실·퇴실은 예약 시각과 서버 상태를 함께 확인합니다.</strong><br>현재 점유와 다음 입실·현재 예약의 퇴실 일정을 각각 표시합니다. 시각이 잘못되면 예약 관리에서 수정하세요.</div></div><div class="job-actions" style="margin-top:12px">${reservationAction}</div></section>
@@ -10593,7 +10743,7 @@
       }
       function renderLiveMaidTaskShell(assignment,label,details){
         const scheduleBadges=liveAssignmentScheduleBadges(assignment),expanded=cleaningState().expandedMaidAssignments.has(assignment.assignmentId),bodyId='maid-room-task-'+assignment.assignmentId,status=statusBadge(label,label===CLEANING_STATUS_LABELS.approved?'green':label===CLEANING_STATUS_LABELS.rejected?'red':'blue');
-        return `<section class="maid-room-task ${expanded?'is-expanded':''}" data-maid-room-task="${esc(assignment.assignmentId)}"><button class="maid-room-task-toggle" type="button" data-action="cleaning-maid-room-toggle" data-id="${esc(assignment.assignmentId)}" aria-expanded="${expanded}" aria-controls="${esc(bodyId)}"><span class="maid-room-task-heading"><strong>${esc(assignment.roomNumber||'객실 정보 없음')}${assignment.roomNumber?'호':''}</strong><span class="maid-task-facts">${esc(liveCleaningKindLabel(assignment.cleaningKind))} · 베딩 수 ${esc(assignmentBeddingLabel(assignment))}</span><span>청소일 ${esc(liveAssignmentCleaningDate(assignment)||'API 미제공')}</span>${scheduleBadges?`<span class="maid-task-schedule-badges">${scheduleBadges}</span>`:''}</span><span class="maid-room-task-toggle-meta">${status}<span class="maid-room-task-toggle-state" data-collapse-label>${expanded?'접기':'펼치기'}</span><span class="maid-room-task-chevron" aria-hidden="true">${icon('chevronRight','icon-sm')}</span></span></button>${assignmentInstructionMarkup(assignment.instructionMemo)}<div class="maid-room-task-body" id="${esc(bodyId)}" ${expanded?'':'hidden'}>${details}</div></section>`;
+        return `<section class="maid-room-task ${expanded?'is-expanded':''}" data-maid-room-task="${esc(assignment.assignmentId)}"><button class="maid-room-task-toggle" type="button" data-action="cleaning-maid-room-toggle" data-id="${esc(assignment.assignmentId)}" aria-expanded="${expanded}" aria-controls="${esc(bodyId)}"><span class="maid-room-task-heading"><strong>${esc(assignment.roomNumber||'객실 정보 없음')}${assignment.roomNumber?'호':''}</strong><span class="maid-task-facts">${esc(liveCleaningKindLabel(assignment.cleaningKind))} · 베딩 수 ${esc(assignmentBeddingLabel(assignment))}</span><span>청소일 ${esc(liveAssignmentCleaningDate(assignment)||'API 미제공')}</span>${scheduleBadges?`<span class="maid-task-schedule-badges">${scheduleBadges}</span>`:''}</span><span class="maid-room-task-toggle-meta">${status}<span class="maid-room-task-toggle-state" data-collapse-label>${expanded?'접기':'펼치기'}</span><span class="maid-room-task-chevron" aria-hidden="true">${icon('chevronRight','icon-sm')}</span></span></button>${assignmentInstructionMarkup(assignment.instructionMemo)}<div class="maid-room-task-body" id="${esc(bodyId)}" ${expanded?'':'hidden'}>${expanded?roomMemoMarkup(assignment.roomId,assignment):''}${details}</div></section>`;
       }
       function renderAdminAssignment(assignment){
         const slice=cleaningState(),draft=!assignment.notifiedAt,current=assignment.isCurrent,disabled=slice.busy||slice.status!=='ready';
@@ -11592,6 +11742,7 @@
       const mutationActionLocks=new Set(),mutationActions=new Set(['complete-checkout-inspection','confirm-checkout-inspection','toggle-room-cleaning','confirm-room-cleaning-on','confirm-room-cleaning-off','save-reservation-v2','confirm-reservation-room-move','submit-cleaning-v2','confirm-approve-v2','confirm-reject-v2','confirm-toggle-payment','mark-payment-check','confirm-payment-open-v2','confirm-finish-payment']);
       ['live-availability-week','availability-week','current-availability-day','request-current-availability','decide-current-availability'].forEach(action=>rebuiltActions.add(action));
       ['recovery-list','recovery-room','recovery-select','recovery-refresh','recovery-apply','recovery-inspections','recovery-reservations','recovery-cleaning'].forEach(action=>rebuiltActions.add(action));
+      ['room-fixed-memo-clear','room-fixed-memo-save'].forEach(action=>rebuiltActions.add(action));
       ['live-rates-refresh','live-rates-review','live-rates-save','live-rates-edit'].forEach(action=>rebuiltActions.add(action));
       ['request-current-availability','decide-current-availability'].forEach(action=>mutationActions.add(action));
       const deprecatedStateActions=new Set(['retry-photo','field-complete','submit-cleaning','approve-inspection','reject-inspection','confirm-approve','confirm-reject','recover-candle','confirm-candle','save-reservation','show-pin','hide-pin','resolve-conflict','confirm-conflict','deactivate-maid','confirm-deactivate','start-payment','confirm-payment','finish-payment','payment-check','payment-open','rule-complaint','confirm-ruling','close-complaint','correct-complaint','publish-template','change-availability','confirm-off-active']);
@@ -11649,6 +11800,12 @@
           if(a==='live-rates-edit'&&!editor.uncertain){editor.request=null;editor.confirmed=false;renderLiveRates();}
           return;
         }
+        if(a==='room-fixed-memo-clear'){
+          const editor=roomMemoEditor,field=editor&&roomMemoEditorCurrent(editor);
+          if(field&&!field.readOnly){field.value='';field.focus();syncRoomMemoEditor(editor,'저장하면 고정 메모를 비웁니다.');}
+          return;
+        }
+        if(a==='room-fixed-memo-save'){void saveRoomMemoEditor();return;}
         if(a.startsWith('live-post-')){
           if(!cleaningActor()||el.disabled)return;
           if(a==='live-post-refresh')void loadLivePostOperations(id);

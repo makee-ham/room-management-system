@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Browser plugin not available. Synthetic API fixtures; no operational data or writes.
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
@@ -32,6 +33,8 @@ const browser=await chromium.launch({headless:true}),context=await browser.newCo
 page.setDefaultTimeout(7000);await page.clock.setFixedTime(new Date(now));
 page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(['warning','error'].includes(m.type())&&!/Service Worker registration blocked/.test(m.text()))errors.push(m.text());});
 await page.route('**/*',async route=>{
+  const fixedMemoFixture=emptyRoomFixedMemoFixture(route,api);if(fixedMemoFixture)return fixedMemoFixture;
+
  const req=route.request(),url=new URL(req.url());if(url.origin===origin){if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:source.replace(boot,hook)});if(url.pathname==='/runtime-config.json')return route.fulfill({json:{mode:'demo'}});return route.continue();}
  const path=url.pathname.replace('/functions/v1/api','');requests.push(path);
  if(req.method()==='GET'&&req.url().startsWith(api)){

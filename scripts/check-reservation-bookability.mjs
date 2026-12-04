@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // OpenAPI 0.5.1 browser regression for room primary status, optional guest-count bookability, reservation modal, and room moves.
 // Every API request is intercepted by local fixtures; production mutations are never executed.
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -42,6 +43,8 @@ await page.addInitScript(({rooms,roomTypes,reservations})=>{window.__QA_ROOMS=ro
 await page.route('**/favicon.ico',route=>route.fulfill({status:204,body:''}));
 await page.route('**/index.html*',route=>route.fulfill({status:200,contentType:'text/html',body:html}));
 await page.route(`${api}/**`,async route=>{
+  const fixedMemoFixture=emptyRoomFixedMemoFixture(route,api);if(fixedMemoFixture)return fixedMemoFixture;
+
   const request=route.request(),url=new URL(request.url()),path=url.pathname.replace('/functions/v1/api',''),method=request.method(),payload=request.postData()?JSON.parse(request.postData()):null,key=request.headers()['idempotency-key']||null;requests.push({path,method,payload,key,url:request.url()});
   const send=(value,status=200)=>{if(key)receipts.set(key,value);return json(route,value,status);};if(key&&receipts.has(key))return json(route,receipts.get(key),200,{'idempotency-replayed':'true'});
   if(method==='GET'&&path==='/v1/rooms')return json(route,{rooms});

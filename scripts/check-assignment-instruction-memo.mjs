@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Synthetic API only: no production accounts, tasks or notifications are changed.
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -25,6 +26,8 @@ const json=(route,data,status=200,headers={})=>route.fulfill({status,contentType
 await page.route('**/favicon.ico',r=>r.fulfill({status:204}));
 await page.route('**/index.html*',r=>r.fulfill({contentType:'text/html',body:html}));
 await page.route(api+'/**',async r=>{
+  const fixedMemoFixture=emptyRoomFixedMemoFixture(r,api);if(fixedMemoFixture)return fixedMemoFixture;
+
  const req=r.request(),url=new URL(req.url()),path=url.pathname.replace('/functions/v1/api',''),method=req.method(),body=req.postDataJSON(),key=req.headers()['idempotency-key'];
  requests.push({path,method,body,key});
  if(method==='POST'){
@@ -134,7 +137,7 @@ try{
  const saved=assignments.find(a=>a.isCurrent&&a.cleaningTargetId===targets[0]);saved.instructionMemo=memo;
  await setup('maid');assert.equal(await page.locator('[data-control="assignment-instruction"]').count(),0);assert((await page.locator('body').innerText()).includes(memo));assert(!(await page.locator('body').innerText()).includes('142호 요청 · 데모'));
  const mutations=requests.filter(r=>r.method==='POST').length;await page.evaluate(id=>__memoQA.save(id),targets[0]);assert.equal(requests.filter(r=>r.method==='POST').length,mutations);
- await page.locator('[data-action="cleaning-maid-room-toggle"][data-id="'+saved.assignmentId+'"]').click();await page.locator('[data-cleaning-assignment="'+saved.assignmentId+'"]').waitFor();assert((await page.locator('[data-cleaning-assignment="'+saved.assignmentId+'"]').innerText()).includes(memo));
+ await page.locator('[data-action="cleaning-maid-room-toggle"][data-id="'+saved.assignmentId+'"]').click();await page.locator('[data-cleaning-assignment="'+saved.assignmentId+'"]').waitFor();assert((await page.locator('[data-maid-room-task="'+saved.assignmentId+'"] .assignment-instruction').innerText()).includes(memo));
  for(const width of [360,390,768,1440]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);if([390,1440].includes(width))await page.screenshot({path:resolve(evidence,`assignment-memo-maid-${width}.png`)});}
  const leaks=await page.evaluate(memo=>[location.href,JSON.stringify(history.state),...Object.values(localStorage),...Object.values(sessionStorage)].some(v=>String(v).includes(memo)),memo);assert.equal(leaks,false);
  await setup();await field(0).fill('응답 누락 확인');omitMemo=true;await save(0).click();await settled();assert.equal(await page.evaluate(()=>__memoQA.get().error),'ASSIGNMENT_INSTRUCTION_UNCONFIRMED');assert.equal(await field(0).inputValue(),'응답 누락 확인');assert((await save(0).innerText()).includes('최신 메모 확인'));
