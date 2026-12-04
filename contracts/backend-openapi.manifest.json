@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "backendRepository": "https://github.com/wrongstory/room-management-system-backend",
-  "backendSourceCommit": "aa87c9713203ba50dcdb8823ce9585824b4183fb",
-  "backendSourceCommand": "backend PR #592 source export 2026-11-06; availability notifications pending production rollout",
+  "backendSourceCommit": "52a2c2d720516a53929cbca5fae30e532f9ceca8",
+  "backendSourceCommand": "backend v1.0.8 (PR #624) Edge openApiDocument export",
   "backendSourcePath": "supabase/functions/_shared/openapi.ts",
   "openapiVersion": "3.1.1",
   "apiVersion": "0.6.0",
-  "pathCount": 161,
-  "operationCount": 174,
-  "snapshotSha256": "83e60e1019a49c72b82c3ce719839c85c02442673b5cc7a32f4fd60ffddd208a",
+  "pathCount": 163,
+  "operationCount": 177,
+  "snapshotSha256": "53ccf696029e076353c578ba19f842b30faaeccd60136bf3b6f9ba9fae16bc68",
   "generatedWith": "openapi-typescript@7.13.0",
-  "generatedSha256": "5844190f0f0a6737b8cda413b3129213a1a2763d4089297ee238e80f6249405a"
+  "generatedSha256": "dc57a1edcca66a5d2788798a89e4ef502f30b9b45aea8f51bd3114878a6802a8"
 }

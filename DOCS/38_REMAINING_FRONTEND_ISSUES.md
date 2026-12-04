@@ -1,5 +1,11 @@
 # 남은 프런트 이슈와 운영 연결 상태
 
+## 2026-12-04 · #220 객실 PIN 불일치
+
+관리자 객실 목록에서 `mismatch`이면 기존 PIN을 가리고 보기·수정을 비활성화한다. 수정 중 최신 객실 조회나 명령에서 불일치가 드러나도 같은 상태로 전환한다. 최초 PIN 등록, 정상 객실 PIN 변경, 현재 배정·통보된 메이드의 배정 단위 조회는 각 권한 경로를 사용한다. 관리자 엑셀 내보내기는 계속 사용할 수 있다.
+
+Drive 가져오기는 꺼 둔다. 원문 없이 최신 버전을 확인하는 관리자 계약과, 시트에서 가져온 PIN을 실제 도어락에서 확인한 뒤 불일치를 해소하는 서버 명령이 필요하다. 현행 `ACTUAL_PIN_REENTRY`는 만료된 변경 요청을 요구하며 시트 가져오기는 이 요청을 만들지 않는다. 백엔드 #463에서 확인한 전용 시트 접근과 별개의 미해결 항목이다. [버전·복구 조건](https://github.com/wrongstory/room-management-system-backend/blob/main/supabase/migrations/20260912160731_room_encrypted_pin_domain.sql#L393) · [시트 가져오기 후 상태](https://github.com/wrongstory/room-management-system-backend/blob/main/supabase/migrations/20261013072848_room_pin_transfer.sql#L133)
+
 ## 2026-10-29 재점검
 
 GitHub 열린 이슈6개와 PR2개, 최근 병합PR30개 및 각 이슈의 최신 댓글을 다시 확인했다. 기준 dev `c0a6bea`, 운영 main `da6acc1`. 아래 10월22일 기록은 당시 상태이며 현재 판단은 이 절과 릴리스 PR의 실제 배포 검증을 우선한다.

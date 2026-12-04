@@ -24,6 +24,7 @@ async function fixture({old=false,gated=false,mode=''}={}){
     calls.push({path,cursor:url.searchParams.get('cursor'),date:url.searchParams.get('serviceDate')});started.get(path)?.();
     if(gated&&paths.includes(path)&&!url.searchParams.has('cursor'))await gates.get(path);
     const reply=(data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
+    if(path.endsWith('/force-recall'))return reply({candidate:null});
     if(path==='/v1/assignments')return reply({assignments:[{assignmentId:id(1),cleaningTargetId:id(2),roomId:id(3),roomNumber:'101',maidDisplayName:'데모 메이드',maidProfileId:id(5),serviceDate:url.searchParams.get('serviceDate'),revision:1,isCurrent:true,notifiedAt:date+'T00:00:00Z',availableFrom:date+'T02:00:00Z',dueAt:null}]});
     if(path==='/v1/assignment-change-requests'||path==='/v1/inspections'){
       if(mode===path||mode==='failed-load'&&path==='/v1/inspections')return reply({error:{code:'UPSTREAM_UNAVAILABLE'},requestId:'qa-read-only'},503);

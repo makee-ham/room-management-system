@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // All data and writes are intercepted fixtures, never operational records.
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
@@ -31,6 +32,8 @@ async function fixture(html,{delays=false}={}){
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{if(['warning','error'].includes(m.type())&&!m.text().startsWith('Failed to load resource:'))errors.push(m.text());});
   await page.route('**/*',async route=>{
+  const fixedMemoFixture=emptyRoomFixedMemoFixture(route,api);if(fixedMemoFixture)return fixedMemoFixture;
+
     const req=route.request(),url=new URL(req.url()),method=req.method();
     if(url.origin===origin){if(url.pathname==='/index.html')return route.fulfill({contentType:'text/html',body:html.replace('\n      void bootApplication();',boot+navigationHook)});return route.continue();}
     if(!req.url().startsWith(api+'/')){unexpected.push(url.origin);return route.abort();}

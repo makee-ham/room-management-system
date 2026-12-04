@@ -28,6 +28,13 @@ const boot=`window.__handoff={
  date:date=>{state.remote.operationalDate=date;state.selectedDate=date;},
  clean:()=>{rawCloseModal();state.liveView='cleaning';state.cleaningTab='progress';cleaningState().status='ready';render();},
  incidents:async()=>{const pending=loadLiveCheckoutIncidents();render();await pending;render();},
+ pinStatus:(status,projectionStatus=status)=>{
+   liveRoomById('${id(1)}').pinSyncStatus=status;
+   state.remote.roomProjection={date:liveKstIsoDate(),status:'ready',items:state.remote.rooms.items.map(room=>({...room,projectionMode:'LIVE',pinSyncStatus:room.id==='${id(1)}'?projectionStatus:room.pinSyncStatus}))};render();
+ },
+ assigned:assignment=>{cleaningState().assignments=[assignment];},
+ reveal:(assignmentId=null)=>revealLiveRoomPin('${id(1)}',assignmentId),
+ pinState:()=>({cached:liveRoomById('${id(1)}').pinSyncStatus,projection:state.remote.roomProjection?.items[0]?.pinSyncStatus,visible:!!livePinRevealSecret,scope:livePinRevealSecret?.assignmentId??null,version:livePinChangeContext?.expectedPinVersion}),
  refresh:refreshLiveActor,export:openLiveRoomExport,downloadPins:exportLiveRoomPins,pin:()=>openLivePinEditor('${id(1)}'),close:()=>rawCloseModal({restoreFocus:true}),
  midnight:refreshLiveOperationalDay,
  login:()=>loginWithApi('qa-only','qa-only',false),storedSession:()=>!!readStoredLiveSession()?.session,
@@ -44,12 +51,13 @@ const workbook=execFileSync(python,['-c',`import io,sys,openpyxl
 w=openpyxl.Workbook();s=w.active;s.title="시트 1"
 s["B2"]="객실";s["C2"]="비번";s["B3"]="211";s["C3"]="211-0012";s["B4"]="212";s["C4"]="212-001234"
 b=io.BytesIO();w.save(b);sys.stdout.buffer.write(b.getvalue())`]);
-const browser=await chromium.launch({headless:true});
+const browser=await chromium.launch({headless:true,executablePath:process.env.RMS_QA_CHROMIUM});
 const context=await browser.newContext({viewport:{width:390,height:900},timezoneId:'America/Los_Angeles',serviceWorkers:'block',acceptDownloads:true});
 const page=await context.newPage(),calls=[],errors=[],unexpected=[];
 page.setDefaultTimeout(8000);
 const gate={bookable:false,previewDelay:0,incidents:'empty',incidentDelay:0,auth503:false,pinPreview:'valid',pinApply:'success',longStay:false,assignmentDelay:0,exportMode:'valid',exportDelay:0};
 let downloadCount=0;page.on('download',()=>downloadCount++);
+Object.assign(gate,{roomPinStatus:'verified',pinConflict:false,prepareConflict:false,pinVersion:2});
 const time='2026-10-13T10:00:00+09:00';
 await page.clock.install({time:new Date(time)});await page.clock.setFixedTime(new Date(time));
 page.on('pageerror',e=>errors.push(e.message));
@@ -67,9 +75,10 @@ await page.route('**/*',async route=>{
  if(path==='/v1/rooms')return json(route,{rooms:rooms.map(r=>({...r,...(url.searchParams.has('serviceDate')?{serviceDate:url.searchParams.get('serviceDate'),projectionMode:'LIVE'}:{})}))});
  if(path==='/v1/room-types')return json(route,{items:[{id:id(3),code:'standard',baseOccupancy:2,maxOccupancy:4,active:true}]});
  if(path==='/v1/reservations')return json(route,{reservations:[]});
- if(path==='/v1/rooms/'+id(1))return json(route,{room:{...room,reservationPhase:gate.longStay?'current':'none',displayReservationId:gate.longStay?id(30):null}});
+ if(path==='/v1/rooms/'+id(1))return json(route,{room:{...room,pinSyncStatus:gate.roomPinStatus,reservationPhase:gate.longStay?'current':'none',displayReservationId:gate.longStay?id(30):null}});
  if(path==='/v1/reservations/'+id(30))return json(route,{reservation:{id:id(30),roomId:id(1),status:'active',reservationType:'long_stay'}});
- if(path.endsWith('/pin/reveal'))return json(route,{pin:{roomId:id(1),credential:'211-001234',pinVersion:2,clearAfterSeconds:30,expiresAt:'2026-10-13T10:00:30+09:00'}});
+ if(path.endsWith('/pin/reveal')&&gate.pinConflict||path.endsWith('/pin-changes/prepare')&&gate.prepareConflict)return json(route,{error:{code:'ROOM_PIN_MISMATCH_UNRESOLVED'}},409);
+ if(path.endsWith('/pin/reveal'))return json(route,{pin:{roomId:id(1),credential:'211-001234',pinVersion:gate.pinVersion,clearAfterSeconds:30,expiresAt:'2026-10-13T10:00:30+09:00'}});
  if(path.endsWith('/pin-changes/prepare'))return json(route,{change:{leaseId:id(40),currentPinVersion:2,proposedPinVersion:3,expiresAt:'2026-10-13T10:05:00+09:00'}},201);
  if(path==='/v1/checkout-incidents'){
    const mode=gate.incidents;await wait(gate.incidentDelay);
@@ -123,9 +132,79 @@ async function responsive(name){
  }
  await page.setViewportSize({width:390,height:900});
 }
+async function checkPinMismatch(){
+ const row=page.locator('[data-pin-room="'+id(1)+'"]');
+ const show=row.getByRole('button',{name:'보기',exact:true});
+ const edit=row.getByRole('button',{name:'수정',exact:true});
+ const status=(cached,projection=cached)=>page.evaluate(([a,b])=>__handoff.pinStatus(a,b),[cached,projection]);
+ const pinState=()=>page.evaluate(()=>__handoff.pinState());
+ const pinPaths=since=>calls.slice(since).filter(call=>call.path.startsWith('/v1/rooms/')||call.path.startsWith('/v1/reservations/')).map(call=>call.path);
+ const detail='/v1/rooms/'+id(1),reveal=detail+'/pin/reveal';
+ renderedSource=execFileSync('git',['show','35d4d3f:WIREFRAME/index.html'],{encoding:'utf8',maxBuffer:4e6});
+ await page.goto(origin+'/index.html');await setup('admin',false,true);await status('mismatch');
+ const card=page.locator('[data-live-room="211"]');
+ for(const width of [390,1440]){
+   await page.setViewportSize({width,height:900});
+   await card.screenshot({path:'WIREFRAME/QA/screenshots/pin-mismatch-admin-before-'+width+'.png'});
+ }
+ renderedSource=source;await page.goto(origin+'/index.html');
+ await setup('admin',false,true);await status('mismatch');
+ for(const width of [360,390,768,1440]){
+   await page.setViewportSize({width,height:900});await row.scrollIntoViewIfNeeded();
+   assert.ok(await show.isDisabled()&&await edit.isDisabled());
+   assert.match(await row.textContent(),/도어락 확인 필요/);
+   assert.equal(await row.locator('strong').textContent(),'••••');
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   const bounds=await row.boundingBox();
+   for(const action of [show,edit]){
+     const box=await action.boundingBox();assert.ok(box.height>=44&&box.width>=44);
+     assert.ok(box.x>=bounds.x-1&&box.x+box.width<=bounds.x+bounds.width+1,'PIN action inside the row');
+   }
+   if(width===390||width===1440)await card.screenshot({path:'WIREFRAME/QA/screenshots/pin-mismatch-admin-'+width+'.png'});
+ }
+ let n=calls.length;
+ await page.evaluate(async()=>{await __handoff.reveal();await __handoff.pin();});
+ assert.deepEqual(pinPaths(n),[]);
+ await status('verified','mismatch');
+ await page.evaluate(async()=>{await __handoff.reveal();await __handoff.pin();});
+ assert.deepEqual(pinPaths(n),[]);
+ await status('verified');await show.click();await row.getByRole('button',{name:'숨기기'}).waitFor();
+ n=calls.length;gate.roomPinStatus='mismatch';gate.longStay=true;await edit.click();
+ await page.waitForFunction(()=>__handoff.pinState().cached==='mismatch');
+ assert.deepEqual(pinPaths(n),[detail]);assert.deepEqual(await pinState(),{cached:'mismatch',projection:'mismatch',visible:false,scope:null,version:undefined});
+ assert.equal(await page.locator('#live-room-pin-edit-form').count(),0);
+ await status('verified');gate.roomPinStatus='verified';gate.longStay=false;gate.pinConflict=true;
+ n=calls.length;await show.press('Enter');await page.waitForFunction(()=>__handoff.pinState().cached==='mismatch');assert.deepEqual(pinPaths(n),[reveal]);
+ await status('verified');n=calls.length;await page.evaluate(()=>__handoff.pin());
+ assert.deepEqual(pinPaths(n),[detail,reveal]);assert.ok(await edit.isDisabled());gate.pinConflict=false;
+ await status('verified');gate.pinVersion=null;
+ await page.evaluate(()=>__handoff.pin());assert.equal(await page.locator('#live-room-pin-edit-form').count(),0);
+ gate.pinVersion=2;await status('unconfigured');gate.roomPinStatus='unconfigured';
+ n=calls.length;await edit.press('Enter');await page.locator('#live-room-pin-edit-form').waitFor();assert.deepEqual(pinPaths(n),[detail]);assert.equal((await pinState()).version,0);
+ await page.keyboard.press('Escape');await page.locator('#live-room-pin-edit-form').waitFor({state:'hidden'});
+ await status('verified');gate.roomPinStatus='verified';await page.evaluate(()=>__handoff.pin());
+ await page.locator('#live-room-pin-digits').fill('0012');gate.prepareConflict=true;
+ await page.locator('[data-action="live-pin-prepare"]').click();await page.locator('#live-room-pin-edit-form').waitFor({state:'hidden'});
+ assert.equal((await pinState()).cached,'mismatch');assert.ok(await edit.isDisabled());gate.prepareConflict=false;
+ await setup('maid',false,true);await status('mismatch');
+ await page.evaluate(a=>__handoff.assigned(a),assignment('2026-10-13'));
+ n=calls.length;await page.evaluate(()=>__handoff.reveal('other'));assert.deepEqual(pinPaths(n),[]);
+ await page.evaluate(a=>__handoff.reveal(a),id(10));assert.deepEqual(pinPaths(n),[reveal]);
+ assert.deepEqual(calls.at(-1).body,{assignmentId:id(10)});assert.equal((await pinState()).scope,id(10));
+ const persisted=await page.evaluate(()=>JSON.stringify([{...localStorage},{...sessionStorage},history.state,location.href]));
+ assert.ok(!persisted.includes('211-001234'));
+ await setup('admin',false,true);assert.equal((await pinState()).visible,false);
+ await page.evaluate(()=>__handoff.export());
+ assert.ok(await page.getByRole('button',{name:'내보내기 · 앱 → 엑셀'}).isEnabled());
+ assert.ok(await page.getByRole('button',{name:'쓰기 · Drive → 앱'}).isDisabled());
+ assert.match(await page.locator('#pin-import-unavailable').textContent(),/도어락 PIN 불일치 복구/);await page.evaluate(()=>__handoff.close());
+ console.log('[ok] admin mismatch/late conflicts, masked values, initial PIN, assigned maid scoped reveal, Drive gate');
+}
 try{
  await mkdir('WIREFRAME/QA/screenshots',{recursive:true});
  await page.goto(origin+'/index.html');assert.match(await page.title(),/CASTLE|캐슬/i);
+ await checkPinMismatch();
+ if(!process.argv.includes('--pin-mismatch-only')){
  for(const clock of ['2026-10-13T10:00:00+09:00','2026-10-13T17:10:00+09:00']){
    await page.clock.setFixedTime(new Date(clock));await setup();await page.evaluate(()=>__handoff.create());
    assert.equal(await page.locator('#live-reservation-checkin').inputValue(),'2026-10-13T16:00');
@@ -249,6 +328,7 @@ assert s["C3"].data_type=="s" and s["C4"].data_type=="s"`,await download.path()]
  assert.deepEqual(await destinations(),currentDestinations,'original export buttons retain their labels and purposes');
  for(const width of [390,1440]){await page.setViewportSize({width,height:900});await page.screenshot({path:'WIREFRAME/QA/screenshots/backend-handoff-pin-export-before-'+width+'.png'});}
  console.log('[ok] same-role baseline export dialog comparison; original CSV/XLSX/Drive-update destinations retained');
+ }
  assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
  console.log('PASS: Browser plugin not available; intercepted Playwright Chromium '+await browser.version()+', 360/390/768/1440px, America/Los_Angeles timezone.');
 }finally{await browser.close();}

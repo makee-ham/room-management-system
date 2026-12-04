@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Browser plugin not available. Synthetic API fixtures; no operational data or writes.
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
@@ -17,7 +18,7 @@ const rooms=[
  {roomNumber:'629',reservationPhase:'upcoming',allocationReady:false,cleaningRequired:true,primaryDisplayStatus:'ARRIVAL_PENDING',displayReservationId:'next-629',displayCheckInAt:date+'T16:00:00+09:00',displayCheckOutAt:'2026-11-01T11:00:00+09:00',nextReservationId:'next-629',nextCheckInAt:date+'T16:00:00+09:00'},
  {roomNumber:'117'},
  {roomNumber:'762',occupied:true,reservationPhase:'current',allocationReady:false,primaryDisplayStatus:'OCCUPIED',displayReservationId:'long-762',displayCheckInAt:'2026-10-01T16:00:00+09:00'}
-].map(r=>({...base,...(r.occupied?{pinSyncStatus:'unconfigured',readinessReasonCodes:['PIN_UNCONFIGURED']}:{}),id:'room-'+r.roomNumber,...r}));
+].map(r=>({...base,arrival:{status:r.occupied?'CHECKED_IN':r.displayReservationId?'SCHEDULED':'NONE',checkInReady:null,reasonCodes:null,actualCheckInAt:r.occupied?r.displayCheckInAt:null,recordedAt:null},...(r.occupied?{pinSyncStatus:'unconfigured',readinessReasonCodes:['PIN_UNCONFIGURED']}:{}),id:'room-'+r.roomNumber,...r}));
 const target=(no,status,extra={})=>({roomId:'room-'+no,cleaningTargetId:'target-'+no,serviceDate:date,effectiveServiceDate:date,cleaningKind:'checkout',targetStatus:status,revision:1,isCurrent:true,endedAt:null,availableFrom:date+'T11:00:00+09:00',...extra});
 let cards=[target('350','inspection_pending'),target('516','in_progress',{cleaningKind:'stayover'}),target('629','upload_pending')];
 let unassigned=[target('211','unassigned')],serverRooms=rooms,failWorkflow=false,delay=0;
@@ -28,15 +29,17 @@ const hook=`window.__axesQA={setup:rooms=>{
  for(const key of ['rooms','accounts','roomTypes','reservations','notifications','availability','complaints','payroll','cleaningHistory'])Object.assign(state.remote[key],{status:'ready',lastSuccessAt:new Date().toISOString()});
  state.remote.rooms.items=rooms;state.remote.roomProjection={date:'${date}',status:'ready',items:rooms,lastSuccessAt:new Date().toISOString()};Object.assign(state.remote.homeAssignments,{date:'2026-11-01',status:'ready',items:[]});cleaningState().status='ready';syncAuthState(state);rawCloseModal();render();
  },home:()=>{state.liveView='today';render();},snapshot:()=>({date:state.remote.roomProjection?.date,filter:state.remote.rooms.filter,view:state.liveView}),
- ${before?'':`refresh:()=>loadLiveRoomProjection(),axes:liveRoomAxes,workflow:roomWorkflowFromRecords,primary:liveRoomPrimary,match:liveRoomMatchesFilter,normalize:normalizeRoomFilter,summary:roomAxisSummary,
+ ${before?'':`refresh:()=>loadLiveRoomProjection(),axes:liveRoomAxes,nightDate:liveQuickNightDate,workflow:roomWorkflowFromRecords,primary:liveRoomPrimary,match:liveRoomMatchesFilter,normalize:normalizeRoomFilter,summary:roomAxisSummary,
  replace:rooms=>{state.remote.roomProjection.items=rooms;render();},date:date=>{state.remote.operationalDate=date;state.selectedDate=date;return loadLiveRoomProjection();},logout:()=>{LIVE_RUNTIME.authGeneration++;state.remote=initialRemoteState();render();},state:()=>state.remote.roomProjection,
  demoStages:()=>{const saved=state,room=ROOMS.find(r=>r.no==='211'),occupancy=room.occupancy,request=room.stayoverRequest;state=structuredClone(state);state.selectedDate='2026-08-15';state.time='10:00';state.reservations=[];state.manualAssignmentTargets=[];state.manualCleaningRequests={};state.cleaningTargets={};state.assignments={};state.cleaningSubmissions={};state.cleaningAttempts={qa:{id:'qa',room:'211',status:'upload',workDate:'2026-08-15',kind:'추가 청소'}};state.currentAttemptByRoom={'211':'qa'};room.occupancy='occupied';room.stayoverRequest=null;try{const result=[];for(const [job,status]of [['upload','upload'],['inspection','submitted'],['reclean','rejected'],['approved','approved']]){state.jobs['211']=job;state.cleaningAttempts.qa.status=status;result.push(demoRoomAxes('211'));}return result;}finally{state=saved;room.occupancy=occupancy;room.stayoverRequest=request;}},
  editor:room=>liveRoomEditorOptions({room,record:{blocks:[],issues:[]},category:'MAINTENANCE',description:''}).body,`}
  };`;
-const browser=await chromium.launch({headless:true}),context=await browser.newContext({viewport:{width:390,height:900},timezoneId:'America/New_York',serviceWorkers:'block',reducedMotion:'reduce'}),page=await context.newPage(),errors=[],unexpected=[],requests=[];
+const browser=await chromium.launch({headless:true,executablePath:process.env.RMS_QA_CHROMIUM_EXECUTABLE}),context=await browser.newContext({viewport:{width:390,height:900},timezoneId:'America/New_York',serviceWorkers:'block',reducedMotion:'reduce'}),page=await context.newPage(),errors=[],unexpected=[],requests=[];
 page.setDefaultTimeout(7000);await page.clock.setFixedTime(new Date(now));
 page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(['warning','error'].includes(m.type())&&!/Service Worker registration blocked|Failed to load resource.*503/.test(m.text()))errors.push(m.text());});
 await page.route('**/*',async route=>{
+  const fixedMemoFixture=emptyRoomFixedMemoFixture(route,api);if(fixedMemoFixture)return fixedMemoFixture;
+
  const req=route.request(),url=new URL(req.url());if(url.origin===origin){if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:source.replace(boot,hook)});if(url.pathname==='/runtime-config.json')return route.fulfill({json:{mode:'demo'}});return route.continue();}
  const path=url.pathname.replace('/functions/v1/api',''),day=url.searchParams.get('serviceDate')||date;requests.push(path);
  if(req.method()==='GET'&&req.url().startsWith(api)){
@@ -87,6 +90,30 @@ try{
    await page.locator('[data-action="filter-rooms"][data-filter="cleaning"]').click();assert.deepEqual(await shown(),['211','350','516','629']);
   }
   console.log('[ok] Independent counts/filters overlap; 4 widths, destinations, keyboard/focus/modal/Back, 44px/accessibility/overflow');
+  const pending={...rooms[0],occupied:true,nextCheckInAt:null,nextReservationId:null,displayCheckOutAt:'2026-11-01T11:00:00+09:00',roomWorkflow:{incomplete:false,stages:[]},allocationReady:true,pinSyncStatus:'verified',readinessReasonCodes:[],arrival:{status:'CHECKIN_PENDING',checkInReady:false,reasonCodes:['CLEANING_REQUIRED'],actualCheckInAt:null,recordedAt:now}};
+  const move={...pending,roomNumber:'351',id:'room-351',reservationPhase:'upcoming',displayCheckInAt:'2026-11-01T16:00:00+09:00',displayCheckOutAt:'2026-11-02T11:00:00+09:00',arrival:{status:'ROOM_MOVE_PENDING',checkInReady:null,reasonCodes:null,actualCheckInAt:now,recordedAt:now}};
+  await page.evaluate(rooms=>__axesQA.setup(rooms),[pending,move]);
+  assert.match(await card('211').innerText(),/입실 대기/);assert.match(await card('211').innerText(),/입실 준비 승인 필요/);
+  assert.doesNotMatch(await card('211').innerText(),/입실 가능|투숙 중/);
+  assert.match(await card('351').innerText(),/객실 이동 예정/);assert.doesNotMatch(await card('351').innerText(),/투숙 중/);
+  for(const width of [360,390,768,1440]){
+    await page.setViewportSize({width,height:900});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    if(width===390){await card('211').scrollIntoViewIfNeeded();await page.screenshot({path:output+'/late-reservation-arrival-390.png'});}
+  }
+  for(const projectionMode of ['PAST','FUTURE','LIVE']){
+    const legacy={...pending,projectionMode,arrival:projectionMode==='LIVE'?undefined:null};
+    const axes=await page.evaluate(room=>__axesQA.axes(room),legacy);
+    assert.equal(axes.occupied,null);assert.equal(axes.ready,null);
+  }
+  const kstDays=await page.evaluate(()=>['2026-10-30T14:59:59Z','2026-10-30T15:00:00Z','2026-10-31T00:00:00+09:00'].map(__axesQA.nightDate));
+  assert.deepEqual(kstDays,['2026-10-30','2026-10-31','2026-10-31']);
+  const readyPending={...pending,allocationReady:false,arrival:{...pending.arrival,checkInReady:true,reasonCodes:[]}};
+  assert.equal(await page.evaluate(room=>__axesQA.axes(room).ready,readyPending),true);
+  assert.equal(await page.evaluate(room=>__axesQA.primary(room).label,readyPending),'입실 대기');
+  const actual=await page.evaluate(room=>__axesQA.axes(room),{...pending,occupied:false,arrival:{status:'CHECKED_IN',actualCheckInAt:now}});
+  assert.equal(actual.occupied,true);
+  await setup();
   const occupiedPinRoom={...rooms[0],nextReservationId:null,nextCheckInAt:null,roomWorkflow:{incomplete:true,stages:['퇴실 대기']}};
   for(const no of ['332','211','455']){
    const room={...occupiedPinRoom,id:'regression-'+no,roomNumber:no,displayCheckOutAt:(no==='332'?'2026-11-03':date)+'T11:00:00+09:00',roomWorkflow:{incomplete:no!=='332',stages:no==='332'?[]:['퇴실 대기']}};
@@ -98,7 +125,7 @@ try{
    assert.equal(result.blocked,true,code);assert.equal(result.blockReasons.length,1,code);assert.equal(result.ready,false,code);
   }
   for(const occupied of [false,null]){
-   const result=await page.evaluate(room=>__axesQA.axes(room),{...occupiedPinRoom,occupied});assert.equal(result.blocked,true);assert.equal(result.ready,false);
+   const result=await page.evaluate(room=>__axesQA.axes(room),{...occupiedPinRoom,occupied,arrival:occupied===false?{status:'NONE'}:null});assert.equal(result.blocked,true);assert.equal(result.ready,false);
   }
   assert.equal(await page.evaluate(room=>__axesQA.axes(room).blocked,{...occupiedPinRoom,allocationBlocked:true}),true,'server operation block remains authoritative');
   assert.equal(await page.evaluate(room=>__axesQA.axes(room).blocked,{...occupiedPinRoom,allocationBlocked:undefined,readinessReasonCodes:undefined}),null,'missing readiness remains unknown');
