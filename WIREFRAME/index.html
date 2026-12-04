@@ -3078,6 +3078,7 @@
       const LIVE_RESERVATION_DETAIL_CACHE_MS=30000;
       const LIVE_LOAD_PROMISES=new Map();
       let uncertainLiveMutation=null;
+      let pendingPasswordChange=null;
       let volatileAuthSession=null;
 
       function initialRemoteState(){return {
@@ -3611,7 +3612,50 @@
           throw error;
         }
       }
+      const PASSWORD_CHANGE_HELP={
+        PASSWORD_CHANGE_IN_PROGRESS:'비밀번호 변경을 처리하고 있습니다. 잠시 후 같은 요청의 결과를 확인해 주세요.',
+        PASSWORD_CHANGE_RECEIPT_FAILED:'서버에서 변경 요청 기록을 확인하지 못했습니다. 같은 요청의 결과를 다시 확인해 주세요.',
+        PASSWORD_STATE_UPDATE_FAILED:'서버에서 비밀번호 변경 결과를 확인하지 못했습니다. 같은 요청의 결과를 다시 확인해 주세요.',
+        PASSWORD_STATE_INCONSISTENT:'비밀번호 상태를 운영 담당자가 확인해야 합니다. 문의 번호를 알려 주세요.',
+        PASSWORD_CHANGE_SESSION_MISMATCH:'처음 변경을 요청한 세션과 다릅니다. 운영 담당자에게 문의해 주세요.',
+        IDEMPOTENCY_KEY_REUSED:'이전 요청의 내용과 일치하지 않습니다. 운영 담당자에게 문의해 주세요.'
+      };
+      function passwordChangeHelp(error){
+        if(PASSWORD_CHANGE_HELP[error?.code])return PASSWORD_CHANGE_HELP[error.code];
+        if(pendingPasswordChange)return '응답을 확인하지 못했습니다. 같은 요청의 결과를 다시 확인해 주세요.';
+        return apiErrorCopy(error,'비밀번호를 변경하지 못했습니다.');
+      }
+      async function sendPasswordChange(body){
+        const generation=LIVE_RUNTIME.authGeneration,profileId=state.remote.auth.user?.profileId;
+        let command=pendingPasswordChange;
+        if(command&&(command.generation!==generation||command.profileId!==profileId)){
+          pendingPasswordChange=null;
+          throw new ApiRequestError('session changed',{status:409,code:'SESSION_CHANGED'});
+        }
+        if(command&&(command.busy||command.support||command.body.currentPassword!==body.currentPassword||command.body.newPassword!==body.newPassword)){
+          throw new ApiRequestError('earlier password change pending',{status:409,code:command.errorCode||'PASSWORD_CHANGE_IN_PROGRESS',requestId:command.requestId});
+        }
+        if(!command){
+          command={generation,profileId,body:{currentPassword:body.currentPassword,newPassword:body.newPassword},key:crypto.randomUUID()};
+          pendingPasswordChange=command;
+        }
+        command.busy=true;
+        try{
+          const result=await apiRequest('/v1/auth/password',{method:'POST',body:command.body,idempotencyKey:command.key,retryAuth:false,timeoutMs:15000});
+          if(pendingPasswordChange===command)pendingPasswordChange=null;
+          return result;
+        }catch(error){
+          if(pendingPasswordChange!==command)throw error;
+          command.errorCode=error.code;
+          command.requestId=error.requestId||command.requestId;
+          command.support=['PASSWORD_STATE_INCONSISTENT','PASSWORD_CHANGE_SESSION_MISMATCH','IDEMPOTENCY_KEY_REUSED'].includes(error.code);
+          if(command.support)command.body=null;
+          else if(!PASSWORD_CHANGE_HELP[error.code]&&error.status>=400&&error.status<500&&![408,425,429].includes(error.status))pendingPasswordChange=null;
+          throw error;
+        }finally{command.busy=false;}
+      }
       async function mutationApiRequest(path,{method='POST',body=null,rawBody=null,contentType=null,idempotencyKey:suppliedIdempotencyKey=null,keepModalOnUncertain=false,validateResult=null,...options}={}){
+        if(path==='/v1/auth/password')return sendPasswordChange(body);
         const generation=LIVE_RUNTIME.authGeneration,profileId=state.remote.auth.user?.profileId;
         if(path==='/v1/cleaning-templates')body=normalizeCleaningTemplateRequest(body);
         const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
@@ -3927,6 +3971,7 @@
       }
       function clearLiveAuthSurface(){
         visibleRoomMemoReads.clear();pendingRoomMemoSaves.clear();roomMemoEditor=null;
+        pendingPasswordChange=null;
         liveConnectionReview=null;liveConnectionBusy=false;
         livePinTransfer=null;livePinExportBusy=false;
         LIVE_PHOTO_QUEUE.forEach(releaseLivePhotoJob);LIVE_PHOTO_QUEUE.length=0;LIVE_OFFLINE_COMPLETIONS.clear();
@@ -5044,7 +5089,7 @@
         if(!liveMode())projectReservationState(state);
         const nav=currentNav();
         const app=document.getElementById('app');
-        const passwordGate=liveMode()&&state.loggedIn&&(state.remote.auth.user?.mustChangePassword||state.remote.auth.passwordMode);
+        const passwordGate=liveMode()&&(state.loggedIn||state.remote.auth.status==='changing-password')&&(state.remote.auth.user?.mustChangePassword||state.remote.auth.passwordMode);
         app.className=['admin','developer'].includes(state.role)?'admin-mode':'';
         app.innerHTML=`
           ${liveMode()&&(state.loggedIn||runtimeDeploymentChannel()==='preview')?renderLiveStrip():state.loggedIn?renderDemoStrip():''}
@@ -5937,7 +5982,12 @@
 
       function renderLivePasswordChange(){
         const forced=!!state.remote.auth.user?.mustChangePassword,error=state.remote.auth.error,status=state.remote.auth.status;
-        return `<main id="main-content" style="max-width:520px;padding-top:7vh"><section class="card card-pad" style="box-shadow:var(--shadow)"><div class="brand" style="padding:4px 0 18px"><div class="brand-mark">CA</div><div><div class="brand-name">CASTLE THE ART</div><div class="brand-sub">${forced?'개인 비밀번호를 먼저 변경해 주세요':'로그인 비밀번호 변경'}</div></div></div>${error?`<div class="notice notice-danger auth-error" role="alert"><div><strong>${esc(apiErrorCopy(error,'비밀번호를 변경하지 못했습니다.'))}</strong>${error?.requestId?`<br><small>문의 번호 ${esc(error.requestId)}</small>`:''}</div></div>`:''}<form id="live-password-form" style="display:grid;gap:12px;margin-top:${error?'16px':'0'}"><div class="field"><label for="current-password">현재 비밀번호</label><input id="current-password" class="input-control" type="password" autocomplete="current-password" required></div><div class="field"><label for="new-password">새 비밀번호</label><input id="new-password" class="input-control" type="password" autocomplete="new-password" required aria-describedby="password-rule"><small id="password-rule">숫자 6자리 이상 또는 영문 대·소문자·숫자·특수문자를 포함한 10자리 이상</small></div><div class="field"><label for="confirm-password">새 비밀번호 확인</label><input id="confirm-password" class="input-control" type="password" autocomplete="new-password" required></div><div class="job-actions">${forced?'':button('취소','cancel-password-change','outline')}<button class="btn btn-primary" type="submit" ${status==='changing-password'?'disabled':''}>${status==='changing-password'?'변경 확인 중':'비밀번호 변경'}</button></div></form></section></main>`;
+        const pending=pendingPasswordChange,working=status==='changing-password';
+        if(pending||working){
+          const requestId=error?.requestId||pending?.requestId;
+          return `<main id="main-content" style="max-width:520px;padding-top:7vh"><section class="card card-pad"><h1>비밀번호 변경</h1><div class="notice notice-warning" role="status"><div>${working?'비밀번호 변경을 확인하고 있습니다.':esc(passwordChangeHelp(error))}${requestId?`<br><small>문의 번호 ${esc(requestId)}</small>`:''}</div></div>${working?'':`<div class="job-actions">${pending.support?'':button('같은 요청 결과 확인','retry-live-password-change','primary')}${button('다시 로그인','logout','outline')}</div><details><summary>운영 담당자에게 복구 결과를 안내받았어요</summary><label><input type="checkbox" id="password-recovery-confirmed"> 이전 요청이 실패로 종료됐다는 안내를 받았습니다.</label>${button('새 변경 요청 입력','restart-live-password-change','outline','disabled')}</details>`}</section></main>`;
+        }
+        return `<main id="main-content" style="max-width:520px;padding-top:7vh"><section class="card card-pad" style="box-shadow:var(--shadow)"><div class="brand" style="padding:4px 0 18px"><div class="brand-mark">CA</div><div><div class="brand-name">CASTLE THE ART</div><div class="brand-sub">${forced?'개인 비밀번호를 먼저 변경해 주세요':'로그인 비밀번호 변경'}</div></div></div>${error?`<div class="notice notice-danger auth-error" role="alert"><div><strong>${esc(passwordChangeHelp(error))}</strong>${error?.requestId?`<br><small>문의 번호 ${esc(error.requestId)}</small>`:''}</div></div>`:''}<form id="live-password-form" style="display:grid;gap:12px;margin-top:${error?'16px':'0'}"><div class="field"><label for="current-password">현재 비밀번호</label><input id="current-password" class="input-control" type="password" autocomplete="current-password" required></div><div class="field"><label for="new-password">새 비밀번호</label><input id="new-password" class="input-control" type="password" autocomplete="new-password" required aria-describedby="password-rule"><small id="password-rule">숫자 6자리 이상 또는 영문 대·소문자·숫자·특수문자를 포함한 10자리 이상</small></div><div class="field"><label for="confirm-password">새 비밀번호 확인</label><input id="confirm-password" class="input-control" type="password" autocomplete="new-password" required></div><div class="job-actions">${forced?'':button('취소','cancel-password-change','outline')}<button class="btn btn-primary" type="submit" ${status==='changing-password'?'disabled':''}>${status==='changing-password'?'변경 확인 중':'비밀번호 변경'}</button></div></form></section></main>`;
       }
 
       function openDetail(type,id,trigger=document.activeElement) {
@@ -10118,9 +10168,10 @@
       function openLiveAccountUnlockReview(account,trigger=document.activeElement){showModal({title:'로그인 잠금을 해제할까요?',subtitle:`${esc(account.displayName)} · 실패 ${Number(account.failedLoginCount)||0}회`,trigger,body:'<div class="notice notice-warning">본인 확인과 잠금 사유를 확인한 뒤 해제하세요. 비밀번호는 변경되지 않습니다.</div>',confirmLabel:'잠금 해제',confirmAction:'confirm-live-account-unlock'});document.querySelector('[data-action="confirm-live-account-unlock"]')?.setAttribute('data-id',account.id);}
       function openLiveAccountResetReview(account,trigger=document.activeElement){showModal({title:'비밀번호를 초기화할까요?',subtitle:`${esc(account.displayName)} · 휴대전화 끝 ${esc(account.phoneLastFour||'미등록')}`,trigger,body:'<div class="notice notice-warning">등록된 휴대전화 마지막 4자리가 임시 비밀번호가 됩니다. 다음 로그인에서 개인 비밀번호를 반드시 변경해야 합니다.</div>',confirmLabel:'비밀번호 초기화',confirmAction:'confirm-live-account-reset-password',confirmVariant:'danger'});document.querySelector('[data-action="confirm-live-account-reset-password"]')?.setAttribute('data-id',account.id);}
       async function changeLivePassword(currentPassword,newPassword){
+        if(state.remote.auth.status==='changing-password')return;
         const generation=LIVE_RUNTIME.authGeneration;let passwordChanged=false;state.remote.auth.status='changing-password';state.remote.auth.error=null;render();
         try{await mutationApiRequest('/v1/auth/password',{method:'POST',body:{currentPassword,newPassword},retryAuth:false,timeoutMs:15000});passwordChanged=true;if(generation!==LIVE_RUNTIME.authGeneration)return;const {data}=await apiRequest('/v1/auth/me');if(generation!==LIVE_RUNTIME.authGeneration)return;const actor=safeLiveActor(data?.user);if(!actor)throw new ApiRequestError('actor invalid',{status:502,code:'INVALID_RESPONSE'});state.remote.auth={...state.remote.auth,status:'authenticated',user:actor,error:null,passwordMode:false,session:{...state.remote.auth.session,user:actor}};persistLiveSession(state.remote.auth.session,state.remote.auth.remember);syncAuthState(state);render();toast('새 로그인 비밀번호로 변경했습니다.');scheduleLiveRefresh();if(!actor.mustChangePassword)await loadLiveRoleData();}
-        catch(error){if(generation!==LIVE_RUNTIME.authGeneration)return;if(passwordChanged){void logoutLiveSession();toast('비밀번호는 변경됐습니다. 새 비밀번호로 다시 로그인해 주세요.');return;}if([401,403].includes(error?.status)||['SESSION_REVOKED','INVALID_ACCESS_TOKEN','MISSING_ACCESS_TOKEN'].includes(error?.code)){endLiveSession({error});render();requestAnimationFrame(()=>document.getElementById('login-id')?.focus());return;}state.remote.auth={...state.remote.auth,status:'authenticated',error,passwordMode:true};render();}
+        catch(error){if(generation!==LIVE_RUNTIME.authGeneration)return;if(passwordChanged){void logoutLiveSession();toast('비밀번호는 변경됐습니다. 새 비밀번호로 다시 로그인해 주세요.');return;}if(!pendingPasswordChange&&error.code!=='INVALID_CURRENT_PASSWORD'&&([401,403].includes(error?.status)||['SESSION_REVOKED','INVALID_ACCESS_TOKEN','MISSING_ACCESS_TOKEN'].includes(error?.code))){endLiveSession({error});render();requestAnimationFrame(()=>document.getElementById('login-id')?.focus());return;}state.remote.auth={...state.remote.auth,status:'authenticated',error,passwordMode:true};render();}
       }
       function validLivePassword(value){return /^\d{6,72}$/.test(value)||value.length>=10&&value.length<=72&&/[a-z]/.test(value)&&/[A-Z]/.test(value)&&/\d/.test(value)&&/[^A-Za-z0-9]/.test(value);}
 
@@ -11905,7 +11956,7 @@
       const deprecatedStateActions=new Set(['retry-photo','field-complete','submit-cleaning','approve-inspection','reject-inspection','confirm-approve','confirm-reject','recover-candle','confirm-candle','save-reservation','show-pin','hide-pin','resolve-conflict','confirm-conflict','deactivate-maid','confirm-deactivate','start-payment','confirm-payment','finish-payment','payment-check','payment-open','rule-complaint','confirm-ruling','close-complaint','correct-complaint','publish-template','change-availability','confirm-off-active']);
       deprecatedStateActions.forEach(action=>rebuiltActions.add(action));
       ['notification-filter','notification-mark-all-read','notification-toggle-push','notification-open'].forEach(action=>rebuiltActions.add(action));
-      ['account-status','retry-runtime-config','retry-auth-boot','open-password-change','cancel-password-change','refresh-live-rooms','refresh-live-accounts','refresh-live-cleaning-history','refresh-live-work-history','refresh-live-all','open-live-account-create','submit-live-account-create','live-account-role','confirm-live-account-role','live-account-status','confirm-live-account-status','live-account-unlock','confirm-live-account-unlock','live-account-reset-password','confirm-live-account-reset-password','install-app','apply-app-update'].forEach(action=>rebuiltActions.add(action));
+      ['account-status','retry-runtime-config','retry-auth-boot','open-password-change','cancel-password-change','retry-live-password-change','restart-live-password-change','refresh-live-rooms','refresh-live-accounts','refresh-live-cleaning-history','refresh-live-work-history','refresh-live-all','open-live-account-create','submit-live-account-create','live-account-role','confirm-live-account-role','live-account-status','confirm-live-account-status','live-account-unlock','confirm-live-account-unlock','live-account-reset-password','confirm-live-account-reset-password','install-app','apply-app-update'].forEach(action=>rebuiltActions.add(action));
       ['refresh-live-reservations','refresh-live-availability','refresh-live-developer','open-live-room-reservation-status','open-live-reservation-create','open-live-reservation-detail','submit-live-reservation-create','submit-live-reservation-update','open-live-reservation-room-move','preview-live-reservation-room-move','confirm-live-reservation-room-move','live-reservation-guest-change','live-reservation-cancel-review','confirm-live-reservation-cancel','live-reservation-checkout-review','confirm-live-reservation-checkout','open-live-cleaning-request','submit-live-cleaning-request','confirm-live-cleaning-cancel','open-live-room-detail','open-live-room-master-data','submit-live-room-master-data','live-room-operations','live-candle-change','open-live-room-candle','open-live-room-block','open-live-room-issue','open-live-room-pin-sync','submit-live-room-candle','submit-live-room-block','submit-live-room-issue','submit-live-room-pin-sync','resolve-live-room-operation','submit-live-availability','live-availability-decision'].forEach(action=>rebuiltActions.add(action));
       ['live-pin-show','live-pin-hide','live-pin-edit','live-pin-clear','live-pin-random','live-pin-prepare','live-pin-confirm','live-pin-rollback'].forEach(action=>rebuiltActions.add(action));
       ['cleaning-incident-retry','live-pin-transfer-export','live-pin-transfer-open','live-pin-transfer-preview','live-pin-transfer-apply'].forEach(action=>rebuiltActions.add(action));
@@ -12019,6 +12070,15 @@
         if(a==='account-status'){openAccountStatus(el);return;}
         if(a==='retry-runtime-config'){if(LIVE_RUNTIME.mode==='error')void bootApplication();return;}
         if(a==='retry-auth-boot'){if(liveMode())void restoreLiveSession();return;}
+        if(a==='retry-live-password-change'){
+          const cmd=pendingPasswordChange;
+          if(liveMode()&&cmd?.body&&!cmd.support&&!cmd.busy&&cmd.generation===LIVE_RUNTIME.authGeneration&&cmd.profileId===state.remote.auth.user?.profileId)void changeLivePassword(cmd.body.currentPassword,cmd.body.newPassword);
+          return;
+        }
+        if(a==='restart-live-password-change'){
+          if(!pendingPasswordChange||pendingPasswordChange.busy||!document.getElementById('password-recovery-confirmed')?.checked)return;
+          pendingPasswordChange=null;state.remote.auth.error=null;render();document.getElementById('current-password')?.focus();return;
+        }
         if(a==='open-password-change'){if(!liveMode()||!state.remote.auth.user)return;state.remote.auth.passwordMode=true;state.remote.auth.error=null;render();requestAnimationFrame(()=>document.getElementById('current-password')?.focus());return;}
         if(a==='cancel-password-change'){if(!liveMode()||state.remote.auth.user?.mustChangePassword)return;state.remote.auth.passwordMode=false;state.remote.auth.error=null;render();return;}
         if(a==='logout'){maskPin();pendingPin=null;pendingTemplateChange=null;pendingDraftPublish=null;closeModal();if(liveMode()){void logoutLiveSession();return;}clearAuthSession();state.loggedIn=false;state.authSession=null;state.detail=null;render();requestAnimationFrame(()=>document.getElementById('login-id')?.focus());return;}
@@ -13120,6 +13180,11 @@
       });
 
       document.addEventListener('change', e => {
+        if(e.target.id==='password-recovery-confirmed'){
+          const restart=document.querySelector('[data-action="restart-live-password-change"]');
+          if(restart)restart.disabled=!e.target.checked;
+          return;
+        }
         const c=e.target.dataset.control; if(!c) return;
         if(c==='role'){state.role=e.target.value;state.detail=null;render();requestAnimationFrame(()=>document.querySelector('[data-control="role"]')?.focus());}
         else if(c==='time'){state.time=e.target.value;render();requestAnimationFrame(()=>document.querySelector('[data-control="time"]')?.focus());toast(`${state.time} 한국시간으로 시뮬레이션합니다.`);}
