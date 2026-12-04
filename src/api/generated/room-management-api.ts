@@ -1424,6 +1424,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/assignments/{cleaningTargetId}/force-recall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 관리자 강제 회수 가능 여부
+         * @description 관리자가 회수할 수 있으면 현재 배정·수행 버전을 반환합니다. candidate가 null이면 회수 버튼을 숨깁니다.
+         */
+        get: operations["getAssignmentForceRecallCandidate"];
+        put?: never;
+        /**
+         * 관리자 강제 회수
+         * @description 현장 완료·미제출 업무를 관리자가 강제 회수합니다. 기존 수행과 사진을 보존하며 응답의 reassignTargetId로 새 담당자를 배정/통보합니다.
+         */
+        post: operations["forceRecallCleaningAssignment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/assignments/{cleaningTargetId}/unavailable-cancel": {
         parameters: {
             query?: never;
@@ -2023,7 +2047,7 @@ export interface paths {
         };
         /**
          * 주간 업무 기록 조회
-         * @description active/password-complete admin과 maid의 live session 전용입니다. KST 월요일부터 일요일까지 current availability의 가능일, immutable notified assignment 이력, fieldCompletedAt의 실제 KST 완료일을 독립 flag로 반환합니다. 같은 메이드·날짜의 여러 작업은 1일로 집계합니다. maidDisplayName은 과거 snapshot이 아니라 현재 profile 표시명입니다. 잘못된 query/cursor는 각각 INVALID_WORK_HISTORY_QUERY/INVALID_WORK_HISTORY_CURSOR로 반환하며 Fastify와 Edge가 같은 stable 오류 계약을 사용합니다.
+         * @description active/password-complete admin과 maid의 live session 전용입니다. KST 월요일부터 일요일까지 current availability의 가능일, 각 배정 버전의 예정 청소일 기준 담당 통보 이력, fieldCompletedAt의 실제 KST 완료일을 독립 flag로 반환합니다. 같은 메이드·날짜의 여러 작업은 1일로 집계합니다. maidDisplayName은 과거 snapshot이 아니라 현재 profile 표시명입니다. 잘못된 query/cursor는 각각 INVALID_WORK_HISTORY_QUERY/INVALID_WORK_HISTORY_CURSOR로 반환하며 Fastify와 Edge가 같은 stable 오류 계약을 사용합니다.
          */
         get: operations["listWorkHistory"];
         put?: never;
@@ -2447,7 +2471,7 @@ export interface paths {
         };
         /**
          * 객실별 확정 수익과 미확정 청소 산출 상세
-         * @description 현재·과거 KST 월요일 주차의 read-only 조회입니다. active/password-complete 관리자 또는 본인 메이드의 정확한 live session 및 최신 DB role을 재검증합니다. earnings는 earnedOn 주차의 불변 수익이며 0원 보상과 이미 이월된 수익도 포함하고 합계는 summary.accrualAmount와 비교합니다. workflow는 earning이 없는 실제 수행 회차이며 예상·검수 대기 기여액만 설명하고 확정 지급액이 아닙니다. 기존 totalAmount/lateEarningAmount/adjustment/carry/payable 산식을 변경하지 않습니다. 객실·타입·요금은 당시 snapshot만 사용하고 사진 7일 목록이나 현재 카탈로그로 재구성하지 않습니다. 기본25/최대50, entryDate ASC/entryId ASC의 별도 actor·role·session·주차·메이드·kind bound HMAC cursor를 사용합니다. 기존 entries cursor는 거부합니다. 각 요청 summary/page는 동일 SQL snapshot이지만 여러 HTTP 페이지 사이 영구 snapshot은 보장하지 않으므로 상태 변경 뒤 첫 페이지부터 다시 조회합니다. HEAD·다른 method·slash·encoded alias는404이고 모든 응답은 no-store, UTF-8 JSON128KiB 상한입니다.
+         * @description 현재·과거 KST 월요일 주차의 read-only 조회입니다. active/password-complete 관리자 또는 본인 메이드의 정확한 live session 및 최신 DB role을 재검증합니다. earnings는 earnedOn 주차의 불변 수익이며 0원 보상과 이미 이월된 수익도 포함하고 합계는 summary.accrualAmount와 비교합니다. workflow의 entryDate는 현장 완료 전에는 예정 청소일, 완료 후에는 실제 한국 시간 완료일입니다. workflow는 earning이 없는 실제 수행 회차이며 예상·검수 대기 기여액만 설명하고 확정 지급액이 아닙니다. 기존 totalAmount/lateEarningAmount/adjustment/carry/payable 산식을 변경하지 않습니다. 객실·타입·요금은 당시 snapshot만 사용하고 사진 7일 목록이나 현재 카탈로그로 재구성하지 않습니다. 기본25/최대50, entryDate ASC/entryId ASC의 별도 actor·role·session·주차·메이드·kind bound HMAC cursor를 사용합니다. 기존 entries cursor는 거부합니다. 각 요청 summary/page는 동일 SQL snapshot이지만 여러 HTTP 페이지 사이 영구 snapshot은 보장하지 않으므로 상태 변경 뒤 첫 페이지부터 다시 조회합니다. HEAD·다른 method·slash·encoded alias는404이고 모든 응답은 no-store, UTF-8 JSON128KiB 상한입니다.
          */
         get: operations["listPayrollWorkDetails"];
         put?: never;
@@ -2858,6 +2882,26 @@ export interface paths {
          * @description 비밀번호 변경을 완료한 active business admin 전용입니다. 비활성 타입도 기존 객실 참조 현황을 위해 포함하지만 신규 객실 기준정보 선택에는 사용할 수 없습니다.
          */
         get: operations["listRoomTypes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/rooms/recovery-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 예약 가능 표시와 현재 청소 의무가 충돌하는 객실 조회
+         * @description 업무 관리자가 조회 조건 없이 호출합니다. 점검할 객실을 선택하면 해당 객실의 복구 미리보기를 새로 조회하세요. 빈 목록은 조회 성공을 뜻하며 실패 응답은 별도로 안내합니다.
+         */
+        get: operations["listRoomRecoveryCandidates"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4038,6 +4082,12 @@ export interface components {
              * @description KST 오늘 또는 내일
              */
             serviceDate: string;
+            /**
+             * @description 배정 건수와 요금 목표 초과분을 먼저 비교한 뒤 동선, 요금 균등 또는 고정 업무 포함 객실 건수 균등을 우선합니다.
+             * @default proximity
+             * @enum {string}
+             */
+            strategy: "proximity" | "fee_balance" | "room_count_balance";
             /** @description 응답 상관관계 호환 필드. 생략하면 서버 UUID 생성. 배정 판단이나 동률 결정에는 사용하지 않으며 개인정보 입력 금지 */
             previewSeed?: string;
         };
@@ -5148,6 +5198,27 @@ export interface components {
              */
             dueAt?: string;
         };
+        AssignmentForceRecallRequest: {
+            /** Format: uuid */
+            expectedCurrentAssignmentId: string;
+            expectedAssignmentVersion: number;
+            /** Format: uuid */
+            expectedAttemptId: string;
+            expectedExecutionVersion: number;
+        };
+        AssignmentForceRecallResult: {
+            /** Format: uuid */
+            cleaningTargetId: string;
+            /** Format: uuid */
+            assignmentId: string;
+            /** Format: uuid */
+            attemptId: string;
+            /** Format: uuid */
+            reassignTargetId: string;
+            assignmentVersion: number;
+            /** @constant */
+            status: "unassigned";
+        };
         AssignmentPrestartUnassignRequest: {
             /** Format: uuid */
             expectedCurrentAssignmentId: string;
@@ -5691,7 +5762,7 @@ export interface components {
             targetAssignmentVersion: number;
             /**
              * Format: date
-             * @description 통보/담당 변경 근거의 계획일. 원 serviceDate를 덮어쓰지 않으며 생성일·통보일과 다릅니다.
+             * @description 해당 배정의 예정 청소일. 현재 배정에는 이월을 반영하고 종료된 배정은 그 버전의 통보 기록을 따릅니다.
              */
             planningDate?: string;
             /** @description target 생성 당시 template snapshot 값입니다. 예상시간 미확정 checkout은 null이며 임의 기본값을 넣지 않습니다. */
@@ -15196,6 +15267,166 @@ export interface operations {
             };
         };
     };
+    getAssignmentForceRecallCandidate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cleaningTargetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 가능하면 POST 입력, 불가하면 candidate=null */
+            200: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        candidate: components["schemas"]["AssignmentForceRecallRequest"] | null;
+                    };
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 공통 인증 조회 불가 시 AUTH_CONTEXT_UNAVAILABLE. 401과 구분하며 자동 로그아웃하지 않고 재시도합니다. */
+            503: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    forceRecallCleaningAssignment: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 사용자 동작 한 번마다 생성합니다. 네트워크 오류로 **같은 요청 본문을 재시도할 때만 같은 값**을 재사용하고, 다른 본문에는 새 값을 사용합니다. `crypto.randomUUID()`를 권장합니다. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                cleaningTargetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignmentForceRecallRequest"];
+            };
+        };
+        responses: {
+            /** @description 명령 완료 */
+            200: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentForceRecallResult"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 공통 인증 조회 불가 시 AUTH_CONTEXT_UNAVAILABLE. 401과 구분하며 자동 로그아웃하지 않고 재시도합니다. */
+            503: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     cancelUnavailableCleaningAssignment: {
         parameters: {
             query?: never;
@@ -16953,7 +17184,7 @@ export interface operations {
     listAssignments: {
         parameters: {
             query: {
-                /** @description 배정 snapshot의 서비스 날짜(YYYY-MM-DD) */
+                /** @description 조회할 예정 청소일(YYYY-MM-DD, 한국 시간). 과거 날짜와 includeHistory 조회는 각 배정 버전의 planningDate를 사용합니다. */
                 serviceDate: string;
                 /** @description admin 선택 필터. maid가 다른 profile ID를 전달하면 ASSIGNMENT_ACCESS_REQUIRED입니다. */
                 maidProfileId?: string;
@@ -21928,6 +22159,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RoomTypeCatalogEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 공통 인증 조회 불가 시 AUTH_CONTEXT_UNAVAILABLE. 401과 구분하며 자동 로그아웃하지 않고 재시도합니다. */
+            503: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listRoomRecoveryCandidates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 현재 시점의 점검 목록. 복구 전 개별 미리보기가 필요합니다. */
+            200: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: date-time */
+                        evaluatedAt: string;
+                        candidates: {
+                            /** Format: uuid */
+                            roomId: string;
+                            roomNumber: string;
+                            /** @constant */
+                            displayStatus: "READY";
+                            /** @enum {string} */
+                            readinessStatus: "CLEANING_REQUIRED" | "CHECKIN_BLOCKED";
+                            reasonCodes: "CLEANING_REQUIRED"[];
+                            /** @constant */
+                            recommendedAction: "PREVIEW_READY_CORRECTION";
+                        }[];
+                    };
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */

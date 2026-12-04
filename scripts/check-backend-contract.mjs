@@ -26,8 +26,8 @@ for (const [path, pathItem] of Object.entries(document.paths)) {
 
 assert(document.openapi === '3.1.1', `Unexpected OpenAPI version: ${document.openapi}`);
 assert(document.info.version === '0.6.0', `Unexpected API version: ${document.info.version}`);
-assert(Object.keys(document.paths).length === 161, 'Backend path inventory changed; refresh and review the snapshot.');
-assert(operations.length === 174, 'Backend operation inventory changed; refresh and review the snapshot.');
+assert(Object.keys(document.paths).length === 163, 'Backend path inventory changed; refresh and review the snapshot.');
+assert(operations.length === 177, 'Backend operation inventory changed; refresh and review the snapshot.');
 assert(document.servers?.length === 1 && document.servers[0].url === '.', 'Snapshot must contain only the non-secret example server.');
 assert(!snapshotBytes.toString('utf8').includes('aodikrxcczbogjpsjwjt'), 'Production project ref must not be committed in the generated contract snapshot.');
 
@@ -91,6 +91,19 @@ const schemaRequiresProperty = (schema, property, seen = new Set()) => {
   }
   return false;
 };
+
+// The live screens depend on these optional strategy values and opaque recall versions.
+const schema = document.components.schemas;
+const strategies = schema.AssignmentPreviewRequest.properties.strategy;
+assert(strategies.default === 'proximity' && ['proximity','fee_balance','room_count_balance'].every(value => strategies.enum.includes(value)), 'Assignment preview must accept each displayed strategy.');
+const recall = document.paths['/v1/assignments/{cleaningTargetId}/force-recall'];
+assert(recall?.get && recall.post, 'Administrator force-recall requires both a fresh candidate and an explicit commit.');
+for (const key of ['expectedCurrentAssignmentId','expectedAssignmentVersion','expectedAttemptId','expectedExecutionVersion']) {
+  assert(schema.AssignmentForceRecallRequest.required.includes(key), 'Missing force-recall precondition: ' + key);
+}
+assert(schema.AssignmentForceRecallResult.required.includes('reassignTargetId'), 'Recall must identify the replacement cleaning target.');
+const candidates = document.paths['/v1/rooms/recovery-candidates']?.get.responses['200'].content['application/json'].schema;
+assert(candidates?.required.includes('candidates') && candidates.required.includes('evaluatedAt'), 'Room recovery list must distinguish an evaluated empty result.');
 
 const allowedWithoutIdempotency = new Set([
   "confirmAssignmentDurationPolicy",
@@ -215,7 +228,7 @@ const visitProperties = (value, location = '#') => {
 };
 visitProperties(document.components?.schemas);
 
-assert(manifest.backendSourceCommit === 'aa87c9713203ba50dcdb8823ce9585824b4183fb', 'Backend source commit identity changed without regeneration review.');
+assert(manifest.backendSourceCommit === '52a2c2d720516a53929cbca5fae30e532f9ceca8', 'Backend source commit identity changed without regeneration review.');
 assert(manifest.snapshotSha256 === sha256(snapshotBytes), 'OpenAPI snapshot hash does not match the manifest.');
 assert(manifest.generatedSha256 === sha256(generated), 'Generated TypeScript hash does not match the manifest.');
 assert(manifest.pathCount === Object.keys(document.paths).length && manifest.operationCount === operations.length, 'Manifest inventory is stale.');

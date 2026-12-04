@@ -326,6 +326,7 @@ export type AssignmentDraftRequest = {
 
 export type AssignmentPreviewRequest = {
   serviceDate: string;
+  strategy?: "proximity" | "fee_balance" | "room_count_balance";
   previewSeed?: string;
 };
 
