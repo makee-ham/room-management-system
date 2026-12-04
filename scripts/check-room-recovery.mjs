@@ -86,7 +86,10 @@ try{
   }
   for(const width of [360,390,768,1440]){
     await setup();await page.setViewportSize({width,height:900});
-    await action('recovery-list').focus();await page.keyboard.press('Enter');await action('recovery-select').waitFor();
+    const listButton=page.getByRole('button',{name:'복구 대상 객실 보기',exact:true});
+    await listButton.focus();await page.keyboard.press('Enter');await action('recovery-select').waitFor();
+    await dialog.getByRole('heading',{name:'복구 대상 객실',exact:true}).waitFor();
+    assert.deepEqual((await calls()).map(c=>[c.method||'GET',c.path]),[['GET','/v1/rooms/recovery-candidates']]);
     assert.match(await dialog.innerText(),/901호/);
     await action('recovery-select').click();await page.getByText('취소 대상 청소 1건').waitFor();
     assert(await action('recovery-apply').isDisabled());
@@ -100,15 +103,15 @@ try{
     await close();assert.equal((await calls()).filter(c=>c.path.endsWith('/ready-correction')).length,0);
   }
   await setup();await mode('error');await action('recovery-list').click();await page.getByRole('alert').waitFor();
-  assert(!(await dialog.innerText()).includes('점검할 객실이 없습니다'));
-  await mode('empty');await action('recovery-refresh').click();await page.getByText('점검할 객실이 없습니다.').waitFor();await close();
+  assert(!(await dialog.innerText()).includes('복구 대상 객실이 없습니다'));
+  await mode('empty');await action('recovery-refresh').click();await page.getByText('복구 대상 객실이 없습니다.').waitFor();await close();
   await mode('blocked');await action('recovery-list').click();await action('recovery-select').click();await action('recovery-reservations').waitFor();assert.equal(await action('recovery-apply').count(),0);await close();
   await mode('expired');await begin();await ack();await mode('ok');await action('recovery-apply').click();await page.getByText('확인 시간이 지났습니다.',{exact:false}).waitFor();
   assert(!(await page.locator('#recovery-earnings').isChecked()));assert(!(await calls()).some(c=>c.path.endsWith('/ready-correction')));
   await ack();await mode('conflict');await action('recovery-apply').click();await page.getByRole('alert').waitFor();
   assert.match(await dialog.innerText(),/다시 조회/);
   await mode('ok');await action('recovery-refresh').click();await ack();await mode('lost');await action('recovery-apply').click();await page.getByRole('button',{name:'같은 요청 결과 확인',exact:true}).last().waitFor();
-  await mode('ok');await action('recovery-apply').click();await page.getByText('객실 복구를 완료했습니다.').waitFor();await page.getByText('점검할 객실이 없습니다.').waitFor();
+  await mode('ok');await action('recovery-apply').click();await page.getByText('객실 복구를 완료했습니다.').waitFor();await page.getByText('복구 대상 객실이 없습니다.').waitFor();
   const all=await calls(),commits=all.filter(c=>c.path.endsWith('/ready-correction'));assert.equal(commits.length,3);
   assert.deepEqual(commits[1].body,commits[2].body);assert.equal(commits[1].idempotencyKey,commits[2].idempotencyKey);assert.notEqual(commits[0].idempotencyKey,commits[1].idempotencyKey);
   assert.match(commits[2].body.evaluatedAt,/\d{6}Z$/);assert.equal(Object.keys(commits[2].body).length,9);
