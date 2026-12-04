@@ -3550,17 +3550,35 @@
         return {accessToken,refreshToken,expiresAt:Date.now()+expiresIn*1000,user:actor,remember:!!remember};
       }
       function scheduleLiveRefresh(){
+        syncAssignmentSession();
         clearTimeout(LIVE_RUNTIME.refreshTimer);LIVE_RUNTIME.refreshTimer=null;
         const session=state.remote?.auth?.session;if(!liveMode()||state.remote?.auth?.status!=='authenticated'||!session)return;
         const delay=Math.max(15000,Math.min(30*60*1000,session.expiresAt-Date.now()-90000));
         LIVE_RUNTIME.refreshTimer=setTimeout(()=>refreshLiveActor().catch(()=>{}),delay);
+      }
+      function sameLiveSession(left,right){
+        if(!left?.accessToken||!right?.accessToken)return false;
+        if(left.user&&right.user&&!sameLiveActorIdentity(left.user,right.user))return false;
+        if(left.accessToken===right.accessToken)return true;
+        const id=updateSessionId(left.accessToken);
+        return !!id&&id===updateSessionId(right.accessToken);
+      }
+      function reloadChangedStoredSession(){
+        beginStoredSessionTransition();clearTimeout(LIVE_RUNTIME.storageTimer);
+        LIVE_RUNTIME.storageTimer=setTimeout(()=>{if(readStoredLiveSession()){void restoreLiveSession();return;}endLiveSession();render();},50);
+      }
+      function rejectChangedStoredSession(){
+        reloadChangedStoredSession();
+        throw new ApiRequestError('session changed',{status:409,code:'SESSION_CHANGED'});
       }
       async function refreshLiveSession({force=false,rejectedAccessToken=''}={}){
         const generation=LIVE_RUNTIME.authGeneration;
         if(LIVE_RUNTIME.refreshPromise&&LIVE_RUNTIME.refreshGeneration===generation)return LIVE_RUNTIME.refreshPromise;
         const execute=async()=>{
           if(generation!==LIVE_RUNTIME.authGeneration)throw new ApiRequestError('session changed',{status:401,code:'SESSION_REVOKED'});
-          const latest=readStoredLiveSession()?.session||state.remote?.auth?.session;if(!latest?.refreshToken)throw new ApiRequestError('session missing',{status:401,code:'SESSION_REVOKED'});
+          const active=state.remote?.auth?.session,latest=readStoredLiveSession()?.session||active;
+          if(active&&latest&&!sameLiveSession(active,latest))rejectChangedStoredSession();
+          if(!latest?.refreshToken)throw new ApiRequestError('session missing',{status:401,code:'SESSION_REVOKED'});
           const expectedStoredRefreshToken=latest.remember?readStoredLiveSession()?.session?.refreshToken||'':'';
           if(latest.accessToken!==rejectedAccessToken&&latest.expiresAt>Date.now()+90000&&!force){state.remote.auth.session=latest;return latest;}
           if(rejectedAccessToken&&latest.accessToken!==rejectedAccessToken&&latest.expiresAt>Date.now()+30000){state.remote.auth.session=latest;return latest;}
@@ -3570,9 +3588,12 @@
             response=await fetch(`${LIVE_RUNTIME.config.supabaseUrl}/auth/v1/token?grant_type=refresh_token`,{method:'POST',cache:'no-store',credentials:'omit',signal:controller.signal,headers:{Accept:'application/json','Content-Type':'application/json',apikey:LIVE_RUNTIME.config.supabasePublishableKey},body:JSON.stringify({refresh_token:latest.refreshToken})});
           }catch(error){throw new ApiRequestError('refresh failed',{timeout:error?.name==='AbortError'});}finally{clearTimeout(timer);}
           let payload=null;try{payload=await response.json();}catch{}
+          if(generation!==LIVE_RUNTIME.authGeneration)throw new ApiRequestError('session changed',{status:409,code:'SESSION_CHANGED'});
+          if(expectedStoredRefreshToken){const currentStored=readStoredLiveSession()?.session;
+            if(!sameLiveSession(latest,currentStored))rejectChangedStoredSession();
+            if(currentStored.refreshToken!==expectedStoredRefreshToken){state.remote.auth.session=currentStored;return currentStored;}
+          }
           if(!response.ok)throw new ApiRequestError('refresh rejected',{status:response.status,code:response.status===400||response.status===401?'SESSION_REVOKED':'AUTH_LOOKUP_FAILED'});
-          if(generation!==LIVE_RUNTIME.authGeneration)throw new ApiRequestError('session changed',{status:401,code:'SESSION_REVOKED'});
-          if(expectedStoredRefreshToken){const currentStored=readStoredLiveSession()?.session;if(currentStored?.refreshToken!==expectedStoredRefreshToken){if(currentStored&&sameLiveActorIdentity(latest.user,currentStored.user)){state.remote.auth.session=currentStored;return currentStored;}throw new ApiRequestError('session changed',{status:409,code:'SESSION_CHANGED'});}}
           const refreshed=sessionFromLoginPayload(payload,latest.remember,latest.user);if(!refreshed)throw new ApiRequestError('refresh payload invalid',{status:502,code:'AUTH_LOOKUP_FAILED'});
           const stored=persistLiveSession(refreshed,latest.remember)||refreshed;state.remote.auth.session=stored;return stored;
         };
@@ -3581,7 +3602,7 @@
           return execute();
         })();
         LIVE_RUNTIME.refreshPromise=refreshPromise;LIVE_RUNTIME.refreshGeneration=generation;
-        try{return await refreshPromise;}finally{if(LIVE_RUNTIME.refreshPromise===refreshPromise){LIVE_RUNTIME.refreshPromise=null;LIVE_RUNTIME.refreshGeneration=null;}}
+        try{const result=await refreshPromise;syncAssignmentSession();return result;}finally{if(LIVE_RUNTIME.refreshPromise===refreshPromise){LIVE_RUNTIME.refreshPromise=null;LIVE_RUNTIME.refreshGeneration=null;}}
       }
       async function ensureLiveAccessToken({force=false,rejectedAccessToken=''}={}){
         const session=state.remote?.auth?.session||readStoredLiveSession()?.session;
@@ -3970,6 +3991,7 @@
         const next={...session,user:safe,remember:!!remember};state.remote.auth={...state.remote.auth,status:'authenticated',user:safe,session:persistLiveSession(next,remember)||next,error:null,remember:!!remember,passwordMode:false};const pushProjection=readSafePushProjection(safe.profileId);if(pushProjection)state.remote.push={...state.remote.push,status:pushProjection.status==='active'?'active':'idle',subscription:pushProjection};state.role=safe.role;state.liveView=requestedLiveView(safe.role)||defaultLiveView(safe.role);applyLiveLocationRoute();syncLiveViewUrl();syncAuthState(state);scheduleLiveRefresh();return safe;
       }
       function clearLiveAuthSurface(){
+        stopAssignmentUpdates();
         visibleRoomMemoReads.clear();pendingRoomMemoSaves.clear();roomMemoEditor=null;
         pendingPasswordChange=null;
         liveConnectionReview=null;liveConnectionBusy=false;
@@ -4008,7 +4030,7 @@
       async function refreshLiveActor(){
         if(!liveMode()||state.remote.auth.status!=='authenticated')return;
         const generation=LIVE_RUNTIME.authGeneration;
-        try{await ensureLiveAccessToken();const {data}=await apiRequest('/v1/auth/me');if(generation!==LIVE_RUNTIME.authGeneration)return;const actor=safeLiveActor(data?.user);if(!actor)throw new ApiRequestError('actor invalid',{status:502,code:'INVALID_RESPONSE'});state.remote.auth.user=actor;state.remote.auth.session={...state.remote.auth.session,user:actor};persistLiveSession(state.remote.auth.session,state.remote.auth.remember);syncAuthState(state);render();scheduleLiveRefresh();}
+        try{await ensureLiveAccessToken();const {data}=await apiRequest('/v1/auth/me');if(generation!==LIVE_RUNTIME.authGeneration)return;const actor=safeLiveActor(data?.user);if(!actor)throw new ApiRequestError('actor invalid',{status:502,code:'INVALID_RESPONSE'});const previousActor=state.remote.auth.user;state.remote.auth.user=actor;state.remote.auth.session={...state.remote.auth.session,user:actor};persistLiveSession(state.remote.auth.session,state.remote.auth.remember);syncAuthState(state);if(!sameLiveActorIdentity(previousActor,actor)||previousActor?.mustChangePassword!==actor.mustChangePassword||previousActor?.displayName!==actor.displayName)render();scheduleLiveRefresh();}
         catch(error){if(generation!==LIVE_RUNTIME.authGeneration)return;if([400,401,403].includes(error?.status)||['SESSION_REVOKED','INVALID_ACCESS_TOKEN','ACCOUNT_INACTIVE'].includes(error?.code)){endLiveSession({error});render();}else{state.remote.auth.error=error;scheduleLiveRefresh();}}
       }
       async function logoutLiveSession(){
@@ -4642,7 +4664,9 @@
       async function refreshLiveOperationalDay({resume=false}={}){
         if(!cleaningActor()||document.hidden)return;
         const remote=state.remote,changed=noticeLiveOperationalDay(),slice=cleaningState();
+        if(!changed&&resume&&assignmentUpdates&&['my','today','cleaning'].includes(currentView())){queueAssignmentRefresh();return;}
         if((!changed&&!resume)||slice.busy||slice.pending||uncertainLiveMutation||remote.dayRefreshRunning||document.querySelector('#modal-root .modal'))return;
+        if(changed&&assignmentUpdates&&(assignmentEditorActive(document.getElementById('main-content'))||LIVE_PHOTO_QUEUE.length))return;
         remote.dayRefreshRunning=true;
         try{
           if(changed){
@@ -5009,7 +5033,7 @@
         if(actor?.role==='maid'&&state.remote.complaints.showList)return `${detailHeader('컴플레인·벌점','내 청소와 연결된 최근 31일 서버 기록')}${renderLiveComplaints()}`;
         const installAction=LIVE_RUNTIME.updateWaiting?button('새 버전 적용','apply-app-update','primary'):button(LIVE_RUNTIME.installed?'설치됨':'앱 설치','install-app','outline',LIVE_RUNTIME.installed?'disabled':'');
         const pushAction=pushActive?button('푸시 해제','retire-live-push','outline'):button('알림 연결','notification-permission','outline',state.remote.push.busy?'disabled':'');
-        return `<div class="view-stack">${maidNotice}<div class="settings-grid">${actor?.role==='admin'?`${settingCard('wallet','청소 가격표','',button('가격표 수정','rates','outline'))}${settingCard('alert','오프라인 완료 확인','',button('기록 보기','live-quarantines','outline'))}` :''}${settingCard('user','계정·로그인',`${esc(actor?.displayName||'계정')} · ${esc(LIVE_ROLE_LABELS[actor?.role]||'역할 확인')} · ${sessionLabel}`,`${button('상태 보기','account-status','outline')}${button('비밀번호 변경','open-password-change','soft')}`)}${settingCard('download','앱 설치',LIVE_RUNTIME.updateWaiting?'새 앱 버전 적용 대기':pwaInstallLabel(),installAction)}${settingCard('bell','브라우저 알림',browserNotificationLabel(),pushAction)}${settingCard('alert','컴플레인·벌점','',button('기록 보기','go-complaints','outline'))}${settingCard('sync','운영 연결',`마지막 확인 ${esc(liveTimeLabel(state.remote.accounts.lastSuccessAt||state.remote.rooms.lastSuccessAt||state.remote.payroll.lastSuccessAt))}`,button('다시 연결','refresh-live-all','outline'))}</div></div>`;
+        return `<div class="view-stack">${maidNotice}<div class="settings-grid">${actor?.role==='admin'?`${settingCard('wallet','청소 가격표','',button('가격표 수정','rates','outline'))}${settingCard('alert','오프라인 완료 확인','',button('기록 보기','live-quarantines','outline'))}` :''}${settingCard('user','계정·로그인',`${esc(actor?.displayName||'계정')} · ${esc(LIVE_ROLE_LABELS[actor?.role]||'역할 확인')} · ${sessionLabel}`,`${button('상태 보기','account-status','outline')}${button('비밀번호 변경','open-password-change','soft')}`)}${settingCard('download','앱 설치',LIVE_RUNTIME.updateWaiting?'새 앱 버전 적용 대기':pwaInstallLabel(),installAction)}${settingCard('bell','브라우저 알림',browserNotificationLabel(),pushAction)}${['admin','maid'].includes(actor?.role)?settingCard('bell','앱 알림음','소리가 들리지 않으면 소리 테스트를 눌러 주세요. 잠금 화면 소리는 기기 알림 설정을 따릅니다.',soundSettingsActions()):''}${settingCard('alert','컴플레인·벌점','',button('기록 보기','go-complaints','outline'))}${settingCard('sync','운영 연결',`마지막 확인 ${esc(liveTimeLabel(state.remote.accounts.lastSuccessAt||state.remote.rooms.lastSuccessAt||state.remote.payroll.lastSuccessAt))}`,button('다시 연결','refresh-live-all','outline'))}</div></div>`;
       }
 
 
@@ -5313,6 +5337,7 @@
         liveRoomOperationsEditor=null;liveRoomExport=null;liveRatesEditor=null;liveReadyRecovery=null;roomMemoEditor=null;
         if(root)root.innerHTML='';restoreModalViewport({restore:restoreScroll});setModalBackgroundLocked(false);
         if(restoreFocus)trigger?.focus?.({preventScroll:true});modalTrigger=null;if(wasPin){pinCardTrigger=null;activePinModalSessionId=null;}
+        if(assignmentUpdates?.adminDeferred||assignmentUpdates?.pendingCards.size)queueAssignmentRefresh();
       }
       async function closeLiveModalBeforeReload(){
         rawCloseModal();
@@ -10175,6 +10200,312 @@
       }
       function validLivePassword(value){return /^\d{6,72}$/.test(value)||value.length>=10&&value.length<=72&&/[a-z]/.test(value)&&/[A-Z]/.test(value)&&/\d/.test(value)&&/[^A-Za-z0-9]/.test(value);}
 
+      // Realtime 1.0 JSON frames. The socket carries hints only; every visible
+      // record is still read with the current user's authenticated API request.
+      let assignmentUpdates=null;
+      function stopAssignmentUpdates(){
+        const sync=assignmentUpdates;
+        assignmentUpdates=null;
+        if(!sync)return;
+        clearTimeout(sync.timer);clearTimeout(sync.batch);
+        closeAssignmentSocket(sync);
+      }
+      function closeAssignmentSocket(sync){
+        sync.socketEpoch=(sync.socketEpoch||0)+1;clearTimeout(sync.joinTimer);clearInterval(sync.heartbeat);
+        const socket=sync.socket;
+        sync.socket=null;sync.connected=false;sync.connecting=false;
+        if(socket){socket.onclose=socket.onmessage=socket.onopen=socket.onerror=null;socket.close();}
+      }
+      function updateSessionId(token){
+        try{
+          const claims=JSON.parse(new TextDecoder().decode(base64UrlBytes(token.split('.')[1])));
+          return PUSH_NOTICE_UUID.test(claims.session_id||'')?claims.session_id.toLowerCase():'';
+        }catch{return '';}
+      }
+      function assignmentSyncVisible(sync){
+        return assignmentUpdates===sync&&liveRoleAllowed('maid','admin')&&!document.hidden&&navigator.onLine!==false;
+      }
+      function planAssignmentPoll(sync){
+        clearTimeout(sync.timer);
+        if(!assignmentSyncVisible(sync))return;
+        const delay=!sync.sessionId||!window.WebSocket||!window.crypto?.subtle?Math.min(60000,15000*2**sync.readFailures):sync.connected&&!sync.readFailures?60000:Math.min(60000,15000*2**Math.min(2,Math.max(sync.socketFailures-1,sync.readFailures,0)));
+        sync.timer=setTimeout(()=>{
+          if(!assignmentSyncVisible(sync))return;
+          void connectAssignmentSocket(sync);
+          queueAssignmentRefresh(sync);
+        },delay);
+      }
+      function syncAssignmentSession(){
+        if(!liveRoleAllowed('maid','admin')){stopAssignmentUpdates();return;}
+        const token=state.remote.auth.session?.accessToken;
+        if(!token){stopAssignmentUpdates();return;}
+        const sessionId=updateSessionId(token),actorId=state.remote.auth.user.profileId;
+        let sync=assignmentUpdates;
+        if(!sync||sync.generation!==LIVE_RUNTIME.authGeneration||sync.sessionId!==sessionId||sync.actorId!==actorId){
+          stopAssignmentUpdates();
+          sync={generation:LIVE_RUNTIME.authGeneration,sessionId,actorId,token,seen:null,pendingCards:new Set(),socketFailures:0,readFailures:0,sequence:0,dirty:false};
+          assignmentUpdates=sync;
+          void connectAssignmentSocket(sync);
+          planAssignmentPoll(sync);
+        }else if(sync.token!==token){
+          sync.token=token;
+          if(sync.connected){try{sendAssignmentFrame(sync,sync.topic,'access_token',{access_token:token});}catch{closeAssignmentSocket(sync);planAssignmentPoll(sync);}}
+        }
+      }
+      function sendAssignmentFrame(sync,topic,event,payload){
+        const ref=String(++sync.sequence);
+        sync.socket.send(JSON.stringify({topic,event,payload,ref,join_ref:topic==='phoenix'?null:(sync.joinRef||ref)}));
+        return ref;
+      }
+      async function connectAssignmentSocket(sync){
+        if(!assignmentSyncVisible(sync)||sync.socket||sync.connecting||!sync.sessionId||!window.WebSocket||!window.crypto?.subtle)return;
+        sync.connecting=true;const epoch=sync.socketEpoch||0;
+        const fail=()=>{
+          if(assignmentUpdates!==sync)return;
+          closeAssignmentSocket(sync);sync.socketFailures++;planAssignmentPoll(sync);
+        };
+        try{
+          const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(sync.sessionId));
+          if((sync.socketEpoch||0)!==epoch)return;
+          if(!assignmentSyncVisible(sync)){sync.connecting=false;return;}
+          const url=new URL('/realtime/v1/websocket',LIVE_RUNTIME.config.supabaseUrl);
+          url.protocol='wss:';url.searchParams.set('apikey',LIVE_RUNTIME.config.supabasePublishableKey);url.searchParams.set('vsn','1.0.0');
+          const socket=new WebSocket(url);
+          sync.socket=socket;sync.topic='realtime:rms-updates-v1:'+Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+          sync.joinRef=null;sync.heartbeatRef=null;
+          sync.joinTimer=setTimeout(fail,10000);
+          socket.onclose=socket.onerror=fail;
+          socket.onopen=()=>{sync.joinRef=sendAssignmentFrame(sync,sync.topic,'phx_join',{config:{private:true,broadcast:{self:false,ack:false},presence:{enabled:false},postgres_changes:[]},access_token:sync.token});};
+          socket.onmessage=event=>{
+            if(assignmentUpdates!==sync||socket!==sync.socket)return;
+            let frame;try{frame=JSON.parse(event.data);}catch{return;}
+            if(frame.topic==='phoenix'&&frame.event==='phx_reply'&&frame.ref===sync.heartbeatRef){sync.heartbeatRef=null;return;}
+            if(frame.topic!==sync.topic)return;
+            if(frame.event==='phx_close'||frame.event==='phx_error'||frame.event==='system'&&frame.payload?.status==='error'){fail();return;}
+            if(frame.event==='phx_reply'&&frame.ref===sync.joinRef){
+              if(frame.payload?.status!=='ok'){fail();return;}
+              clearTimeout(sync.joinTimer);sync.connected=true;sync.connecting=false;sync.socketFailures=0;
+              clearInterval(sync.heartbeat);sync.heartbeat=setInterval(()=>{
+                if(sync.heartbeatRef){fail();return;}
+                sync.heartbeatRef=sendAssignmentFrame(sync,'phoenix','heartbeat',{});
+              },25000);
+              queueAssignmentRefresh(sync);return;
+            }
+            const hint=frame.payload?.payload;
+            if(sync.connected&&frame.event==='broadcast'&&frame.payload?.event==='changed'&&hint?.version===1&&PUSH_NOTICE_UUID.test(hint.eventId||'')&&Array.isArray(hint.changed)&&hint.changed.some(kind=>kind==='assignments'||kind==='notifications'))queueAssignmentRefresh(sync);
+          };
+        }catch{fail();}
+      }
+      function queueAssignmentRefresh(sync=assignmentUpdates){
+        if(!sync||!assignmentSyncVisible(sync))return;
+        sync.dirty=true;
+        if(sync.running||sync.batch)return;
+        sync.batch=setTimeout(async()=>{
+          sync.batch=null;
+          if(!assignmentSyncVisible(sync))return;
+          sync.running=true;sync.dirty=false;
+          try{
+            const [notice,work]=await Promise.allSettled([
+              coalesceLiveLoad('notifications',()=>loadLiveNotifications({quiet:true})),refreshVisibleAssignmentData(sync)
+            ]);
+            sync.readFailures=notice.status==='fulfilled'&&notice.value!==false&&work.status==='fulfilled'&&work.value!==false?0:Math.min(2,sync.readFailures+1);
+          }finally{
+            sync.running=false;
+            if(assignmentUpdates===sync){if(sync.dirty)queueAssignmentRefresh(sync);else planAssignmentPoll(sync);}
+          }
+        },120);
+      }
+      function resumeAssignmentUpdates(){
+        syncAssignmentSession();
+        const sync=assignmentUpdates;if(!sync)return;
+        if(!assignmentSyncVisible(sync)){closeAssignmentSocket(sync);clearTimeout(sync.timer);return;}
+        void connectAssignmentSocket(sync);queueAssignmentRefresh(sync);
+      }
+      function assignmentEditorActive(root){
+        return !!root&&(root.contains(document.activeElement)&&document.activeElement.matches('input,textarea,select,[contenteditable=true]')||
+          [...root.querySelectorAll('input,textarea,select')].some(input=>input.type==='checkbox'||input.type==='radio'?input.checked!==input.defaultChecked:
+            input.tagName==='SELECT'?[...input.options].some(opt=>opt.selected!==opt.defaultSelected&&[...input.options].some(o=>o.defaultSelected)):input.value!==input.defaultValue));
+      }
+      function revokeMaidAssignment(row,slice){
+        const id=row.assignmentId,attempt=slice.attempts.get(id);
+        if(livePinRevealSecret?.assignmentId===id)clearLivePinReveal();
+        if(modalTrigger?.closest?.('[data-maid-room-task]')?.dataset.maidRoomTask===id||document.querySelector('#modal-root [data-id="'+CSS.escape(id)+'"]')||
+           (slice.pending&&(slice.pending.assignmentId===id||slice.pending.target===row.cleaningTargetId||attempt&&slice.pending.target===attempt.attemptId))){
+          slice.pending=null;closeModal();
+        }
+        for(const job of [...LIVE_PHOTO_QUEUE])if(job.assignmentId===id){
+          LIVE_PHOTO_QUEUE.splice(LIVE_PHOTO_QUEUE.indexOf(job),1);releaseLivePhotoJob(job);
+        }
+        if(attempt){slice.issueDrafts.delete(attempt.attemptId);LIVE_OFFLINE_COMPLETIONS.delete(attempt.attemptId);slice.leases.delete(attempt.attemptId);slice.photoSlots.delete(attempt.attemptId);slice.submissions.delete(attempt.attemptId);}
+        slice.attempts.delete(id);slice.maidReads?.delete(id);slice.expandedMaidAssignments.delete(id);
+        if(state.liveView==='my')document.querySelector('[data-maid-room-task="'+CSS.escape(id)+'"]')?.remove();
+      }
+      function reconcileMaidAssignmentCards(rows){
+        const list=document.querySelector('[data-live-assignment-list]');
+        if(!list)return;
+        const existing=new Map([...list.querySelectorAll('[data-maid-room-task]')].map(el=>[el.dataset.maidRoomTask,el]));
+        for(const el of list.querySelectorAll('.inline-empty'))el.remove();
+        let next=list.firstElementChild;
+        for(const row of rows){
+          let card=existing.get(row.assignmentId);
+          if(!card){const template=document.createElement('template');template.innerHTML=renderMaidCleaningAssignment(row);card=template.content.firstElementChild;}
+          if(card!==next)list.insertBefore(card,next);next=card.nextElementSibling;
+        }
+        if(!rows.length)list.innerHTML='<section class="inline-empty"><h3>통보된 업무가 없습니다</h3></section>';
+      }
+      async function refreshVisibleAssignmentData(sync){
+        if(!cleaningActor())return true;
+        const slice=cleaningState(),date=slice.serviceDate,view=state.liveView,homeDate=addIsoDays(liveOperationalDate(),1);
+        let version=slice.loadRevision;
+        const current=()=>assignmentSyncVisible(sync)&&cleaningState()===slice&&date===slice.serviceDate&&version===slice.loadRevision;
+        if(state.role==='admin'&&!['today','cleaning'].includes(view))return true;
+        const fetchRows=async day=>{
+          const {data}=await apiRequest('/v1/assignments?serviceDate='+encodeURIComponent(day));
+          if(!Array.isArray(data?.assignments))throw new Error('Missing assignment list');
+          return data.assignments;
+        };
+        const reads=[fetchRows(date)];
+        if(state.role==='admin'&&view==='today'&&homeDate!==date)reads.push(fetchRows(homeDate));
+        let rows,tomorrow;
+        try{[rows,tomorrow]=await Promise.all(reads);}
+        catch(error){
+          if(current()&&state.role==='maid'&&[401,403].includes(error.status)){
+            for(const row of slice.assignments)revokeMaidAssignment(row,slice);
+            slice.assignments=[];slice.status='error';slice.error=error;
+            clearActiveCleaningPhotoUrls();if(state.liveView==='my')renderLiveSurface();
+          }
+          throw error;
+        }
+        if(!current()||view!==state.liveView)return true;
+        if(state.role==='admin'){
+          const home=state.remote.homeAssignments,changed=JSON.stringify(slice.assignments)!==JSON.stringify(rows);
+          const homeRows=view==='today'?(tomorrow||rows).filter(row=>row.isCurrent===true):null;
+          const homeChanged=homeRows&&(home.date!==homeDate||JSON.stringify(home.items)!==JSON.stringify(homeRows));
+          if(slice.busy||document.getElementById('modal-root')?.hasChildNodes()||assignmentEditorActive(document.getElementById('main-content'))){sync.adminDeferred=!!(changed||homeChanged);return true;}
+          sync.adminDeferred=false;
+          if(homeChanged)Object.assign(home,{status:'ready',date:homeDate,items:homeRows,lastSuccessAt:new Date().toISOString()});
+          if(changed&&!await loadLiveCleaning({quiet:true}))return false;
+          if(assignmentSyncVisible(sync)&&view===state.liveView&&date===slice.serviceDate&&(changed||homeChanged)&&!slice.busy&&!document.getElementById('modal-root')?.hasChildNodes()&&!assignmentEditorActive(document.getElementById('main-content'))){
+            if(view==='today')scheduleLiveReadRender();else if(!slice.inspectionDetail)renderLiveSurface();
+          }
+          return true;
+        }
+        const active=rows.filter(row=>row.isCurrent===true&&row.notifiedAt),ids=new Set(active.map(row=>row.assignmentId));
+        const previous=new Map(slice.assignments.map(row=>[row.assignmentId,row]));
+        const removed=slice.assignments.filter(row=>!ids.has(row.assignmentId));
+        for(const row of removed)revokeMaidAssignment(row,slice);
+        if(removed.length){
+          pruneLiveCleaningPhotoPreviews();refreshLivePhotoQueueStatus();
+          toast('담당이 변경되어 회수된 업무를 목록에서 제외했습니다.');
+        }
+        const initialized=slice.maidAssignmentsInitialized;
+        if(!initialized||JSON.stringify(slice.assignments)!==JSON.stringify(active))version=++slice.loadRevision;
+        Object.assign(slice,{assignments:active,status:'ready',maidAssignmentsInitialized:true,error:null,lastSuccessAt:new Date().toISOString()});
+        if(view==='my'&&!slice.inspectionDetail){
+          if(!document.querySelector('[data-live-assignment-list]'))renderLiveSurface();
+          reconcileMaidAssignmentCards(active);
+          // A card containing an upload or draft may stay mounted across revisions.
+          // Remove memo text as soon as its read no longer belongs to this assignment.
+          for(const memo of document.querySelectorAll('[data-live-assignment-list] room-fixed-memo')){
+            if(!roomMemoScope(memo))memo.clear();
+          }
+        }
+        const changed=active.filter(row=>{
+          const id=row.assignmentId,card=document.querySelector('[data-maid-room-task="'+CSS.escape(id)+'"]');
+          const changedRow=!initialized||JSON.stringify(row)!==JSON.stringify(previous.get(id));
+          if(changedRow)sync.pendingCards.add(id);
+          return sync.pendingCards.has(id)&&!slice.busy&&!assignmentEditorActive(card)&&
+            !LIVE_PHOTO_QUEUE.some(job=>job.assignmentId===id)&&
+            !(modalTrigger?.closest?.('[data-maid-room-task]')?.dataset.maidRoomTask===id&&document.getElementById('modal-root')?.hasChildNodes());
+        });
+        for(const id of sync.pendingCards)if(!ids.has(id))sync.pendingCards.delete(id);
+        // Keep user input and in-progress uploads in their original DOM node.
+        // Only changed cards need new summaries or detail requests.
+        const pending=[...changed];
+        await Promise.all(Array.from({length:Math.min(4,pending.length)},async()=>{
+          while(pending.length&&current()){
+            const row=pending.shift();
+            if(!await loadLiveMaidSummary(row,{force:true}))continue;
+            if(!current())return;
+            if(slice.expandedMaidAssignments.has(row.assignmentId)){
+              const card=document.querySelector('[data-maid-room-task="'+CSS.escape(row.assignmentId)+'"]');
+              if(assignmentEditorActive(card)||LIVE_PHOTO_QUEUE.some(job=>job.assignmentId===row.assignmentId)||document.getElementById('modal-root')?.hasChildNodes())continue;
+              if(!await loadLiveMaidDetail(row.assignmentId,{force:true})||assignmentEditorActive(card)||LIVE_PHOTO_QUEUE.some(job=>job.assignmentId===row.assignmentId)||document.getElementById('modal-root')?.hasChildNodes())continue;
+            }else refreshLiveMaidAssignment(row.assignmentId);
+            sync.pendingCards.delete(row.assignmentId);
+          }
+        }));
+        return true;
+      }
+      function refreshOpenNotificationList(){
+        const current=document.querySelector('#modal-root .notification-list');
+        if(!current)return;
+        const template=document.createElement('template');template.innerHTML=renderLiveNotificationListMarkup();
+        const list=template.content.querySelector('.notification-list');
+        if(!list||current.innerHTML===list.innerHTML)return;
+        const focus=historyFocusDescriptor(document.activeElement),restore=current.contains(document.activeElement);
+        current.replaceChildren(...list.childNodes);
+        const readAll=document.querySelector('#modal-root [data-action="notification-mark-all-read"]');
+        if(readAll)readAll.disabled=!(state.remote.notifications.items||[]).some(item=>!item.readAt)||state.remote.notifications.busy;
+        if(restore)findHistoryFocusTarget(focus)?.focus({preventScroll:true});
+      }
+      let noticeAudio=null;
+      function soundPreferenceKey(){return 'castle-art:sound:v1:'+runtimeProjectRef()+':'+(state.remote.auth.user?.profileId||'');}
+      function noticeSoundEnabled(){try{return localStorage.getItem(soundPreferenceKey())==='on';}catch{return false;}}
+      function soundSettingsActions(){
+        const enabled=noticeSoundEnabled();
+        return '<div class="job-actions" data-notice-sound>'+button(enabled?'알림음 끄기':'알림음 켜기','live-sound-toggle','outline','aria-pressed="'+enabled+'"')+button('소리 테스트','live-sound-test','outline')+'</div>';
+      }
+      function playNoticeTone(context){
+        const tone=context.createOscillator(),gain=context.createGain(),now=context.currentTime;
+        tone.frequency.value=740;gain.gain.setValueAtTime(0.001,now);gain.gain.exponentialRampToValueAtTime(0.12,now+0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001,now+0.23);tone.connect(gain);gain.connect(context.destination);
+        tone.start(now);tone.stop(now+0.24);tone.onended=()=>{tone.disconnect();gain.disconnect();};
+      }
+      async function activateNoticeAudio(){
+        const Audio=window.AudioContext||window.webkitAudioContext;
+        if(!Audio)return false;
+        try{noticeAudio=noticeAudio||new Audio();if(noticeAudio.state!=='running')await noticeAudio.resume();return noticeAudio.state==='running';}catch{return false;}
+      }
+      async function handleNoticeSound(test){
+        const key=soundPreferenceKey(),enabled=noticeSoundEnabled(),next=test||!enabled;
+        const allowed=next?await activateNoticeAudio():false;
+        if(key!==soundPreferenceKey()||!liveRoleAllowed('admin','maid'))return;
+        if(!test){
+          try{localStorage.setItem(key,next?'on':'off');}catch{toast('브라우저에서 소리 설정을 저장할 수 없습니다.','error');return;}
+          const row=document.querySelector('[data-notice-sound]');if(row){row.outerHTML=soundSettingsActions();document.querySelector('[data-action="live-sound-toggle"]')?.focus({preventScroll:true});}
+        }
+        if(next&&!allowed){toast('소리 테스트를 눌러 재생을 허용하고 브라우저의 소리 설정을 확인해 주세요.','error');return;}
+        if(test)playNoticeTone(noticeAudio);
+      }
+      // One atomic claim per notification across the origin's tabs. Keep only
+      // opaque IDs for a day; API contents are never copied to browser storage.
+      async function claimNoticeSound(id){
+        if(!window.indexedDB)return false;
+        return new Promise(resolve=>{
+          const open=indexedDB.open('castle-art-notice-tones',1);
+          open.onupgradeneeded=()=>open.result.createObjectStore('heard',{keyPath:'id'}).createIndex('playedAt','playedAt');
+          open.onerror=open.onblocked=()=>resolve(false);
+          open.onsuccess=()=>{
+            const db=open.result,tx=db.transaction('heard','readwrite'),store=tx.objectStore('heard');
+            store.add({id,playedAt:Date.now()});
+            const old=store.index('playedAt').openKeyCursor(IDBKeyRange.upperBound(Date.now()-86400000));
+            old.onsuccess=()=>{const cursor=old.result;if(cursor){store.delete(cursor.primaryKey);cursor.continue();}};
+            tx.oncomplete=()=>{db.close();resolve(true);};
+            tx.onabort=tx.onerror=()=>{db.close();resolve(false);};
+          };
+        });
+      }
+      async function observeNoticeSounds(items){
+        const sync=assignmentUpdates;if(!sync)return;
+        const previous=sync.seen;
+        sync.seen=new Set([...items.map(item=>item.id),...(previous||[])].slice(0,3000));
+        if(!previous||!assignmentSyncVisible(sync)||!noticeSoundEnabled()||noticeAudio?.state!=='running')return;
+        for(const item of items){
+          if(item.readAt||previous.has(item.id)||!PUSH_NOTICE_UUID.test(item.id||''))continue;
+          if(await claimNoticeSound(item.id)&&assignmentSyncVisible(sync)&&noticeSoundEnabled()&&noticeAudio?.state==='running')playNoticeTone(noticeAudio);
+        }
+      }
       function safePushProjectionKey(profileId=state.remote.auth.user?.profileId){return profileId?`castle-art:push:v1:${profileId}`:null;}
       function normalizeSafePushProjection(value){return value&&typeof value.id==='string'&&/^[0-9a-f-]{36}$/i.test(value.id)&&Number.isInteger(value.version)&&value.version>=1&&['active','retired'].includes(value.status)?{id:value.id,version:value.version,status:value.status,createdAt:typeof value.createdAt==='string'?value.createdAt:null,updatedAt:typeof value.updatedAt==='string'?value.updatedAt:null,retiredAt:typeof value.retiredAt==='string'?value.retiredAt:null}:null;}
       function readSafePushProjection(profileId=state.remote.auth.user?.profileId){const key=safePushProjectionKey(profileId);if(!key)return null;try{return normalizeSafePushProjection(JSON.parse(localStorage.getItem(key)||'null'));}catch{return null;}}
@@ -10200,7 +10531,7 @@
           registration.addEventListener('updatefound',()=>{const worker=registration.installing;if(!worker)return;worker.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller){LIVE_RUNTIME.updateWaiting=true;render();toast('새 앱 버전이 준비됐습니다. 더보기에서 적용할 수 있습니다.');}});});
           navigator.serviceWorker.addEventListener('message',event=>{
             if(event.data?.type==='SW_ACTIVATED'){LIVE_RUNTIME.updateWaiting=false;render();}
-            if(event.data?.type==='PUSH_RECEIVED'&&liveMode()&&state.remote.auth.status==='authenticated')void loadLiveNotifications({quiet:true});
+            if(event.data?.type==='PUSH_RECEIVED'&&liveRoleAllowed('admin','maid'))queueAssignmentRefresh();
             if(event.data?.type==='PUSH_NOTIFICATION_OPEN'&&liveMode()){const id=event.data.notificationId;pendingPushNotice=PUSH_NOTICE_UUID.test(id||'')?id.toLowerCase():null;if(pendingPushNotice)void openPendingPushNotice();else if(state.remote.auth.status==='authenticated')void openLiveNotificationCenter();}
             if(event.data?.type==='PUSH_SUBSCRIPTION_CHANGE_REQUIRED'&&liveMode()&&state.remote.auth.status==='authenticated'&&typeof Notification!=='undefined'&&Notification.permission==='granted')void registerLivePushSubscription();
           });return registration;
@@ -10562,7 +10893,7 @@
       async function loadLiveNotifications({quiet=false}={}){
         const actor=state.remote.auth.user;if(!['admin','maid'].includes(actor?.role))return false;
         const slice=state.remote.notifications,generation=LIVE_RUNTIME.authGeneration,revision=(slice.loadRevision||0)+1;const current=()=>generation===LIVE_RUNTIME.authGeneration&&slice===state.remote.notifications&&revision===slice.loadRevision;slice.loadRevision=revision;if(!quiet){slice.status='loading';slice.error=null;render();}
-        try{const data=await livePageItems('/v1/notifications?limit=100','notifications'),requestId=null;if(!current())return false;Object.assign(slice,{status:'ready',items:Array.isArray(data?.notifications)?data.notifications:[],nextCursor:data?.nextCursor||null,error:null,requestId,lastSuccessAt:new Date().toISOString()});syncLiveNotificationBadge();if(!quiet)render();return true;}
+        try{const data=await livePageItems('/v1/notifications?limit=100','notifications'),requestId=null;if(!current())return false;Object.assign(slice,{status:'ready',items:Array.isArray(data?.notifications)?data.notifications:[],nextCursor:data?.nextCursor||null,error:null,requestId,lastSuccessAt:new Date().toISOString()});syncLiveNotificationBadge();refreshOpenNotificationList();void observeNoticeSounds(slice.items);if(!quiet)render();return true;}
         catch(error){if(!current())return false;Object.assign(slice,{status:'error',error,requestId:error.requestId||null});if(!quiet)render();return false;}
       }
       async function loadLiveCleaning({quiet=false,focusRoomId=null}={}){
@@ -10610,6 +10941,7 @@
         const assignment=cleaningState().assignments.find(item=>item.assignmentId===assignmentId),target=document.querySelector('[data-maid-room-task="'+CSS.escape(assignmentId)+'"]');if(!assignment||!target)return;
         const template=document.createElement('template');template.innerHTML=renderMaidCleaningAssignment(assignment);
         if(summaryOnly){const next=template.content.querySelector('.maid-room-task-toggle-meta');if(next)target.querySelector('.maid-room-task-toggle-meta')?.replaceWith(next);return;}
+        if(assignmentUpdates?.pendingCards.has(assignmentId)&&(assignmentEditorActive(target)||LIVE_PHOTO_QUEUE.some(job=>job.assignmentId===assignmentId)||document.getElementById('modal-root')?.hasChildNodes()))return;
         const active=document.activeElement,focus=historyFocusDescriptor(active);target.replaceWith(template.content.firstElementChild);
         if(active&&!active.isConnected)findHistoryFocusTarget(focus)?.focus({preventScroll:true});syncLiveCleaningPhotoSurface();
       }
@@ -10682,6 +11014,7 @@
           const response=await apiRequest('/v1/assignments?serviceDate='+encodeURIComponent(date));if(!current())return false;
           if(!Array.isArray(response.data?.assignments))throw new ApiRequestError('assignments missing',{status:502,code:'INVALID_RESPONSE'});
           const assignments=response.data.assignments.filter(item=>item.isCurrent===true&&!!item.notifiedAt),ids=new Set(assignments.map(item=>item.assignmentId));
+          for(const row of slice.assignments)if(!ids.has(row.assignmentId))revokeMaidAssignment(row,slice);
           for(const [id,attempt]of slice.attempts)if(!ids.has(id)){slice.attempts.delete(id);slice.photoSlots.delete(attempt?.attemptId);slice.submissions.delete(attempt?.attemptId);slice.maidReads?.delete(id);slice.expandedMaidAssignments.delete(id);}
           Object.assign(slice,{status:'ready',assignments,requestId:response.requestId,lastSuccessAt:new Date().toISOString(),maidAssignmentsInitialized:true});
           assignments.forEach(liveMaidReadRecord);pruneLiveCleaningPhotoPreviews();
@@ -11099,7 +11432,7 @@
         if(admin){const handoff=slice.recalledAssignment;
           const recallNotice=handoff?`<div class="notice notice-info" role="status"><span>${handoff.roomNumber?esc(handoff.roomNumber)+'호':'객실'} 배정을 회수했습니다.</span>${button('새 담당 지정','cleaning-recall-reassign','outline',slice.busy?'disabled':'')}</div>`:'';
           const assignmentCount=liveAssignmentRows().length,progressCount=slice.assignments.filter(item=>item.isCurrent&&item.notifiedAt).length,inspectionCount=slice.inspections.length,historyCount=state.remote.cleaningHistory.status==='ready'?state.remote.cleaningHistory.items.length:'조회',todayActive=state.cleaningTab==='assignment-today',tomorrowActive=state.cleaningTab==='assignment-tomorrow';return `<div class="view-stack">${cleaningErrorMarkup(slice.error)}${receipt}${recallNotice}${slice.busy?`<div class="auth-progress" role="status"><span class="auth-spinner"></span><span>${esc(slice.operation||'명령')} 처리 중</span></div>`:''}<div class="tab-header"><div><h2>청소 관리</h2></div></div><div class="tabs" role="tablist" aria-label="청소 상태">${liveCleaningTabButton('assignment-today','오늘 배정',todayActive?assignmentCount:'조회')}${liveCleaningTabButton('assignment-tomorrow','내일 배정',tomorrowActive?assignmentCount:'조회')}${liveCleaningTabButton('progress','진행 중',progressCount)}${liveCleaningTabButton('inspection','검수 대상 목록',inspectionCount)}${liveCleaningTabButton('done','완료',historyCount)}</div>${renderLiveAdminCleaningTab()}</div>`;}
-        return `<div class="view-stack">${cleaningErrorMarkup(slice.error)}${receipt}${slice.busy?`<div class="auth-progress" role="status"><span class="auth-spinner"></span><span>${esc(slice.operation||'명령')} 처리 중</span></div>`:''}<div class="mobile-section-title"><div><h2>내 업무</h2></div>${button('최신 상태 조회','cleaning-refresh','outline',slice.busy?'disabled':'')}</div><div class="field"><label for="cleaning-service-date">청소일</label><input id="cleaning-service-date" class="input-control" type="date" value="${esc(slice.serviceDate)}" ${slice.busy?'disabled':''}></div>${slice.assignments.map(renderMaidCleaningAssignment).join('')||'<section class="inline-empty"><h3>통보된 업무가 없습니다</h3></section>'}<div data-maid-change-requests>${renderLiveMaidChangeRequests()}</div></div>`;
+        return `<div class="view-stack">${cleaningErrorMarkup(slice.error)}${receipt}${slice.busy?`<div class="auth-progress" role="status"><span class="auth-spinner"></span><span>${esc(slice.operation||'명령')} 처리 중</span></div>`:''}<div class="mobile-section-title"><div><h2>내 업무</h2></div>${button('최신 상태 조회','cleaning-refresh','outline',slice.busy?'disabled':'')}</div><div class="field"><label for="cleaning-service-date">청소일</label><input id="cleaning-service-date" class="input-control" type="date" value="${esc(slice.serviceDate)}" ${slice.busy?'disabled':''}></div><div class="view-stack" data-live-assignment-list>${slice.assignments.map(renderMaidCleaningAssignment).join('')||'<section class="inline-empty"><h3>통보된 업무가 없습니다</h3></section>'}</div><div data-maid-change-requests>${renderLiveMaidChangeRequests()}</div></div>`;
       }
 
       async function previewLiveAssignments(strategy=cleaningState().previewStrategy){
@@ -11486,15 +11819,16 @@
         if(liveAttemptPhotoPending(context.attempt.attemptId)){toast('사진 전송과 저장 확인 후 제출할 수 있습니다.','error');return;}
         const current=cleaningCurrentSubmission(context.attempt.attemptId),input=document.getElementById(`cleaning-candles-${context.attempt.attemptId}`),candleCount=confirmation?.count??Number(input?.value);if(!Number.isSafeInteger(candleCount)||candleCount<0||candleCount>2147483647){toast('촛불 수량을 0 이상의 정수로 입력하세요.','error');return;}
         const generation=LIVE_RUNTIME.authGeneration;
+        const stillAssigned=()=>generation===LIVE_RUNTIME.authGeneration&&cleaningState().assignments.some(row=>row.assignmentId===assignmentId&&row.revision===context.assignment.revision&&row.isCurrent&&row.notifiedAt);
         await runLiveCleaningMutation({path:`/v1/attempts/${encodeURIComponent(context.attempt.attemptId)}/submissions`,body:{clientSubmissionId:crypto.randomUUID(),expectedRevision:Number(current?.currentRevision)||0,candleCount},label:'청소 검수 요청 제출',beforeRequest:async()=>{
-          const {data}=await apiRequest('/v1/rooms/candles?'+new URLSearchParams({roomId:context.assignment.roomId}));if(generation!==LIVE_RUNTIME.authGeneration)return false;
+          const {data}=await apiRequest('/v1/rooms/candles?'+new URLSearchParams({roomId:context.assignment.roomId}));if(!stillAssigned())return false;
           const candle=data?.items?.find(item=>item.roomId===context.assignment.roomId);
           if(!candle||!Number.isSafeInteger(candle.count)||!Number.isSafeInteger(candle.roomStateVersion))throw new ApiRequestError('candle response invalid',{status:502,code:'INVALID_RESPONSE'});
           if(confirmation&&confirmation.version!==candle.roomStateVersion)throw new ApiRequestError('candle state changed',{status:409,code:'STALE_VERSION'});
           if(candleCount<candle.count&&!confirmation){showModal({title:'촛불을 회수했나요?',body:`<p>${candle.count}개 → ${candleCount}개</p>`,confirmLabel:'회수 확인·제출',confirmAction:'cleaning-submit-confirm',confirmExtra:`data-id="${esc(assignmentId)}" data-count="${candleCount}" data-version="${candle.roomStateVersion}"`});return false;}
           // Submission snapshots do not update the shared room candle ledger on the server.
           if(candleCount!==candle.count)await mutationApiRequest('/v1/rooms/'+encodeURIComponent(context.assignment.roomId)+'/candles',{body:{count:candleCount,expectedRoomVersion:candle.roomStateVersion,reasonCode:'CANDLE_ADJUSTED',physicallyVerified:!!confirmation}});
-          if(generation!==LIVE_RUNTIME.authGeneration)return false;
+          if(!stillAssigned())return false;
           // Keep the server's completion/submission contracts, but finish both under one UI lock.
           // Only a confirmed completion may proceed; retries after a partial success skip this step.
           if(context.attempt.status==='in_progress'){
@@ -11502,7 +11836,7 @@
               const completed=result?.attempt;
               if(completed?.attemptId!==context.attempt.attemptId||completed.assignmentId!==context.assignment.assignmentId||completed.assignmentRevision!==context.assignment.revision||completed.status!=='field_completed'||!Number.isSafeInteger(completed.executionVersion)||completed.executionVersion<=context.attempt.executionVersion||!Number.isFinite(Date.parse(completed.fieldCompletedAt)))throw new ApiRequestError('completion response invalid',{status:502,code:'INVALID_RESPONSE'});
             }});
-            if(generation!==LIVE_RUNTIME.authGeneration)return false;
+            if(!stillAssigned())return false;
             cleaningState().attempts.set(context.assignment.assignmentId,data.attempt);
             cleaningState().leases.delete(context.attempt.attemptId);
           }
@@ -11645,7 +11979,7 @@
         toast(navigator.onLine?'현장 완료를 서버에 확인합니다.':'현장 완료 기록 대기 · 연결되면 전송합니다.');render();await syncLiveOfflineCompletions();
       }
       async function syncLiveOfflineCompletions(){
-        if(!cleaningActor('maid')||liveOfflineSyncBusy||!navigator.onLine)return;liveOfflineSyncBusy=true;
+        if(!cleaningActor('maid')||liveOfflineSyncBusy||!navigator.onLine||!LIVE_OFFLINE_COMPLETIONS.size)return;liveOfflineSyncBusy=true;
         try{for(const [attemptId,event]of LIVE_OFFLINE_COMPLETIONS){if(event.generation!==LIVE_RUNTIME.authGeneration)continue;try{const {data}=await apiRequest('/v1/offline-events',{method:'POST',body:event.body,idempotencyKey:event.key});if(event.generation!==LIVE_RUNTIME.authGeneration)break;if(!['applied','quarantined'].includes(data?.outcome))throw new ApiRequestError('invalid offline result',{status:502,code:'INVALID_RESPONSE'});LIVE_OFFLINE_COMPLETIONS.delete(attemptId);cleaningState().leases.delete(attemptId);toast(data.outcome==='applied'?'현장 완료를 반영했습니다.':'완료 기록이 관리자 확인 대상으로 접수됐습니다.');await loadLiveCleaning({quiet:true});}catch(error){if(event.generation===LIVE_RUNTIME.authGeneration)toast(`완료 기록 전송 대기 · ${apiErrorCopy(error)}`,'error');break;}}}finally{liveOfflineSyncBusy=false;render();}
       }
       window.addEventListener('online',()=>{void syncLiveOfflineCompletions();void drainLivePhotoQueue();void refreshLiveOperationalDay({resume:true});});
@@ -11968,7 +12302,7 @@
       livePayrollComplaintActions.forEach(action=>rebuiltActions.add(action));
       ['live-payroll-toggle','live-payroll-reconfirm','live-payroll-toggle-save','live-payroll-reset-pending','live-payroll-marker-retry'].forEach(action=>{livePayrollComplaintActions.add(action);rebuiltActions.add(action);});
       ['live-payroll-start','live-payroll-carry','live-payroll-result','live-payroll-correction','live-payroll-reversal','live-payroll-late-carry','live-complaint-review','live-complaint-decision','live-complaint-response','live-complaint-appeal','live-complaint-close','live-complaint-rework','retire-live-push'].forEach(action=>mutationActions.add(action));
-      rebuiltActions.add('retire-live-push');
+      for(const action of ['retire-live-push','live-sound-toggle','live-sound-test'])rebuiltActions.add(action);
       rebuiltActions.add('live-inspection-photo');
       rebuiltActions.add('live-registered-photo');
       ['cleaning-submit-confirm','live-cleaning-history-detail','live-inspection-photo-retry','live-cleaning-photo','live-maid-detail','live-maid-work-history'].forEach(action=>rebuiltActions.add(action));
@@ -12289,6 +12623,7 @@
         if(a==='rates'){openActionRates(el);return;}
         if(a==='account-status'){openAccountStatus(el);return;}
         if(a==='demo-info'){openDemoInformation(el);return;}
+        if(a==='live-sound-toggle'||a==='live-sound-test'){if(liveRoleAllowed('admin','maid'))void handleNoticeSound(a==='live-sound-test');return;}
         if(a==='notification-permission'){
           if(!liveMode()&&!state.notificationsEnabled&&isLocked()){toast('최신 상태를 확인하기 전에는 알림 허용 상태를 바꿀 수 없습니다.','error');return;}
           openNotificationStatus(el);return;
@@ -13313,9 +13648,15 @@
       let pwaReloading=false,pwaUpdateRequested=false;
       navigator.serviceWorker?.addEventListener('controllerchange',()=>{if(!pwaUpdateRequested||pwaReloading)return;pwaReloading=true;location.reload();});
       window.addEventListener('storage',event=>{
-        if(!liveMode()||event.key!==liveSessionKey())return;
+        if(!liveMode())return;
+        if(liveRoleAllowed('admin','maid')&&event.key===soundPreferenceKey()){
+          const row=document.querySelector('[data-notice-sound]');
+          if(row){const action=row.contains(document.activeElement)?document.activeElement.dataset.action:null;row.outerHTML=soundSettingsActions();if(action)document.querySelector('[data-action="'+CSS.escape(action)+'"]')?.focus({preventScroll:true});}
+          return;
+        }
+        if(event.key!==liveSessionKey())return;
         let incoming=null;try{incoming=safeStoredLiveSession(JSON.parse(event.newValue||'null'));}catch{}
-        if(liveAllowsPersistentSession()&&incoming&&sameLiveActorIdentity(state.remote.auth.user,incoming.user)){
+        if(liveAllowsPersistentSession()&&incoming&&sameLiveActorIdentity(state.remote.auth.user,incoming.user)&&sameLiveSession(state.remote.auth.session,incoming)){
           const actor=safeLiveActor(incoming.user),mustChangeChanged=!!state.remote.auth.user?.mustChangePassword!==actor.mustChangePassword,settled=['authenticated','changing-password'].includes(state.remote.auth.status);
           if(mustChangeChanged){LIVE_RUNTIME.authGeneration+=1;clearLiveAuthSurface();if(actor.mustChangePassword){const empty=initialRemoteState();state.remote.accounts=empty.accounts;state.remote.rooms=empty.rooms;}}
           const nextStatus=!mustChangeChanged&&state.remote.auth.status==='changing-password'?'changing-password':'authenticated',passwordMode=mustChangeChanged?actor.mustChangePassword:state.remote.auth.passwordMode;
@@ -13323,10 +13664,12 @@
           if(mustChangeChanged||!settled){render();if(mustChangeChanged&&!actor.mustChangePassword)void loadLiveRoleData();}
           return;
         }
-        beginStoredSessionTransition();
-        clearTimeout(LIVE_RUNTIME.storageTimer);LIVE_RUNTIME.storageTimer=setTimeout(()=>{const stored=readStoredLiveSession();if(stored){void restoreLiveSession();return;}endLiveSession();render();},50);
+        reloadChangedStoredSession();
       });
-      document.addEventListener('visibilitychange',()=>{if(document.hidden){maskPin();clearLivePageSecretsForHide();return;}if(liveMode()&&state.remote.auth.status==='authenticated'){void refreshLiveActor();void refreshLiveOperationalDay({resume:true});void loadLiveNotifications({quiet:true});}});
+      document.addEventListener('visibilitychange',()=>{resumeAssignmentUpdates();if(document.hidden){maskPin();clearLivePageSecretsForHide();return;}if(liveMode()&&state.remote.auth.status==='authenticated'){void refreshLiveActor();void refreshLiveOperationalDay({resume:true});}});
+      for(const event of ['focus','online','offline','pageshow'])window.addEventListener(event,resumeAssignmentUpdates);
+      window.addEventListener('pagehide',()=>{if(assignmentUpdates){closeAssignmentSocket(assignmentUpdates);clearTimeout(assignmentUpdates.timer);}});
+      document.addEventListener('click',()=>{if(liveRoleAllowed('admin','maid')&&noticeSoundEnabled()&&noticeAudio?.state!=='running')void activateNoticeAudio();},true);
       document.addEventListener('click',event=>{if(liveMode()&&event.target.closest('[data-action]')){rememberCurrentHistoryRoute();liveHistoryRestoreSequence+=1;restoringHistory=false;}},true);
       window.addEventListener('popstate',handleHistoryNavigation);
       window.addEventListener('hashchange',()=>{
