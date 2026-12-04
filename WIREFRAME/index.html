@@ -3993,7 +3993,7 @@
       }
       function establishLiveActor(actor,session,remember){
         const safe=safeLiveActor(actor);if(!safe)throw new ApiRequestError('actor invalid',{status:502,code:'INVALID_RESPONSE'});
-        const next={...session,user:safe,remember:!!remember};state.remote.auth={...state.remote.auth,status:'authenticated',user:safe,session:persistLiveSession(next,remember)||next,error:null,remember:!!remember,passwordMode:false};const pushProjection=readSafePushProjection(safe.profileId);if(pushProjection)state.remote.push={...state.remote.push,status:pushProjection.status==='active'?'active':'idle',subscription:pushProjection};state.role=safe.role;state.liveView=requestedLiveView(safe.role)||defaultLiveView(safe.role);applyLiveLocationRoute();syncLiveViewUrl();syncAuthState(state);scheduleLiveRefresh();return safe;
+        const next={...session,user:safe,remember:!!remember};state.remote.auth={...state.remote.auth,status:'authenticated',user:safe,session:persistLiveSession(next,remember)||next,error:null,remember:!!remember,passwordMode:false};const pushProjection=readSafePushProjection(safe.profileId);state.remote.push={status:pushProjection?.status==='active'?'remembered':'idle',subscription:pushProjection,error:null,lastSuccessAt:null,busy:false};state.role=safe.role;state.liveView=requestedLiveView(safe.role)||defaultLiveView(safe.role);applyLiveLocationRoute();syncLiveViewUrl();syncAuthState(state);scheduleLiveRefresh();return safe;
       }
       function clearLiveAuthSurface(){
         stopAssignmentUpdates();
@@ -5059,13 +5059,32 @@
         return `<div class="view-stack"><div class="mobile-section-title"><h2>내 업무</h2></div><section class="notice notice-warning" role="alert"><div><strong>청소 업무 연결이 비활성 상태입니다.</strong><p>관리자에게 운영 설정 확인을 요청하세요.</p>${button('설정 다시 확인','retry-runtime-config','outline')}</div></section></div>`;
       }
       function pwaInstallLabel(){if(LIVE_RUNTIME.installed)return '설치됨';if(LIVE_RUNTIME.installPrompt)return '이 기기에 설치 가능';if(/iPad|iPhone|iPod/.test(navigator.userAgent))return 'Safari 공유 메뉴에서 홈 화면에 추가';return '브라우저 설치 메뉴 사용 가능';}
-      function browserNotificationLabel(){if(!('Notification' in window))return '이 브라우저는 알림을 지원하지 않음';if(Notification.permission==='denied')return '브라우저 설정에서 알림이 차단됨';if(state.remote.push.status==='active')return '브라우저 알림·서버 푸시 연결됨';if(state.remote.push.status==='error')return `권한 허용 · ${apiErrorCopy(state.remote.push.error,'서버 푸시 연결 실패')}`;if(Notification.permission==='granted')return '브라우저 알림 허용됨 · 서버 등록 필요';return '알림 권한 요청 전';}
+      function pushRegistrationFailure(error){
+        if(error?.code==='PUSH_NOT_SUPPORTED')return '이 브라우저는 기기 알림 등록을 지원하지 않습니다.';
+        if(error?.status===409)return '기기 등록 상태가 변경됐습니다. 현재 계정과 기기에서 다시 확인해 주세요.';
+        if(error?.status===401||error?.status===403)return '알림을 등록할 권한을 확인하지 못했습니다. 다시 로그인해 주세요.';
+        return '기기 등록 상태를 확인하지 못했습니다. 다시 시도해 주세요.';
+      }
+      function browserNotificationLabel(){
+        if(!('Notification' in window))return '이 브라우저는 알림을 지원하지 않음';
+        if(Notification.permission==='denied')return '기기 알림 권한이 차단됨';
+        const push=state.remote.push;
+        if(push.status==='loading')return '서버에 이 기기의 등록 상태 확인 중';
+        if(push.status==='error')return pushRegistrationFailure(push.error);
+        if(Notification.permission!=='granted')return '기기 알림 권한 요청 전';
+        if(push.status==='active')return '이 기기 서버 등록 확인 · 잠금 화면 수신 미확인';
+        if(push.status==='remembered')return '이전 등록 기록 있음 · 현재 기기 연결 확인 필요';
+        return '기기 알림 권한 허용 · 서버 등록 필요';
+      }
       function renderLiveMore(){
-        const actor=state.remote.auth.user,sessionLabel=state.remote.auth.remember?'이 기기에서 로그인 유지':'현재 탭 세션만 유지',pushActive=state.remote.push.status==='active',maidNotice=actor?.role==='maid'&&!cleaningWorkflowEnabled()?'<div class="live-role-note"><strong>청소 업무 연결이 비활성 상태입니다.</strong><br>관리자에게 운영 설정 확인을 요청하세요.</div>':'';
+        const actor=state.remote.auth.user,sessionLabel=state.remote.auth.remember?'이 기기에서 로그인 유지':'현재 탭 세션만 유지',pushActive=state.remote.push.status==='active'&&typeof Notification!=='undefined'&&Notification.permission==='granted',maidNotice=actor?.role==='maid'&&!cleaningWorkflowEnabled()?'<div class="live-role-note"><strong>청소 업무 연결이 비활성 상태입니다.</strong><br>관리자에게 운영 설정 확인을 요청하세요.</div>':'';
         if(actor?.role==='maid'&&state.remote.complaints.showList)return `${detailHeader('컴플레인·벌점','내 청소와 연결된 최근 31일 서버 기록')}${renderLiveComplaints()}`;
         const installAction=LIVE_RUNTIME.updateWaiting?button('새 버전 적용','apply-app-update','primary'):button(LIVE_RUNTIME.installed?'설치됨':'앱 설치','install-app','outline',LIVE_RUNTIME.installed?'disabled':'');
-        const pushAction=pushActive?button('푸시 해제','retire-live-push','outline'):button('알림 연결','notification-permission','outline',state.remote.push.busy?'disabled':'');
-        return `<div class="view-stack">${maidNotice}<div class="settings-grid">${actor?.role==='admin'?`${settingCard('wallet','청소 가격표','',button('가격표 수정','rates','outline'))}${settingCard('alert','오프라인 완료 확인','',button('기록 보기','live-quarantines','outline'))}` :''}${settingCard('user','계정·로그인',`${esc(actor?.displayName||'계정')} · ${esc(LIVE_ROLE_LABELS[actor?.role]||'역할 확인')} · ${sessionLabel}`,`${button('상태 보기','account-status','outline')}${button('비밀번호 변경','open-password-change','soft')}`)}${settingCard('download','앱 설치',LIVE_RUNTIME.updateWaiting?'새 앱 버전 적용 대기':pwaInstallLabel(),installAction)}${settingCard('bell','브라우저 알림',browserNotificationLabel(),pushAction)}${['admin','maid'].includes(actor?.role)?settingCard('bell','앱 알림음','소리가 들리지 않으면 소리 테스트를 눌러 주세요. 잠금 화면 소리는 기기 알림 설정을 따릅니다.',soundSettingsActions()):''}${settingCard('alert','컴플레인·벌점','',button('기록 보기','go-complaints','outline'))}${settingCard('sync','운영 연결',`마지막 확인 ${esc(liveTimeLabel(state.remote.accounts.lastSuccessAt||state.remote.rooms.lastSuccessAt||state.remote.payroll.lastSuccessAt))}`,button('다시 연결','refresh-live-all','outline'))}</div></div>`;
+        const push=state.remote.push,previouslyRegistered=push.subscription?.status==='active',retry=push.status==='error'||push.status==='remembered';
+        const pushAction=(pushActive?'':button(retry?'등록 다시 확인':'알림 연결','notification-permission','outline',push.busy?'disabled':''))+
+          (previouslyRegistered?button('푸시 해제','retire-live-push','outline',push.busy?'disabled':''):'');
+        const pushCard=['admin','maid'].includes(actor?.role)?settingCard('bell','브라우저 알림',browserNotificationLabel(),pushAction):'';
+        return `<div class="view-stack">${maidNotice}<div class="settings-grid">${actor?.role==='admin'?`${settingCard('wallet','청소 가격표','',button('가격표 수정','rates','outline'))}${settingCard('alert','오프라인 완료 확인','',button('기록 보기','live-quarantines','outline'))}` :''}${settingCard('user','계정·로그인',`${esc(actor?.displayName||'계정')} · ${esc(LIVE_ROLE_LABELS[actor?.role]||'역할 확인')} · ${sessionLabel}`,`${button('상태 보기','account-status','outline')}${button('비밀번호 변경','open-password-change','soft')}`)}${settingCard('download','앱 설치',LIVE_RUNTIME.updateWaiting?'새 앱 버전 적용 대기':pwaInstallLabel(),installAction)}${pushCard}${['admin','maid'].includes(actor?.role)?settingCard('bell','앱 알림음','소리가 들리지 않으면 소리 테스트를 눌러 주세요. 잠금 화면 소리는 기기 알림 설정을 따릅니다.',soundSettingsActions()):''}${settingCard('alert','컴플레인·벌점','',button('기록 보기','go-complaints','outline'))}${settingCard('sync','운영 연결',`마지막 확인 ${esc(liveTimeLabel(state.remote.accounts.lastSuccessAt||state.remote.rooms.lastSuccessAt||state.remote.payroll.lastSuccessAt))}`,button('다시 연결','refresh-live-all','outline'))}</div></div>`;
       }
 
 
@@ -5635,6 +5654,8 @@
           const roomId=decodeURIComponent(readyPath[1]),editor={roomId,roomNumber:liveRoomById(roomId)?.roomNumber||'해당 객실',generation:command.generation,retry:command.body};
           liveReadyRecovery=editor;showModal(recoveryOptions(editor));return;
         }
+        if(uncertainLiveMutation?.path==='/v1/push-subscriptions'){await registerLivePushSubscription();return;}
+        if(/^\/v1\/push-subscriptions\/[^/]+\/retire$/.test(uncertainLiveMutation?.path||'')){await retireLivePushSubscription();return;}
         if(isLiveRatePath(uncertainLiveMutation?.path)){await openLiveRates();return;}
         if(uncertainLiveMutation?.path.endsWith('/force-recall')){await submitLiveForceRecall(cleaningState().pendingForceRecall);return;}
         const command=uncertainLiveMutation;if(!command||command.busy||command.generation!==LIVE_RUNTIME.authGeneration||command.profileId!==state.remote.auth.user?.profileId)return;
@@ -10566,17 +10587,84 @@
       function writeSafePushProjection(value,profileId=state.remote.auth.user?.profileId){const key=safePushProjectionKey(profileId),safe=normalizeSafePushProjection(value);if(!key||!safe)return null;try{localStorage.setItem(key,JSON.stringify(safe));}catch{}return safe;}
       function clearSafePushProjection(profileId=state.remote.auth.user?.profileId){const key=safePushProjectionKey(profileId);if(!key)return;try{localStorage.removeItem(key);}catch{}}
       function base64UrlBytes(value){const normalized=String(value||'').replace(/-/g,'+').replace(/_/g,'/'),padded=normalized+'='.repeat((4-normalized.length%4)%4),raw=atob(padded),bytes=new Uint8Array(raw.length);for(let index=0;index<raw.length;index+=1)bytes[index]=raw.charCodeAt(index);return bytes;}
+      async function createDeviceRegistrationBody(registration,profileId,currentActor){
+        const {data:config}=await apiRequest('/v1/push-subscriptions/config');
+        if(!currentActor())return null;
+        const key=base64UrlBytes(config?.publicKey);
+        if(key.length!==65||!config.bindingProof)throw new ApiRequestError('invalid binding config',{status:502,code:'INVALID_RESPONSE'});
+        let browserSubscription=await registration.pushManager.getSubscription();
+        if(!currentActor())return null;
+        const optionsKey=browserSubscription?.options?.applicationServerKey;
+        if(optionsKey&&btoa(String.fromCharCode(...new Uint8Array(optionsKey))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')!==config.publicKey){
+          await browserSubscription.unsubscribe();browserSubscription=null;
+        }
+        if(!currentActor())return null;
+        if(!browserSubscription)browserSubscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+        if(!currentActor())return null;
+        const json=browserSubscription.toJSON(),stored=readSafePushProjection(profileId);
+        const body={bindingProof:config.bindingProof,subscription:{endpoint:json.endpoint,expirationTime:json.expirationTime??null,keys:{p256dh:json.keys?.p256dh,auth:json.keys?.auth}}};
+        if(stored?.status==='active')body.expectedCurrent={subscriptionId:stored.id,version:stored.version};
+        return body;
+      }
       async function registerLivePushSubscription(){
-        const slice=state.remote.push,generation=LIVE_RUNTIME.authGeneration,profileId=state.remote.auth.user?.profileId,currentActor=()=>generation===LIVE_RUNTIME.authGeneration&&profileId===state.remote.auth.user?.profileId;if(slice.busy||!['admin','maid'].includes(state.remote.auth.user?.role))return null;slice.busy=true;slice.error=null;slice.status='loading';render();
-        try{const registration=LIVE_RUNTIME.serviceWorkerRegistration||await registerPwaSupport();if(registration&&!registration.active)await navigator.serviceWorker.ready;if(!currentActor())return null;if(!registration?.pushManager)throw new ApiRequestError('push manager unavailable',{status:400,code:'PUSH_NOT_SUPPORTED'});const {data:config}=await apiRequest('/v1/push-subscriptions/config'),key=base64UrlBytes(config?.publicKey);if(!currentActor())return null;if(key.length!==65)throw new ApiRequestError('public key invalid',{status:502,code:'INVALID_RESPONSE'});let browserSubscription=await registration.pushManager.getSubscription();if(browserSubscription){const optionsKey=browserSubscription.options?.applicationServerKey;if(optionsKey&&btoa(String.fromCharCode(...new Uint8Array(optionsKey))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')!==String(config.publicKey))await browserSubscription.unsubscribe(),browserSubscription=null;}if(!browserSubscription)browserSubscription=await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});if(!currentActor())return null;const json=browserSubscription.toJSON(),current=readSafePushProjection(profileId),body={bindingProof:config.bindingProof,subscription:{endpoint:json.endpoint,expirationTime:json.expirationTime??null,keys:{p256dh:json.keys?.p256dh,auth:json.keys?.auth}}};if(current?.status==='active')body.expectedCurrent={subscriptionId:current.id,version:current.version};const {data}=await mutationApiRequest('/v1/push-subscriptions',{body});if(!currentActor())return null;const projection=writeSafePushProjection(data?.subscription,profileId);if(!projection)throw new ApiRequestError('subscription response invalid',{status:502,code:'INVALID_RESPONSE'});slice.subscription=projection;slice.status='active';slice.lastSuccessAt=new Date().toISOString();setNotificationPushEnabled(true);render();toast('이 기기의 서버 푸시를 연결했습니다.');return projection;}
-        catch(error){if(!currentActor())return null;slice.error=error;slice.status='error';render();toast(`${apiErrorCopy(error,'서버 푸시를 연결하지 못했습니다.')}${error.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');return null;}
-        finally{slice.busy=false;}
+        const slice=state.remote.push,generation=LIVE_RUNTIME.authGeneration,profileId=state.remote.auth.user?.profileId;
+        const currentActor=()=>generation===LIVE_RUNTIME.authGeneration&&state.remote.push===slice&&profileId===state.remote.auth.user?.profileId&&liveRoleAllowed('admin','maid');
+        if(!currentActor()||slice.busy)return null;
+        slice.busy=true;slice.error=null;slice.status='loading';render();
+        try{
+          const registration=LIVE_RUNTIME.serviceWorkerRegistration||await registerPwaSupport();
+          if(registration&&!registration.active)await navigator.serviceWorker.ready;
+          if(!currentActor())return null;
+          if(!registration?.pushManager||typeof Notification==='undefined')throw new ApiRequestError('push manager unavailable',{status:400,code:'PUSH_NOT_SUPPORTED'});
+          const pending=uncertainLiveMutation;
+          const replay=pending?.path==='/v1/push-subscriptions'&&pending.profileId===profileId&&pending.generation===generation;
+          if(!replay&&Notification.permission!=='granted')throw new ApiRequestError('permission required',{status:400,code:'PUSH_PERMISSION_REQUIRED'});
+          const body=replay?pending.body:await createDeviceRegistrationBody(registration,profileId,currentActor);
+          if(!body||!currentActor())return null;
+          const validateResult=data=>{
+            if(normalizeSafePushProjection(data?.subscription)?.status!=='active')throw new ApiRequestError('invalid registration receipt',{status:502,code:'INVALID_RESPONSE'});
+          };
+          const {data}=await mutationApiRequest('/v1/push-subscriptions',{body,validateResult});
+          if(!currentActor())return null;
+          const projection=writeSafePushProjection(data.subscription,profileId);
+          slice.subscription=projection;
+          const currentSubscription=await registration.pushManager.getSubscription();
+          if(!currentActor())return null;
+          const device=currentSubscription?.toJSON();
+          const matches=Notification.permission==='granted'&&device?.endpoint===body.subscription.endpoint&&device?.keys?.p256dh===body.subscription.keys.p256dh&&device?.keys?.auth===body.subscription.keys.auth;
+          slice.status=matches?'active':'remembered';slice.lastSuccessAt=new Date().toISOString();
+          setNotificationPushEnabled(matches);
+          toast(matches?'이 기기의 알림 등록을 확인했습니다.':'이 기기의 알림을 다시 연결해 주세요.');
+          return projection;
+        }catch(error){
+          if(!currentActor())return null;
+          slice.error=error;slice.status='error';toast(pushRegistrationFailure(error),'error');return null;
+        }finally{slice.busy=false;if(currentActor())render();}
       }
       async function retireLivePushSubscription({quiet=false}={}){
-        const slice=state.remote.push;if(slice.busy)return false;const profileId=state.remote.auth.user?.profileId,current=normalizeSafePushProjection(slice.subscription)||readSafePushProjection(profileId);slice.busy=true;render();
-        try{if(current?.status==='active')await mutationApiRequest(`/v1/push-subscriptions/${encodeURIComponent(current.id)}/retire`,{body:{expectedVersion:current.version}});const registration=LIVE_RUNTIME.serviceWorkerRegistration||('serviceWorker' in navigator?await navigator.serviceWorker.getRegistration('./'):null),browserSubscription=await registration?.pushManager?.getSubscription();await browserSubscription?.unsubscribe();clearSafePushProjection(profileId);slice.subscription=null;slice.status='idle';slice.error=null;setNotificationPushEnabled(false);render();if(!quiet)toast('이 기기의 서버 푸시를 해제했습니다.');return true;}
-        catch(error){slice.error=error;slice.status='error';if(!quiet){render();toast(`${apiErrorCopy(error,'서버 푸시를 해제하지 못했습니다.')}${error.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');}return false;}
-        finally{slice.busy=false;}
+        const slice=state.remote.push,profileId=state.remote.auth.user?.profileId,generation=LIVE_RUNTIME.authGeneration;
+        const currentActor=()=>state.remote.push===slice&&profileId===state.remote.auth.user?.profileId&&generation===LIVE_RUNTIME.authGeneration;
+        if(slice.busy||!profileId)return false;
+        const current=normalizeSafePushProjection(slice.subscription)||readSafePushProjection(profileId);
+        slice.busy=true;render();
+        try{
+          if(current?.status==='active'){
+            await mutationApiRequest(`/v1/push-subscriptions/${encodeURIComponent(current.id)}/retire`,{body:{expectedVersion:current.version},
+              validateResult:data=>{const retired=normalizeSafePushProjection(data?.subscription);if(retired?.id!==current.id||retired.status!=='retired')throw new ApiRequestError('invalid retirement receipt',{status:502,code:'INVALID_RESPONSE'});}});
+          }
+          if(!currentActor())return false;
+          const registration=LIVE_RUNTIME.serviceWorkerRegistration||('serviceWorker' in navigator?await navigator.serviceWorker.getRegistration('./'):null);
+          const subscription=await registration?.pushManager?.getSubscription();
+          if(!currentActor())return false;
+          await subscription?.unsubscribe();
+          if(!currentActor())return false;
+          clearSafePushProjection(profileId);slice.subscription=null;slice.status='idle';slice.error=null;
+          setNotificationPushEnabled(false);if(!quiet)toast('이 기기의 서버 푸시를 해제했습니다.');return true;
+        }catch(error){
+          if(!currentActor())return false;
+          slice.error=error;slice.status='error';
+          if(!quiet)toast('이 기기의 푸시 해제 결과를 확인하지 못했습니다. 다시 시도해 주세요.','error');return false;
+        }finally{slice.busy=false;if(currentActor()&&!quiet)render();}
       }
       async function registerPwaSupport(){
         if(!('serviceWorker' in navigator)||location.protocol==='file:')return null;
@@ -10608,7 +10696,7 @@
         if(Notification.permission==='denied'){showModal({title:'브라우저에서 알림이 차단됐습니다',subtitle:'사이트 설정에서 직접 허용해야 합니다.',body:'<div class="notice notice-warning">주소창의 사이트 설정에서 알림을 허용한 뒤 이 화면으로 돌아오세요.</div>'});return;}
         let permission=Notification.permission;if(permission==='default')permission=await Notification.requestPermission();
         if(permission!=='granted'){render();toast('알림 권한을 허용하지 않았습니다.');return;}
-        state.notificationsEnabled=true;setNotificationPushEnabled(true);await registerLivePushSubscription();
+        await registerLivePushSubscription();
       }
 
       function openAccountStatus(trigger=document.activeElement) {
@@ -10625,8 +10713,9 @@
       function openNotificationStatus(trigger=document.activeElement) {
         if(liveMode()){
           if(!('Notification' in window)){showModal({title:'브라우저 알림을 사용할 수 없습니다',subtitle:'현재 브라우저의 지원 상태입니다.',trigger,body:'<div class="notice notice-warning">iPhone·iPad에서는 Safari의 공유 메뉴에서 홈 화면에 추가한 뒤, 설치된 앱에서 알림을 연결해 주세요. PC·Android에서는 알림을 지원하는 최신 브라우저를 사용해 주세요.</div>'});return;}
-          if(state.remote.push.status==='active'){showModal({title:'서버 푸시 연결됨',subtitle:'이 기기의 현재 브라우저 구독이 서버 계정과 연결돼 있습니다.',trigger,body:'<div class="notice notice-success">앱을 닫은 동안에도 서버가 발송한 안전한 업무 알림을 받을 수 있습니다.</div><div class="notice notice-info" style="margin-top:12px">구독 endpoint와 암호 키는 화면·브라우저 저장소·로그에 남기지 않습니다.</div>',confirmLabel:'푸시 해제',confirmAction:'retire-live-push',confirmVariant:'danger'});return;}
-          showModal({title:Notification.permission==='granted'?'서버 푸시를 연결할까요?':'브라우저 알림을 허용할까요?',subtitle:Notification.permission==='granted'?'현재 계정의 업무 알림을 이 기기에서 받습니다.':'권한 요청은 확인 버튼을 누른 직후 한 번만 표시됩니다.',trigger,body:'<div class="notice notice-info">모든 업무 알림을 이 기기의 푸시로 받습니다. PC와 휴대폰에서 각각 알림을 연결해 주세요. 푸시를 놓쳐도 앱 알림함에서 확인할 수 있습니다.</div>',confirmLabel:Notification.permission==='granted'?'서버 푸시 연결':'브라우저 알림 허용·연결',confirmAction:'confirm-notification-permission'});return;
+          if(Notification.permission==='denied'){void requestBrowserNotificationPermission();return;}
+          if(state.remote.push.status==='active'&&Notification.permission==='granted'){showModal({title:'이 기기 서버 등록 확인',subtitle:'잠금 화면의 실제 알림 수신은 아직 확인되지 않았습니다.',trigger,body:'',confirmLabel:'푸시 해제',confirmAction:'retire-live-push',confirmVariant:'danger'});return;}
+          showModal({title:Notification.permission==='granted'?'서버 푸시를 연결할까요?':'브라우저 알림을 허용할까요?',subtitle:Notification.permission==='granted'?'현재 계정의 업무 알림을 이 기기에서 받습니다.':'권한 요청은 확인 버튼을 누른 직후 한 번만 표시됩니다.',trigger,body:'<div class="notice notice-info">이 브라우저를 현재 계정에 등록합니다. PC와 휴대폰은 각각 연결해 주세요.</div>',confirmLabel:Notification.permission==='granted'?'서버 푸시 연결':'브라우저 알림 허용·연결',confirmAction:'confirm-notification-permission'});return;
         }
         if(state.notificationsEnabled){
           showModal({title:'알림 상태 · 데모',subtitle:'이 브라우저의 화면 상태만 허용으로 표시합니다.',trigger,body:`<div class="notice notice-success">알림 허용 상태입니다. 푸시를 놓쳐도 미해결 사건은 앱 내부 알림 현황에 남습니다.</div>`});
