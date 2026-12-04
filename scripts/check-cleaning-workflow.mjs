@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Browser regression for the production cleaning API surface. Every write is intercepted locally.
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import { readFile, mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -50,6 +51,8 @@ function json(route,value,status=200,headers={}){return route.fulfill({status,co
 await page.route('**/favicon.ico',route=>route.fulfill({status:204,body:''}));
 await page.route('**/index.html*',route=>route.fulfill({status:200,contentType:'text/html',body:htmlWithReservationCalendar}));
 await page.route(`${api}/**`,async route=>{
+  const fixedMemoFixture=emptyRoomFixedMemoFixture(route,api);if(fixedMemoFixture)return fixedMemoFixture;
+
   const request=route.request(),url=new URL(request.url()),path=url.pathname.replace('/functions/v1/api',''),method=request.method(),key=request.headers()['idempotency-key']||null,buffer=request.postDataBuffer(),contentType=request.headers()['content-type']||'',payload=contentType.includes('application/json')&&buffer?.length?JSON.parse(buffer.toString()):buffer?.toString('base64')||null;
   requests.push({path,method,key,payload,url:request.url(),authorization:request.headers().authorization||''});
   if(forceNext&&path===forceNext.path&&method===forceNext.method){const forced=forceNext;forceNext=null;return json(route,{error:{code:forced.code,message:'SAFE CONTRACT MESSAGE'},requestId:'qa-request-forced'},forced.status);}

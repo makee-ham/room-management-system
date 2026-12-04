@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Browser plugin not available. Synthetic API only; no operational credentials or room data.
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
@@ -31,6 +32,8 @@ const errors=[],unexpected=[],calls=[],downloads=[];let roomDelay=0,pinDelay=0,r
 page.setDefaultTimeout(7000);await page.clock.setFixedTime(new Date(now));
 page.on('pageerror',e=>errors.push(e.message));page.on('download',d=>downloads.push(d));page.on('console',m=>{if(['warning','error'].includes(m.type())&&!/Service Worker registration blocked|Failed to load resource.*(?:503|403)/.test(m.text()))errors.push(m.text());});
 await page.route('**/*',async route=>{
+  const fixedMemoFixture=emptyRoomFixedMemoFixture(route,api);if(fixedMemoFixture)return fixedMemoFixture;
+
  const req=route.request(),url=new URL(req.url());
  if(url.origin===origin){if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:source.replace(boot,hook)});if(url.pathname==='/runtime-config.json')return route.fulfill({json:{mode:'demo'}});return route.continue();}
  const path=url.pathname.replace('/functions/v1/api','');calls.push({path,date:url.searchParams.get('serviceDate'),method:req.method()});

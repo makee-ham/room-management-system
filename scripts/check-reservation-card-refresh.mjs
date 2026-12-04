@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Browser plugin not available. All API traffic is intercepted; no operational data is used.
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFile, mkdir} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
@@ -36,6 +37,8 @@ async function fixture({width=390,failProjection=false,delayProjection=60,delayC
   return {id:roomId,roomNumber:'350',roomTypeId:typeId,roomTypeCode:'standard',roomTypeName:'스탠다드 더블 로프트',elevatorZone:'C',dataStatus:'verified',stateVersion:version,evaluatedAt:now,serverTime:now,occupied:false,occupancyStatus:'VACANT',reservationPhase:active?'upcoming':'none',reservationLifecycle:active?'ARRIVAL_PENDING':'NONE',readinessStatus:'READY',primaryDisplayStatus:active?'ARRIVAL_PENDING':'READY',allocationReady:true,allocationBlocked:false,cleaningRequired:false,candleCount:0,pinSyncStatus:'verified',blockingReasonCodes:[],readinessReasonCodes:[],reasonCodes:[],nextReservationId:active?reservation.id:null,nextCheckInAt:active?reservation.checkInAt:null,nextCheckOutAt:active?reservation.checkOutAt:null,displayReservationId:active?reservation.id:null,displayGuestCount:active?reservation.guestCount:null,displayBaseOccupancy:2,displayCheckInAt:active?reservation.checkInAt:null,displayCheckOutAt:active?reservation.checkOutAt:null};
  };
  await page.route('**/*',async route=>{
+  const fixedMemoFixture=emptyRoomFixedMemoFixture(route,api);if(fixedMemoFixture)return fixedMemoFixture;
+
   const req=route.request(),url=new URL(req.url()),method=req.method();
   if(url.origin===origin){if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:source.replace(boot,hook)});if(url.pathname==='/favicon.ico')return route.fulfill({status:204,body:''});return route.continue();}
   assert(req.url().startsWith(api),'Unexpected external request');
