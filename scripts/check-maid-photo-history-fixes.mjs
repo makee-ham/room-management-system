@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Browser plugin not available. All API calls are isolated fixtures, never operational writes.
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -36,6 +37,7 @@ const jpeg=Buffer.from(await page.evaluate(()=>{const c=document.createElement('
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const reply=(route,value,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(value)});
 await page.route('**/*',async route=>{
+  const fixedMemoFixture=emptyRoomFixedMemoFixture(route,api);if(fixedMemoFixture)return fixedMemoFixture;
   const req=route.request(),url=new URL(req.url());
   if(url.origin===new URL(origin).origin){if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:source.replace('\n      void bootApplication();',boot)});return route.continue();}
   if(!req.url().startsWith(api+'/')){missing.push(url.origin);return route.abort();}
@@ -74,11 +76,33 @@ try{
   failPhoto=null;await click('live-inspection-photo-retry');await page.waitForFunction(()=>document.querySelectorAll('.inspection-gallery img').length===7);assert.equal(await page.locator('.inspection-gallery img').evaluateAll(imgs=>imgs.every(img=>img.complete&&img.naturalWidth>0)),true);assert.equal(await page.locator('.candle-stepper-value strong').innerText(),'1개','do not restore an old submission over recovered candles');
   await click('live-inspection-photo');await page.locator('.photo-viewer-visual img').waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});await click('back');await page.getByRole('button',{name:'사진·제출 상세',exact:true}).waitFor();assert.equal(await page.evaluate(()=>__fixQA.state().photoUrls),0);
   failDetail=true;await click('live-cleaning-history-detail');await page.getByRole('button',{name:'다시 불러오기'}).waitFor();failDetail=false;detailDelay=0;photoDelay=0;await click('live-cleaning-history-detail');await page.getByRole('heading',{name:'청소 사진',exact:true}).waitFor();await page.waitForFunction(()=>!document.querySelector('.inspection-gallery')?.textContent.includes('불러오는 중'));await shot('history-390');console.log('[ok] 내역 버튼 즉시 진입 · 4개 제한 점진 표시 · 실패 재시도 · 만료/확대/뒤로가기');
-  await setup('maid','my');const section=page.locator('[data-cleaning-submission]');assert.equal(await section.locator('[data-action="cleaning-complete"]').count(),1);assert.equal(await page.locator('[data-cleaning-assignment] [data-action="cleaning-complete"]').count(),0);await click('cleaning-complete');await page.waitForFunction(()=>!__fixQA.state().busy&&document.querySelector('[id^="cleaning-candles-"]')&&!document.querySelector('[id^="cleaning-candles-"]').disabled);
+  await setup('maid','my');
+  const section=page.locator('[data-cleaning-submission]');
+  const submit=section.getByRole('button',{name:'검수 요청 제출',exact:true});
+  assert.equal(await page.locator('[data-action="cleaning-complete"]').count(),0);
+  assert.equal(await submit.count(),1);
+  assert(await submit.isDisabled(),'required photos must be verified before review submission');
+  assert.equal(attempt.status,'in_progress');
   const input=page.locator('[id^="cleaning-candles-"]');await input.fill('3');const beforeUploads=requests.length;await page.locator('[data-upload-source="gallery"]').first().setInputFiles(Array.from({length:20},(_,i)=>({name:`qa-${i}.jpg`,mimeType:'image/jpeg',buffer:jpeg})));await settled();assert.equal(slot.photos.length,20);assert.equal(uploadsMax,1);assert.equal(await input.inputValue(),'3','upload rerenders retain candle draft');
   const batch=requests.slice(beforeUploads),reads=batch.filter(r=>r.path.endsWith('/photo-slots')).length,contents=batch.filter(r=>r.path.startsWith('/v1/photos/')).length,uploads=batch.filter(r=>r.path.endsWith('/upload'));assert.equal(reads,21);assert.equal(contents,0);assert(uploads.every(r=>r.bytes<jpeg.length));console.log(`[ok] 20장 일괄 업로드: metadata GET 40→${reads}, 재다운로드 20→${contents}, 동시 쓰기 ${uploadsMax}, bytes ${jpeg.length}→${uploads[0].bytes}`);
-  for(const width of [360,390,768,1440]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.equal(await section.locator('[data-action="cleaning-complete"]').evaluate(el=>el.getBoundingClientRect().height>=44),true);await shot('submission-'+width);}
-  await page.setViewportSize({width:390,height:900});await click('cleaning-submit');await settled();assert.equal(candle.count,3);assert.equal(submission.candleCount,3);await page.waitForFunction(()=>document.querySelector('.candle-stepper-value strong')?.textContent==='3개');console.log('[ok] 현장 완료 위치 · 촛불 초안 유지 · 제출/현재 수량 3개 동기화 · 4개 폭');
+  for(const width of [360,390,768,1440]){
+    await page.setViewportSize({width,height:900});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    assert.equal(await page.locator('[data-action="cleaning-complete"]').count(),0);
+    assert.equal(await submit.count(),1);
+    assert(await submit.isEnabled());
+    assert(await submit.evaluate(el=>el.getBoundingClientRect().height>=44));
+    await shot('submission-'+width);
+  }
+  await page.setViewportSize({width:390,height:900});
+  const completePath='/v1/attempts/'+attempt.attemptId+'/complete-field-work',submitPath='/v1/attempts/'+attempt.attemptId+'/submissions';
+  const attemptPosts=()=>requests.filter(r=>r.method==='POST'&&[completePath,submitPath].includes(r.path)).map(r=>r.path);
+  assert.deepEqual(attemptPosts(),[]);
+  await submit.press('Enter');await settled();
+  assert.deepEqual(attemptPosts(),[completePath,submitPath]);
+  assert.equal(attempt.status,'submitted');assert.equal(candle.count,3);assert.equal(submission.candleCount,3);
+  await page.waitForFunction(()=>document.querySelector('.candle-stepper-value strong')?.textContent==='3개');
+  console.log('[ok] 검수 요청 한 번으로 완료 후 제출 · 촛불 초안 유지 · 제출/현재 수량 3개 동기화 · 4개 폭');
   submitted=false;attempt.status='field_completed';await setup('maid','my');await input.fill('1');await click('cleaning-submit');await page.getByRole('heading',{name:'촛불을 회수했나요?',exact:true}).waitFor();assert.equal(submitted,false);candle.roomStateVersion++;await click('cleaning-submit-confirm');await settled();assert.equal(submitted,false,'stale confirmation cannot submit');await click('cleaning-submit');await page.getByRole('heading',{name:'촛불을 회수했나요?',exact:true}).waitFor();await click('cleaning-submit-confirm');await settled();assert.equal(submitted,true);assert.equal(candle.count,1);
   submitted=false;attempt.status='field_completed';await setup('maid','my');await input.fill('3');failCandle=true;await click('cleaning-submit');await settled();assert.equal(submitted,false);assert.equal(candle.count,1);failCandle=false;console.log('[ok] 촛불 감소 물리 확인 · stale CAS/저장 실패 시 제출 차단');
   await setup();detailDelay=300;await click('live-cleaning-history-detail');await page.locator('[data-action="nav"][data-view="more"]:visible').first().click();await wait(800);assert.equal(await page.locator('.inspection-gallery').count(),0);assert.equal(await page.evaluate(()=>__fixQA.state().photoUrls),0);assert(!JSON.stringify(await page.evaluate(()=>history.state)).includes('blob:'));

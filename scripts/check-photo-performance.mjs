@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Browser plugin not available. Synthetic fixtures only; no operational photo writes.
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
@@ -43,6 +44,7 @@ async function fixture({assignmentCount=1,old=false,beforeRecovery=false,snapsho
   page.on('console',message=>{if(['warning','error'].includes(message.type())&&!message.text().startsWith('Failed to load resource:')&&!message.text().includes('net::ERR_FAILED'))errors.push(message.text());});
   const json=(route,data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
   await page.route('**/*',async route=>{
+    const fixedMemoFixture=emptyRoomFixedMemoFixture(route,api);if(fixedMemoFixture)return fixedMemoFixture;
     const request=route.request(),url=new URL(request.url());
     if(url.origin===new URL(origin).origin){if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:(old?baseline:beforeRecovery?recoveryBaseline:source).replace('\n      void bootApplication();',boot)});return route.continue();}
     if(!request.url().startsWith(api+'/')){missing.push(url.origin);return route.abort();}
@@ -161,7 +163,20 @@ try{
   console.log('[ok] HEIC decode-unavailable original-byte fallback (synthetic, not device codec validation)');
   const added=await fixture({uploadMs:250});await added.upload(3);await added.upload(2);await added.upload(18);await added.settled();assert.equal(added.slot.photos.length,5);assert.equal((await added.page.evaluate(()=>__photoQA.state())).progress.total,5);await added.close();
   console.log('[ok] add photos during upload · combined progress · over-20 selection rejected');
-  const replace=await fixture({mode:'validation-after-first'});await replace.upload(3);await replace.settled();assert.equal(replace.slot.photos.length,1);await replace.upload(1);await replace.settled();assert.equal(replace.slot.photos.length,3);assert.equal((await replace.page.evaluate(()=>__photoQA.state())).progress.total,3);assert.equal((await replace.page.evaluate(()=>__photoQA.state())).progress.completed,3);await replace.close();
+  const replace=await fixture({mode:'validation-after-first'});
+  await replace.upload(3);await replace.settled();
+  assert.equal(replace.slot.photos.length,1);
+  const recoverySlot=replace.page.locator('[data-photo-slot]');
+  await recoverySlot.getByRole('alert').filter({hasText:'입력값을 다시 확인해 주세요.'}).waitFor();
+  const chooserEvent=replace.page.waitForEvent('filechooser');
+  await recoverySlot.locator('label').filter({hasText:'사진 선택'}).click();
+  const chooser=await chooserEvent;
+  await chooser.setFiles([{name:'replacement.jpg',mimeType:'image/jpeg',buffer:jpeg}]);
+  await replace.settled();
+  assert.equal(replace.slot.photos.length,3);
+  const recoveryProgress=(await replace.page.evaluate(()=>__photoQA.state())).progress;
+  assert.equal(recoveryProgress.total,3);assert.equal(recoveryProgress.completed,3);
+  await replace.close();
   const view=await fixture({uploadMs:900,prepareMs:150});await view.upload(5);
   await view.page.waitForFunction(()=>__photoQA.state().prepared>=2);assert.equal((await view.page.evaluate(()=>__photoQA.state())).prepared,2,'current plus one prepared image');
   await mkdir('WIREFRAME/QA/screenshots',{recursive:true});
