@@ -1035,6 +1035,7 @@
     .room-list-badges .room-detail-badge { display:inline-flex; min-height:25px; margin-top:0; padding:3px 7px; color:#8a343a; font-size:9px; }
     .room-list-pin-manager { display:grid; grid-template-columns:minmax(62px,auto) minmax(0,1fr); align-items:center; gap:10px; }
     .room-list-pin-copy { min-width:0; }
+    .room-pin-status { grid-column:1 / -1; margin:0; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
     .room-list-pin-copy span,.room-list-pin-copy strong { display:block; }
     .room-list-pin-copy span { color:var(--muted); font-size:10px; }
     .room-list-pin-copy strong { margin-top:2px; color:#162e4e; font-size:17px; letter-spacing:.16em; font-variant-numeric:tabular-nums; }
@@ -3213,7 +3214,7 @@
       function livePinExportAllowed(){return liveRoleAllowed('admin')&&state.remote.auth.user?.mustChangePassword===false&&(LIVE_RUNTIME.config?.featureFlags?.roomPinExport===true||livePinTransferAllowed());}
       function livePinTransferActions(){
         if(!livePinExportAllowed())return '';
-        return '<section class="room-export-options room-pin-transfer" aria-label="객실 PIN 전송"><h3>객실 PIN</h3>'+button('내보내기 · 앱 → 엑셀','live-pin-transfer-export','outline')+button('쓰기 · Drive → 앱','live-pin-transfer-open','outline',livePinTransferAllowed()?'':'disabled aria-describedby="pin-import-unavailable"')+(!livePinTransferAllowed()?'<p id="pin-import-unavailable" class="meta">Drive 가져오기는 연결·물리 PIN 확인 경로 준비 중입니다.</p>':'')+'</section>';
+        return '<section class="room-export-options room-pin-transfer" aria-label="객실 PIN 전송"><h3>객실 PIN</h3>'+button('내보내기 · 앱 → 엑셀','live-pin-transfer-export','outline')+button('쓰기 · Drive → 앱','live-pin-transfer-open','outline',livePinTransferAllowed()?'':'disabled aria-describedby="pin-import-unavailable"')+(!livePinTransferAllowed()?'<p id="pin-import-unavailable" class="meta">가져오기는 도어락 PIN 불일치 복구 기능이 준비된 뒤 사용할 수 있습니다.</p>':'')+'</section>';
       }
       function pinTransferErrorCopy(error){
         const copies={ROOM_PIN_TRANSFER_NOT_CONFIGURED:'서버의 Drive 연결 설정이 필요합니다.',ROOM_PIN_IMPORT_SOURCE_UNAVAILABLE:'Drive 원본을 읽지 못했습니다. 연결과 읽기 권한을 확인해 주세요.',ROOM_PIN_TRANSFER_STALE:'미리보기가 만료되었거나 원본·객실 정보가 바뀌었습니다. 다시 미리보기해 주세요.',ROOM_PIN_TRANSFER_BUSY:'다른 PIN 처리가 진행 중입니다. 잠시 뒤 같은 요청을 다시 확인해 주세요.',IDEMPOTENCY_KEY_REUSED:'요청 확인 키가 충돌했습니다. 다시 미리보기해 주세요.',ADMIN_REQUIRED:'업무 관리자만 사용할 수 있습니다.',PIN_ACCESS_REQUIRED:'객실 PIN 처리 권한이 필요합니다.',PASSWORD_CHANGE_REQUIRED:'개인 비밀번호 변경을 먼저 완료해 주세요.',INVALID_PIN_TRANSFER_REQUEST:'요청을 확인할 수 없습니다. 다시 미리보기해 주세요.'};
@@ -4783,9 +4784,29 @@
         return items?`<div class="room-reservation-highlights" aria-label="예약 인원·연박·특수 입퇴실">${items}</div>`:'';
       }
       function livePrimaryReservation(room){if(Object.hasOwn(room||{},'displayReservationId'))return room.displayReservationId?{id:room.displayReservationId,checkInAt:room.displayCheckInAt,checkOutAt:room.displayCheckOutAt,guestCount:room.displayGuestCount}:null;const evaluatedAt=Date.parse(room?.evaluatedAt||room?.serverTime||''),active=liveReservationsForRoom(room.id,{activeOnly:true});if(room?.reservationPhase==='current'&&Number.isFinite(evaluatedAt)){const current=active.find(item=>Date.parse(item.checkInAt)<=evaluatedAt&&(!item.checkOutAt||Date.parse(item.checkOutAt)>evaluatedAt));if(current)return current;}if(room?.nextReservationId){const next=active.find(item=>item.id===room.nextReservationId);if(next)return next;}return Number.isFinite(evaluatedAt)?active.find(item=>Date.parse(item.checkInAt)>evaluatedAt)||null:active[0]||null;}
+      const LIVE_ADMIN_PIN_MISMATCH='도어락 확인 필요 · PIN 불일치로 관리자 조회·수정이 중지됐습니다.';
+      function liveAdminPinStatus(room){
+        if(!room||room.dateOnly)return room?.pinSyncStatus;
+        const projection=state.remote.roomProjection;
+        const row=projection?.status==='ready'&&projection.date===liveKstIsoDate()?projection.items?.find(item=>item.id===room.id&&item.projectionMode==='LIVE'):null;
+        return [room,liveRoomById(room.id),row].some(item=>item?.pinSyncStatus==='mismatch')?'mismatch':room.pinSyncStatus;
+      }
+      function noteLiveAdminPinMismatch(roomId){
+        const room=liveRoomById(roomId);
+        if(room)room.pinSyncStatus='mismatch';
+        const projection=state.remote.roomProjection;
+        if(projection?.date===liveKstIsoDate()){
+          const row=projection.items?.find(item=>item.id===roomId);
+          if(row)row.pinSyncStatus='mismatch';
+        }
+        if(livePinRevealSecret?.roomId===roomId&&!livePinRevealSecret.assignmentId)clearLivePinReveal();
+      }
       function renderLiveRoomPinManager(room){
-        const visible=livePinRevealSecret?.roomId===room.id&&!livePinRevealSecret?.assignmentId&&livePinRevealSecret.expiresAt>Date.now(),configured=room.pinSyncStatus!=='unconfigured',busy=!!room.dateOnly||state.remote.rooms.status==='mutating';
-        return `<div class="room-list-pin-manager" data-pin-room="${esc(room.id)}"><div class="room-list-pin-copy"><span>객실 PIN</span><strong class="${visible?'sensitive-value':''}">${visible?esc(livePinRevealSecret.credential):'••••'}</strong>${visible?'<span>30초 이내 자동 숨김</span>':room.pinSyncStatus==='mismatch'?'<span>물리 도어락 확인 필요</span>':''}</div><div class="room-list-pin-actions">${visible?button('숨기기','live-pin-hide','outline',`data-id="${esc(room.id)}"`):button('보기','live-pin-show','outline',`data-id="${esc(room.id)}" ${configured&&!busy?'':'disabled'}`)}${button('수정','live-pin-edit','primary',`data-id="${esc(room.id)}" ${busy?'disabled':''}`)}</div></div>`;
+        const status=liveAdminPinStatus(room),verified=status==='verified',unconfigured=status==='unconfigured';
+        if(!verified&&!room.dateOnly&&livePinRevealSecret?.roomId===room.id&&!livePinRevealSecret.assignmentId)clearLivePinReveal();
+        const visible=verified&&!room.dateOnly&&livePinRevealSecret?.roomId===room.id&&!livePinRevealSecret.assignmentId&&livePinRevealSecret.expiresAt>Date.now();
+        const busy=!!room.dateOnly||state.remote.rooms.status==='mutating',notice=status==='mismatch'?LIVE_ADMIN_PIN_MISMATCH:verified||unconfigured?'':'PIN 상태를 다시 조회해 주세요.';
+        return `<div class="room-list-pin-manager" data-pin-room="${esc(room.id)}"><div class="room-list-pin-copy"><span>객실 PIN</span><strong class="${visible?'sensitive-value':''}">${visible?esc(livePinRevealSecret.credential):'••••'}</strong>${visible?'<span>30초 이내 자동 숨김</span>':''}</div><div class="room-list-pin-actions">${visible?button('숨기기','live-pin-hide','outline',`data-id="${esc(room.id)}"`):button('보기','live-pin-show','outline',`data-id="${esc(room.id)}" ${verified&&!busy?'':'disabled'}`)}${button('수정','live-pin-edit','primary',`data-id="${esc(room.id)}" ${!busy&&(verified||unconfigured)?'':'disabled'}`)}</div>${notice?`<p class="room-pin-status">${esc(notice)}</p>`:''}</div>`;
       }
       function liveRoomListRow(room){
         const axes=liveRoomAxes(room),primary=liveRoomPrimary(room),tone=liveRoomVisualTone(primary),statusIcon=primary.key==='occupied'?'user':primary.key==='cleaning'?'briefcase':primary.key==='ready'?'check':primary.key==='arrival'||primary.key==='reservation'?'calendar':'alert',typeLabel=LIVE_ROOM_TYPE_LABELS[room.roomTypeCode]||room.roomTypeName,reservation=livePrimaryReservation(room),reservationReady=(room.dateOnly?room.dateStatus:state.remote.reservations.status)==='ready',allocationReady=axes.ready===true,activeReservationCount=liveReservationsForRoom(room.id,{activeOnly:true}).length;
@@ -9678,25 +9699,34 @@
       }
       async function revealLiveRoomPin(roomId,assignmentId=null){
         const role=state.remote.auth.user?.role,maid=role==='maid',room=liveRoomById(roomId),assignment=maid?cleaningState().assignments.find(item=>item.assignmentId===assignmentId&&item.roomId===roomId&&item.isCurrent===true&&!!item.notifiedAt):null;
-        if(!['admin','maid'].includes(role))return;
-        if(role==='admin'&&(!room||state.remote.rooms.status==='mutating')||maid&&(!assignment||cleaningState().busy||cleaningState().status!=='ready'))return;
+        if(!liveRoleAllowed('admin','maid'))return;
+        const generation=LIVE_RUNTIME.authGeneration;
+        if(role==='admin'&&(liveAdminPinStatus(room)!=='verified'||room.dateOnly||state.remote.rooms.status==='mutating')||maid&&(!assignment||cleaningState().busy||cleaningState().status!=='ready'))return;
         clearLivePinReveal();if(maid){cleaningState().busy=true;cleaningState().operation='객실 PIN 조회';}else state.remote.rooms.status='mutating';render();
         try{
           const body=maid?{assignmentId}:{};
           const {data}=await apiRequest(`/v1/rooms/${encodeURIComponent(roomId)}/pin/reveal`,{method:'POST',body}),pin=data?.pin;
+          if(generation!==LIVE_RUNTIME.authGeneration||!liveRoleAllowed(role))return;
+          if(maid?!cleaningState().assignments.some(item=>item.assignmentId===assignmentId&&item.roomId===roomId&&item.isCurrent&&item.notifiedAt):liveAdminPinStatus(liveRoomById(roomId))!=='verified')return;
           if(!pin||pin.roomId!==roomId||typeof pin.credential!=='string')throw new ApiRequestError('pin reveal invalid',{status:502,code:'INVALID_RESPONSE'});
           const ttl=Math.max(0,Math.min(Number(pin.clearAfterSeconds)||30,30)*1000),serverExpiry=Date.parse(pin.expiresAt),expiresAt=Math.min(Date.now()+ttl,Number.isFinite(serverExpiry)?serverExpiry:Date.now()+ttl);
           livePinRevealSecret={roomId,assignmentId:maid?assignmentId:null,credential:pin.credential,pinVersion:Number(pin.pinVersion),expiresAt};
           livePinRevealTimer=setTimeout(()=>clearLivePinReveal({rerender:true}),Math.max(0,expiresAt-Date.now()));
-        }catch(error){toast(`${apiErrorCopy(error,'객실 PIN을 표시하지 못했습니다.')}${error?.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');}
-        finally{if(maid){cleaningState().busy=false;cleaningState().operation=null;}else state.remote.rooms.status='ready';render();}
+        }catch(error){
+          if(generation!==LIVE_RUNTIME.authGeneration)return;
+          if(!maid&&error.code==='ROOM_PIN_MISMATCH_UNRESOLVED'){noteLiveAdminPinMismatch(roomId);toast(LIVE_ADMIN_PIN_MISMATCH,'error');}
+          else toast(`${apiErrorCopy(error,'객실 PIN을 표시하지 못했습니다.')}${error?.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');
+        }finally{if(generation===LIVE_RUNTIME.authGeneration){if(maid){cleaningState().busy=false;cleaningState().operation=null;}else state.remote.rooms.status='ready';render();}}
       }
       async function openLivePinEditor(roomId,trigger=document.activeElement){
-        let room=liveRoomById(roomId);if(!liveRoleAllowed('admin')||!room||state.remote.rooms.status==='mutating')return;let expectedPinVersion=0,longStay=false;const generation=LIVE_RUNTIME.authGeneration;clearLivePinReveal();state.remote.rooms.status='mutating';render();
+        let room=liveRoomById(roomId);if(!liveRoleAllowed('admin')||room?.dateOnly||!['verified','unconfigured'].includes(liveAdminPinStatus(room))||state.remote.rooms.status==='mutating')return;
+        let expectedPinVersion=0,longStay=false;const generation=LIVE_RUNTIME.authGeneration;clearLivePinReveal();state.remote.rooms.status='mutating';render();
         try{
           if(livePinExportAllowed()){
             const {data}=await apiRequest('/v1/rooms/'+encodeURIComponent(roomId));if(generation!==LIVE_RUNTIME.authGeneration)return;
             if(data?.room?.id!==roomId)throw new ApiRequestError('room missing',{status:502,code:'INVALID_RESPONSE'});room=data.room;
+            if(room.pinSyncStatus==='mismatch'){noteLiveAdminPinMismatch(roomId);toast(LIVE_ADMIN_PIN_MISMATCH,'error');return;}
+            if(!['verified','unconfigured'].includes(room.pinSyncStatus))throw new ApiRequestError('missing pin status',{status:502,code:'INVALID_RESPONSE'});
             if(room.reservationPhase==='current'&&room.displayReservationId){
               const {data:detail}=await apiRequest('/v1/reservations/'+encodeURIComponent(room.displayReservationId));if(generation!==LIVE_RUNTIME.authGeneration)return;
               if(detail?.reservation?.id!==room.displayReservationId||detail.reservation.roomId!==roomId)throw new ApiRequestError('reservation mismatch',{status:502,code:'INVALID_RESPONSE'});
@@ -9705,24 +9735,37 @@
           }
           if(room.pinSyncStatus!=='unconfigured'){
             const {data}=await apiRequest(`/v1/rooms/${encodeURIComponent(roomId)}/pin/reveal`,{method:'POST',body:{}}),pin=data?.pin;
-            if(!pin||pin.roomId!==roomId)throw new ApiRequestError('pin version invalid',{status:502,code:'INVALID_RESPONSE'});expectedPinVersion=Number(pin.pinVersion);
+            if(pin?.roomId!==roomId||!Number.isSafeInteger(pin.pinVersion)||pin.pinVersion<1)throw new ApiRequestError('pin version invalid',{status:502,code:'INVALID_RESPONSE'});expectedPinVersion=pin.pinVersion;
           }
           if(generation!==LIVE_RUNTIME.authGeneration||!liveRoleAllowed('admin'))return;
+          if(liveAdminPinStatus(liveRoomById(roomId))==='mismatch'){toast(LIVE_ADMIN_PIN_MISMATCH,'error');return;}
           livePinChangeContext={roomId,roomNumber:room.roomNumber,expectedPinVersion,longStay};
           modalTrigger=trigger;document.getElementById('modal-root').innerHTML=`<div class="modal-backdrop pin-backdrop" data-action="backdrop-close"><section class="modal pin-sheet" role="dialog" aria-modal="true" aria-labelledby="live-pin-sheet-title" aria-describedby="live-pin-sheet-desc"><div class="pin-sheet-body"><h2 id="live-pin-sheet-title">${esc(room.roomNumber)}호 객실 PIN 수정</h2><p id="live-pin-sheet-desc">${longStay?'숫자 4자리 또는 6자리':'숫자 4자리'} · 랜덤 생성은 4자리</p><form id="live-room-pin-edit-form"><div class="field"><label for="live-room-pin-digits">새 ${longStay?'4자리 또는 6자리':'4자리'} PIN</label><div class="pin-edit-preview"><div class="pin-input-wrap"><input id="live-room-pin-digits" class="input-control sensitive-value" type="password" inputmode="numeric" pattern="${longStay?'([0-9]{4}|[0-9]{6})':'[0-9]{4}'}" minlength="4" maxlength="${longStay?6:4}" autocomplete="new-password" required><button class="icon-btn pin-clear" type="button" data-action="live-pin-clear" aria-label="입력한 PIN 지우기">${icon('x')}</button></div><button class="btn btn-outline" type="button" data-action="live-pin-random">${icon('refresh','icon-sm')}랜덤 생성</button></div><small>앞자리 0도 유지됩니다. 원문은 URL·로그·브라우저 저장소에 남기지 않습니다.</small></div></form></div><footer class="modal-foot"><button class="btn btn-outline" type="button" data-action="close-modal">취소</button><button class="btn btn-primary" type="button" data-action="live-pin-prepare">변경 내용 확인</button></footer></section></div>`;lockModalViewport();setModalBackgroundLocked(true);registerModalHistory({kind:'live-pin-editor',payload:{room:room.roomNumber}});
           requestAnimationFrame(()=>document.getElementById('live-room-pin-digits')?.focus());
-        }catch(error){toast(`${apiErrorCopy(error,'PIN 최신 version을 확인하지 못했습니다.')}${error?.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');}
+        }catch(error){
+          if(generation!==LIVE_RUNTIME.authGeneration)return;
+          if(error.code==='ROOM_PIN_MISMATCH_UNRESOLVED'){noteLiveAdminPinMismatch(roomId);toast(LIVE_ADMIN_PIN_MISMATCH,'error');}
+          else toast(`${apiErrorCopy(error,'객실 PIN 상태를 확인하지 못했습니다.')}${error?.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');
+        }
         finally{if(generation===LIVE_RUNTIME.authGeneration){state.remote.rooms.status='ready';render();}}
       }
       async function prepareLivePinChange(){
         const context=livePinChangeContext,form=document.getElementById('live-room-pin-edit-form'),input=document.getElementById('live-room-pin-digits');if(!context||!form?.reportValidity())return;
+        const generation=LIVE_RUNTIME.authGeneration;
+        if(!liveRoleAllowed('admin'))return;
+        if(liveAdminPinStatus(liveRoomById(context.roomId))==='mismatch'){livePinChangeContext=null;closeModal();toast(LIVE_ADMIN_PIN_MISMATCH,'error');return;}
         const pinDigits=String(input?.value||'');if(!(context.longStay?/^(?:[0-9]{4}|[0-9]{6})$/:/^[0-9]{4}$/).test(pinDigits))return;input.value='';
         try{
           const {data}=await mutationApiRequest(`/v1/rooms/${encodeURIComponent(context.roomId)}/pin-changes/prepare`,{body:{pinDigits,expectedPinVersion:context.expectedPinVersion,reasonCode:context.expectedPinVersion===0?'ADMIN_INITIAL_PIN':'ADMIN_PHYSICAL_CHANGE'}}),change=data?.change;
+          if(generation!==LIVE_RUNTIME.authGeneration||!liveRoleAllowed('admin'))return;
           if(!change?.leaseId)throw new ApiRequestError('pin lease invalid',{status:502,code:'INVALID_RESPONSE'});
           livePinChangeContext={...context,leaseId:change.leaseId,expectedPinVersion:Number(change.currentPinVersion??context.expectedPinVersion),proposedPinVersion:Number(change.proposedPinVersion),expiresAt:change.expiresAt};
           document.getElementById('modal-root').innerHTML=`<div class="modal-backdrop pin-backdrop" data-action="backdrop-close"><section class="modal pin-sheet" role="dialog" aria-modal="true" aria-labelledby="live-pin-review-title"><div class="pin-sheet-body"><h2 id="live-pin-review-title">${esc(context.roomNumber)}호 변경 내용 확인</h2><p>실제 객실 도어락을 방금 입력한 PIN으로 변경하세요.</p><div class="pin-edit-preview"><div class="input-control" style="min-height:58px;display:flex;align-items:center;font-size:1.05rem;font-weight:900">새 PIN 입력 완료</div><div class="btn btn-soft" aria-hidden="true">PIN v${Number(change.proposedPinVersion)}</div></div><div class="notice notice-warning" style="margin-top:12px"><div><strong>물리 변경 확인 전에는 서버 저장을 완료하지 않습니다.</strong><br>준비 만료 ${esc(liveTimeLabel(change.expiresAt))}</div></div><p class="audit-note" style="margin-top:12px">새 PIN 원문은 다시 표시하지 않으며 감사 이력에도 남기지 않습니다.</p></div><footer class="modal-foot"><button class="btn btn-outline" type="button" data-action="live-pin-rollback">기존 PIN 복구 확인</button><button class="btn btn-primary" type="button" data-action="live-pin-confirm">도어락 변경 완료·저장</button></footer></section></div>`;setModalBackgroundLocked(true);requestAnimationFrame(()=>document.querySelector('[data-action="live-pin-confirm"]')?.focus());
-        }catch(error){toast(`${apiErrorCopy(error,'PIN 변경 준비를 완료하지 못했습니다.')}${error?.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');}
+        }catch(error){
+          if(generation!==LIVE_RUNTIME.authGeneration)return;
+          if(error.code==='ROOM_PIN_MISMATCH_UNRESOLVED'){noteLiveAdminPinMismatch(context.roomId);livePinChangeContext=null;closeModal();render();toast(LIVE_ADMIN_PIN_MISMATCH,'error');}
+          else toast(`${apiErrorCopy(error,'PIN 변경 준비를 완료하지 못했습니다.')}${error?.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');
+        }
       }
       async function finalizeLivePinChange(mode){
         const context=livePinChangeContext;if(!context?.leaseId)return;const action=mode==='rollback'?'rollback':'confirm';
