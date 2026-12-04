@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Browser plugin not available. Synthetic API only; no operational writes.
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -18,6 +19,8 @@ await page.clock.install({time:new Date('2026-11-06T19:00:00+09:00')});await pag
 const errors=[],warnings=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(['warning','error'].includes(m.type())&&!m.text().startsWith('Failed to load resource:'))warnings.push(m.text());});
 const json=(r,v,status=200)=>r.fulfill({status,contentType:'application/json',body:JSON.stringify(v)});
 await page.route('**/*',async r=>{
+  const fixedMemoFixture=emptyRoomFixedMemoFixture(r,api);if(fixedMemoFixture)return fixedMemoFixture;
+
  const req=r.request(),u=new URL(req.url());if(u.origin===origin){if(u.pathname==='/index.html')return r.fulfill({contentType:'text/html',body:source.replace('\n      void bootApplication();',boot)});if(u.pathname==='/favicon.ico')return r.fulfill({status:204});return r.continue();}
  assert(req.url().startsWith(api+'/'),'unexpected external request');const path=u.pathname.replace('/functions/v1/api',''),method=req.method(),body=req.postDataJSON();calls.push({path,method,body,date:u.searchParams.get('serviceDate')});
  if(path==='/v1/assignments'){

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Synthetic API fixtures only. No operational uploads or mutations.
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import assert from 'node:assert/strict';
 import {readFile,mkdir} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -24,6 +25,8 @@ page.on('pageerror',e=>errors.push(e.message));
 page.on('console',m=>{if(['warning','error'].includes(m.type())&&!m.text().startsWith('Failed to load resource:'))errors.push(m.text());});
 const json=(route,data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
 await page.route('**/*',async route=>{
+  const fixedMemoFixture=emptyRoomFixedMemoFixture(route,api);if(fixedMemoFixture)return fixedMemoFixture;
+
   const request=route.request(),url=new URL(request.url()),method=request.method();
   if(url.origin===origin){if(url.pathname==='/index.html')return route.fulfill({contentType:'text/html',body:source.replace('\n      void bootApplication();',boot+helpers)});return route.continue();}
   if(!request.url().startsWith(api+'/')){unexpected.push(url.origin);return route.abort();}

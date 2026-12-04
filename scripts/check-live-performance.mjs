@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Browser performance regression for live navigation, lazy reads, request coalescing, and immediate modal feedback.
 // Every API request is intercepted by local fixtures; production data is never read or changed.
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import assert from 'node:assert/strict';
 import {mkdir,readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
@@ -33,6 +34,8 @@ page.on('console',message=>{if(['warning','error'].includes(message.type())&&!/^
 await page.route('**/favicon.ico',route=>route.fulfill({status:204,body:''}));
 await page.route('**/index.html*',route=>route.fulfill({status:200,contentType:'text/html',body:html}));
 await page.route(`${api}/**`,async route=>{
+  const fixedMemoFixture=emptyRoomFixedMemoFixture(route,api);if(fixedMemoFixture)return fixedMemoFixture;
+
   const request=route.request(),url=new URL(request.url()),path=url.pathname.replace('/functions/v1/api',''),method=request.method(),payload=request.postDataJSON?.()||null;requests.push({method,path,url:request.url(),payload});
   await sleep(method==='POST'&&path==='/v1/reservations'?420:path.startsWith('/v1/reservations/')||path==='/v1/reservations/bookability/preview'||path.startsWith('/v1/rooms/')?180:90);
   if(method==='GET'&&path==='/v1/notifications')return json(route,{notifications:[],nextCursor:null});
