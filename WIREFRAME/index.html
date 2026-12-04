@@ -1673,6 +1673,8 @@
     .maid-order-unassigned-chip { display:inline-flex; align-items:center; min-height:36px; padding:7px 9px; border:1px solid #efc58f; border-radius:9px; background:#fff; color:#684919; font-size:11px; font-weight:800; }
     .assignment-random { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(330px,.85fr); gap:14px 18px; padding:18px; border-color:#b9d3e5; background:linear-gradient(135deg,#f7fbfe 0%,#edf6fb 100%); }
     .assignment-random-copy { min-width:0; }
+    .assignment-strategy { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:8px; }
+    .assignment-strategy .select-control { width:auto; max-width:100%; min-height:44px; }
     .random-kicker { display:block; margin-bottom:5px; color:#2c6b94; font-size:11px; font-weight:900; letter-spacing:.04em; }
     .assignment-random-title-row { display:flex; align-items:center; justify-content:space-between; gap:7px; }
     .assignment-random h3 { min-width:0; flex:1; margin:0; font-size:1.05rem; }
@@ -5382,7 +5384,7 @@
         root.querySelectorAll('.assignment-random-copy p,.maid-order-lane-head p,.assignment-panel-head p,.maid-order-unassigned p,.assignment-target-rule').forEach(element=>element.remove());
         const intro=root.querySelector('.assignment-intro p');if(intro)intro.textContent=intro.textContent.split(' · ')[0];
         const kicker=root.querySelector('.random-kicker');if(kicker)kicker.textContent='미배정 객실 자동 분배';
-        const randomLive=root.querySelector('.random-live');if(randomLive)randomLive.textContent=cleaningState().preview?`${cleaningState().preview.proposedAssignments?.length||0}건 배정됨 · 아래에서 수정하세요`:'미배정 객실만 배정합니다.';
+        const randomLive=root.querySelector('.random-live');if(randomLive)randomLive.textContent=cleaningState().previewRequest?'추천 배정을 불러오는 중입니다.':cleaningState().preview?`추천 ${cleaningState().preview.proposedAssignments?.length||0}건 · 아래에서 담당을 확인하세요.`:'미배정 객실만 배정합니다.';
         const cleaningHeader=root.querySelector('.assignment-table th:nth-child(2)');if(cleaningHeader)cleaningHeader.textContent='청소 유형';
         const context=root.querySelector('.assignment-filter-context span');if(context)context.innerHTML='<strong>'+esc(LIVE_ROOM_TYPE_LABELS[state.assignmentTypeFilter]||'전체 객실 타입')+'</strong> · 배정된 객실만 저장·통보';
         addAdminHelp(root,'메이드별 배정 요약','live-assignment-summary','배정 요약','담당과 청소요금을 확인한 뒤 저장·통보하세요.');
@@ -7611,8 +7613,8 @@
         const actions=active?`${button('다시 동선 고려 랜덤 배정','random-assignments','outline',disabled?'disabled':'')}${button('랜덤 배정 전으로 되돌리기','undo-random-assignment','outline',disabled?'disabled':'')}`:button(`미배정 ${unassigned.length}건 동선 고려 랜덤 배정`,'random-assignments','primary',disabled?'disabled':'');
         return renderAssignmentRandomView({eligibleCount:eligible.length,unassigned,summary,active,actions});
       }
-      function renderAssignmentRandomView({eligibleCount,unassigned,summary,active,actions}){
-        return `<section class="card assignment-random" id="cleaning-section-random" tabindex="-1" aria-labelledby="assignment-random-title"><div class="assignment-random-copy"><span class="random-kicker">저장 전 랜덤 초안</span><div class="assignment-random-title-row"><h3 id="assignment-random-title">동선 고려 랜덤 배정</h3>${infoTip('random-assignment-rule','랜덤 배정 기준','근무 가능·배정 조건을 먼저 확인한 뒤 총 청소요금의 최고·최저 차이를 배정 대상 중 가장 비싼 객실 1건 요금 이내로 줄이는 것을 목표로 합니다. 목표 안에서는 같은 엘리베이터 → 가까운 층 → 가까운 호수 순으로 배정합니다. 호수 숫자가 비슷해도 엘리베이터 구역이 다르면 같은 동선으로 보지 않습니다. 층 차이의 고정 제한은 없습니다. 같은 객실은 중복 배정하지 않습니다. 관리자는 객실별 담당을 최종 확인하며 실제 이동시간을 계산하는 경로 최적화는 아닙니다.','end')}</div><p>미배정 객실만 저장 전 초안으로 배정합니다.</p></div><div class="assignment-random-stats"><div><span>근무 가능</span><strong>${eligibleCount}명</strong></div><div><span>초안 배정</span><strong>${active?`${summary.assigned}객실`:'실행 전'}</strong></div><div><span>남은 미배정</span><strong>${active?`${summary.skipped}객실`:`${unassigned.length}객실`}</strong></div></div><div class="assignment-random-actions"><div class="random-live" aria-live="polite" ${active?'data-cleaning-preview':''}>${active?`${summary.assigned}건을 랜덤 배정했습니다. 아래에서 담당을 확인한 뒤 저장·통보하세요.`:'기존 통보와 관리자가 정한 담당은 유지하고 미배정 객실만 채웁니다.'}</div>${actions}</div></section>`;
+      function renderAssignmentRandomView({eligibleCount,unassigned,summary,active,actions,strategyField='',ruleText=''}){
+        return `<section class="card assignment-random" id="cleaning-section-random" tabindex="-1" aria-labelledby="assignment-random-title"><div class="assignment-random-copy"><span class="random-kicker">저장 전 랜덤 초안</span><div class="assignment-random-title-row"><h3 id="assignment-random-title">${strategyField?'청소 자동 배정':'동선 고려 랜덤 배정'}</h3>${infoTip('random-assignment-rule','랜덤 배정 기준',ruleText||'근무 가능·배정 조건을 먼저 확인한 뒤 총 청소요금의 최고·최저 차이를 배정 대상 중 가장 비싼 객실 1건 요금 이내로 줄이는 것을 목표로 합니다. 목표 안에서는 같은 엘리베이터 → 가까운 층 → 가까운 호수 순으로 배정합니다. 호수 숫자가 비슷해도 엘리베이터 구역이 다르면 같은 동선으로 보지 않습니다. 층 차이의 고정 제한은 없습니다. 같은 객실은 중복 배정하지 않습니다. 관리자는 객실별 담당을 최종 확인하며 실제 이동시간을 계산하는 경로 최적화는 아닙니다.','end')}</div><p>미배정 객실만 저장 전 초안으로 배정합니다.</p>${strategyField}</div><div class="assignment-random-stats"><div><span>근무 가능</span><strong>${eligibleCount}명</strong></div><div><span>초안 배정</span><strong>${active?`${summary.assigned}객실`:'실행 전'}</strong></div><div><span>남은 미배정</span><strong>${active?`${summary.skipped}객실`:`${unassigned.length}객실`}</strong></div></div><div class="assignment-random-actions"><div class="random-live" aria-live="polite" ${active?'data-cleaning-preview':''}>${active?`${summary.assigned}건을 랜덤 배정했습니다. 아래에서 담당을 확인한 뒤 저장·통보하세요.`:'기존 통보와 관리자가 정한 담당은 유지하고 미배정 객실만 채웁니다.'}</div>${actions}</div></section>`;
       }
       function renderMaidOrderBoardContent() {
         const targets=assignmentTargets(),unassigned=targets.filter(item=>!assignmentFor(item).maidId),assignedMaidIds=new Set(targets.map(item=>assignmentFor(item).maidId).filter(Boolean)),isEditingBalance=targets.some(item=>assignmentFor(item).status==='draft');
@@ -9991,7 +9993,10 @@
       }
 
       function resetLiveCleaningDate(date){
-        const slice=cleaningState();slice.serviceDate=date;slice.serviceDateRevision=(slice.serviceDateRevision||0)+1;slice.loadRevision++;slice.status='idle';slice.preview=null;slice.commitImpact=null;slice.commitImpactStatus='idle';slice.draftSaveResults?.clear?.();slice.draftIdempotencyKeys?.clear?.();slice.instructionEdits?.clear?.();slice.expandedMaidAssignments?.clear?.();slice.maidAssignmentsInitialized=false;
+        const slice=cleaningState();
+        if(slice.previewRequest){slice.previewRequest=null;slice.busy=false;slice.operation=null;}
+        slice.previewStrategy='proximity';
+        slice.serviceDate=date;slice.serviceDateRevision=(slice.serviceDateRevision||0)+1;slice.loadRevision++;slice.status='idle';slice.preview=null;slice.commitImpact=null;slice.commitImpactStatus='idle';slice.draftSaveResults?.clear?.();slice.draftIdempotencyKeys?.clear?.();slice.instructionEdits?.clear?.();slice.expandedMaidAssignments?.clear?.();slice.maidAssignmentsInitialized=false;
         if(cleaningActor('maid')){slice.assignments=[];slice.attempts.clear();slice.photoSlots.clear();slice.submissions.clear();slice.maidReads?.clear();clearActiveCleaningPhotoUrls();}
         // Upload jobs keep their original assignment and bytes when the displayed date changes.
       }
@@ -10059,7 +10064,7 @@
         }
         for(const assignment of cleaningState().assignments){const attempt=cleaningAttemptForAssignment(assignment);if(attempt&&cleaningState().expandedMaidAssignments.has(assignment.assignmentId))void ensureLiveCleaningPhotoPreviews(attempt.attemptId);}
       }
-      function initialCleaningState(){return {status:'idle',assignments:[],attempts:new Map(),incidents:new Map(),blockedTargets:new Set(),incidentList:{status:'idle',items:[],error:null},photoSlots:new Map(),submissions:new Map(),leases:new Map(),uploadStates:new Map(),issueDrafts:new Map(),expandedMaidAssignments:new Set(),maidAssignmentsInitialized:false,preview:null,commitImpact:null,planningAvailability:{status:'idle',items:[],candidates:[]},commitImpactStatus:'idle',commitImpactError:null,draftSaveResults:new Map(),draftIdempotencyKeys:new Map(),instructionEdits:new Map(),changeRequests:[],inspections:[],inspectionDetail:null,lifecycleEdit:null,error:null,requestId:null,serviceDate:liveKstIsoDate(),busy:false,operation:null,lastReceipt:null,loadRevision:0};}
+      function initialCleaningState(){return {status:'idle',assignments:[],attempts:new Map(),incidents:new Map(),blockedTargets:new Set(),incidentList:{status:'idle',items:[],error:null},photoSlots:new Map(),submissions:new Map(),leases:new Map(),uploadStates:new Map(),issueDrafts:new Map(),expandedMaidAssignments:new Set(),maidAssignmentsInitialized:false,preview:null,previewStrategy:'proximity',previewRequest:null,commitImpact:null,planningAvailability:{status:'idle',items:[],candidates:[]},commitImpactStatus:'idle',commitImpactError:null,draftSaveResults:new Map(),draftIdempotencyKeys:new Map(),instructionEdits:new Map(),changeRequests:[],inspections:[],inspectionDetail:null,lifecycleEdit:null,error:null,requestId:null,serviceDate:liveKstIsoDate(),busy:false,operation:null,lastReceipt:null,loadRevision:0};}
       function cleaningState(){return state.remote.cleaning;}
       function cleaningWorkflowEnabled(){return liveMode()&&LIVE_RUNTIME.config?.featureFlags?.optionalCleaningWorkflow===true;}
       function cleaningActor(role=null){const actor=state.remote.auth.user;return cleaningWorkflowEnabled()&&state.remote.auth.status==='authenticated'&&['admin','maid'].includes(actor?.role)&&(!role||actor.role===role);}
@@ -10428,10 +10433,24 @@
         const ready=impact.committableDrafts||[],blocked=impact.blockedDrafts||[];
         return `<div class="assignment-random-proposals" data-cleaning-commit-impact><div class="rail-list">${ready.map(item=>`<div class="rail-row"><strong>${esc(item.roomNumber)}호 · ${esc(item.maidDisplayName)}</strong>${assignmentInstructionMarkup(item.instructionMemo)}<span>저장·통보 준비 완료</span></div>`).join('')}${blocked.map(item=>`<div class="rail-row"><strong>${esc(item.roomNumber)}호 · 저장 차단</strong><span>${esc((item.reasonCodes||[]).join(' · '))}</span></div>`).join('')}</div></div>`;
       }
+      const ASSIGNMENT_STRATEGIES = {
+        proximity: {label:'근거리', rule:'같은 엘리베이터, 가까운 층과 호수 순으로 동선을 비교합니다.'},
+        fee_balance: {label:'요금 균등', rule:'메이드별 총 청소요금의 격차와 편차를 먼저 줄입니다.'},
+        room_count_balance: {label:'건수 균등', rule:'기존 담당 객실과 새로 추천한 객실을 합쳐 메이드별 건수 차이를 먼저 줄입니다.'},
+      };
       function renderLiveRandomAssignmentCard(){
-        const slice=cleaningState(),proposals=slice.preview?.proposedAssignments||[],unassigned=liveAssignmentRows().filter(row=>!row.maidProfileId),active=!!slice.preview,disabled=slice.busy||slice.planningAvailability?.status!=='ready'||!slice.planningAvailability.candidates.length||(!active&&!unassigned.length),summary={assigned:proposals.length,skipped:unassigned.length};
-        const actions=active?button('다시 동선 고려 랜덤 배정','cleaning-preview','outline',disabled?'disabled':'')+button('랜덤 배정 전으로 되돌리기','cleaning-preview-clear','outline',slice.busy?'disabled':''):button('미배정 '+unassigned.length+'건 동선 고려 랜덤 배정','cleaning-preview','primary',disabled?'disabled':'');
-        return renderAssignmentRandomView({eligibleCount:slice.planningAvailability?.status==='ready'?slice.planningAvailability.candidates.length:'—',unassigned,summary,active,actions})+(active?'<div data-cleaning-preview-errors>'+(proposals.length?'':'<p class="room-action-reason">제안 0건</p>')+[...(slice.preview.blockedTargets||[]),...(slice.preview.remainingUnassignedTargets||[])].map(row=>'<p class="room-action-reason">'+esc(cleaningTargetLabel(row))+' · '+esc(cleaningTargetReason(row))+'</p>').join('')+'</div>':'')+(slice.commitImpactStatus==='error'?cleaningErrorMarkup(slice.commitImpactError):'');
+        const slice=cleaningState(), active=!!slice.preview, loading=!!slice.previewRequest;
+        const unassigned=liveAssignmentRows().filter(row=>!row.maidProfileId);
+        const eligible=slice.planningAvailability?.status==='ready'?slice.planningAvailability.candidates:null;
+        const unavailable=!eligible?.length||(!active&&!loading&&!unassigned.length)||!!uncertainLiveMutation;
+        const strategy=slice.previewStrategy, selected=ASSIGNMENT_STRATEGIES[strategy];
+        const options=Object.entries(ASSIGNMENT_STRATEGIES).map(([value,{label}])=>`<option value="${value}" ${value===strategy?'selected':''}>${label}</option>`).join('');
+        const strategyField=`<label class="assignment-strategy"><span>추천 방식</span><select class="select-control" data-control="assignment-preview-strategy" ${unavailable||(slice.busy&&!loading)?'disabled':''}>${options}</select></label>`;
+        const ruleText='배정 가능한 건수를 먼저 확보하고, 메이드별 요금 차이가 객실 한 건 요금 이내가 되도록 조정합니다. '+selected.rule;
+        const actions=button(active?'다시 추천받기':'미리보기','cleaning-preview',active?'outline':'primary',slice.busy||unavailable?'disabled':'')+(active?button('추천 전으로 되돌리기','cleaning-preview-clear','outline',slice.busy?'disabled':''):'');
+        const proposals=slice.preview?.proposedAssignments||[];
+        const summary={assigned:proposals.length,skipped:unassigned.length};
+        return renderAssignmentRandomView({eligibleCount:eligible?.length??'—',unassigned,summary,active,actions,strategyField,ruleText})+(active?'<div data-cleaning-preview-errors>'+(proposals.length?'':'<p class="room-action-reason">제안 0건</p>')+[...(slice.preview.blockedTargets||[]),...(slice.preview.remainingUnassignedTargets||[])].map(row=>'<p class="room-action-reason">'+esc(cleaningTargetLabel(row))+' · '+esc(cleaningTargetReason(row))+'</p>').join('')+'</div>':'')+(slice.commitImpactStatus==='error'?cleaningErrorMarkup(slice.commitImpactError):'');
       }
       function assignmentRoomConflicts(rows){
         const rooms=new Map(),conflicts=new Set();
@@ -10662,11 +10681,34 @@
         return `<div class="view-stack">${cleaningErrorMarkup(slice.error)}${receipt}${slice.busy?`<div class="auth-progress" role="status"><span class="auth-spinner"></span><span>${esc(slice.operation||'명령')} 처리 중</span></div>`:''}<div class="mobile-section-title"><div><h2>내 업무</h2></div>${button('최신 상태 조회','cleaning-refresh','outline',slice.busy?'disabled':'')}</div><div class="field"><label for="cleaning-service-date">청소일</label><input id="cleaning-service-date" class="input-control" type="date" value="${esc(slice.serviceDate)}" ${slice.busy?'disabled':''}></div>${slice.assignments.map(renderMaidCleaningAssignment).join('')||'<section class="inline-empty"><h3>통보된 업무가 없습니다</h3></section>'}<div data-maid-change-requests>${renderLiveMaidChangeRequests()}</div></div>`;
       }
 
-      async function previewLiveAssignments(){
-        if(!cleaningActor('admin')||cleaningState().busy)return;const slice=cleaningState(),generation=LIVE_RUNTIME.authGeneration,date=slice.serviceDate,revision=slice.loadRevision;slice.busy=true;slice.operation='배정 Preview';slice.error=null;render();
-        try{let {data}=await apiRequest('/v1/assignments/preview',{method:'POST',body:{serviceDate:date}});if(generation!==LIVE_RUNTIME.authGeneration||slice!==cleaningState()||date!==slice.serviceDate||revision!==slice.loadRevision||noticeLiveOperationalDay())return;slice.preview=safeLiveAssignmentPreview(data);data=slice.preview;slice.draftSaveResults.clear();slice.draftIdempotencyKeys.clear();const proposed=data?.proposedAssignments?.length||0,unassigned=data?.remainingUnassignedTargets?.length||0,blocked=data?.blockedTargets?.length||0;if(proposed)toast(`저장되지 않은 배정 Preview ${proposed}건을 확인했습니다.`);else toast(`새 배정 제안 0건 · 미배정 ${unassigned}건, 차단 ${blocked}건의 실제 사유를 확인하세요.`,'error');}
-        catch(error){if(generation!==LIVE_RUNTIME.authGeneration)return;slice.preview=null;slice.error=error;toast(`${apiErrorCopy(error)}${error.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');}
-        finally{if(generation===LIVE_RUNTIME.authGeneration){slice.busy=false;slice.operation=null;render();}}
+      async function previewLiveAssignments(strategy=cleaningState().previewStrategy){
+        const slice=cleaningState();
+        if(!cleaningActor('admin')||!Object.hasOwn(ASSIGNMENT_STRATEGIES,strategy)||uncertainLiveMutation||(slice.busy&&!slice.previewRequest))return;
+        const generation=LIVE_RUNTIME.authGeneration,revision=slice.loadRevision;
+        const request={serviceDate:slice.serviceDate,strategy};
+        const ownsRequest=()=>slice===cleaningState()&&generation===LIVE_RUNTIME.authGeneration&&slice.previewRequest===request;
+        const current=()=>ownsRequest()&&slice.serviceDate===request.serviceDate&&slice.loadRevision===revision&&!noticeLiveOperationalDay();
+        function renderPreview(){
+          const restoreFocus=document.activeElement?.dataset.control==='assignment-preview-strategy';
+          render();
+          if(restoreFocus)document.querySelector('[data-control="assignment-preview-strategy"]')?.focus({preventScroll:true});
+        }
+        slice.previewRequest=request;slice.previewStrategy=strategy;slice.preview=null;
+        slice.busy=true;slice.operation='배정 미리보기';slice.error=null;
+        renderPreview();
+        try{
+          const {data}=await apiRequest('/v1/assignments/preview',{method:'POST',body:request});
+          if(!current())return;
+          if(data?.serviceDate!==request.serviceDate||!Array.isArray(data.proposedAssignments))throw new ApiRequestError('invalid assignment preview',{status:502,code:'INVALID_RESPONSE'});
+          slice.preview=safeLiveAssignmentPreview(data);
+          slice.draftSaveResults.clear();slice.draftIdempotencyKeys.clear();
+          if(!slice.preview.proposedAssignments.length)toast('새 배정 제안이 없습니다. 미배정·차단 사유를 확인하세요.');
+        }catch(error){
+          if(!current())return;
+          slice.error=error;toast(`${apiErrorCopy(error)}${error.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');
+        }finally{
+          if(ownsRequest()){slice.previewRequest=null;slice.busy=false;slice.operation=null;renderPreview();}
+        }
       }
       function demoInstructionEditor(item){
         const record=assignmentFor(item),value=record.instructionMemo??record.committedInstructionMemo??'',locked=state.role!=='admin'||isLocked()||!cleaningTargetCanAdjust(item),dirty=value!==(record.committedInstructionMemo??''),id='demo-assignment-memo-'+item.id;
@@ -12347,6 +12389,7 @@
       });
 
       document.addEventListener('change',e=>{
+        if(e.target.dataset.control==='assignment-preview-strategy'){e.stopImmediatePropagation();if(liveMode())void previewLiveAssignments(e.target.value);return;}
         if(e.target.dataset.control==='live-assignment-maid'){e.stopImmediatePropagation();if(liveMode())void changeLiveAssignmentSelect(e.target.dataset.target,e.target.value);return;}
         if(liveMode()&&['live-reservation-checkin','live-reservation-checkout'].includes(e.target.id)){scheduleLiveReservationRoomSelection();return;}
         const c=e.target.dataset.control;if(!c||!['role','maid-account','scenario','room-filter','live-room-filter','live-reservation-room','live-reservation-long-stay','live-availability-date','availability-reason','quick-reservation-type','reservation-room','maid-pay-filter','work-history-maid','task-photo-file','task-candle','room-issue-type','room-issue-files','bomb-room-files','complaint-type','conflict-step-v2','maid-deactivation-gate','assignment-maid','reservation-cancel-reason','reservation-long-stay'].includes(c))return;
