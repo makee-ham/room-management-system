@@ -1005,6 +1005,38 @@
     .room-export-trigger { flex:0 0 auto; margin-left:auto; min-height:44px; padding-inline:10px; white-space:nowrap; font-size:12px; }
     .room-view-controls { min-width:0; }
     .room-view-controls .concept-filter-row { min-width:0; }
+    .recovery-room-picker { position:relative; display:grid; gap:12px; min-width:0; }
+    .recovery-skip-rooms { position:absolute; left:2px; top:48px; z-index:1; }
+    .recovery-skip-rooms:not(:focus-visible) { width:1px; min-width:0; height:1px; min-height:0; overflow:hidden; clip-path:inset(50%); pointer-events:none; }
+    .recovery-picker-tools, .recovery-picker-selection { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
+    .recovery-picker-tools .search-field { flex:1 1 150px; min-width:0; }
+    .recovery-picker-tools .input-control { width:100%; }
+    .recovery-picker-tools button { flex:none; }
+    .recovery-picker-list { display:grid; gap:12px; min-width:0; max-height:min(40dvh,24rem); overflow:auto; overscroll-behavior:contain; padding:3px 5px 3px 3px; }
+    .recovery-picker-group { min-width:0; }
+    .recovery-picker-group h3 { margin:0 0 6px; font-size:14px; }
+    .recovery-picker-group[data-recovery-group="attention"] { padding:10px; border:1px solid #e7c58c; border-radius:9px; background:var(--amber-soft); }
+    .recovery-picker-group[data-recovery-group="attention"] h3 { color:#774501; }
+    .recovery-picker-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,88px),1fr)); gap:6px; }
+    .recovery-picker-group[data-recovery-group="attention"] .recovery-picker-grid { grid-template-columns:1fr; }
+    .recovery-room-option { display:flex; align-items:center; gap:8px; min-height:44px; min-width:0; padding:6px 8px; border:1px solid var(--line); border-radius:7px; background:#fff; cursor:pointer; }
+    .recovery-room-option:has(input:checked) { border-color:var(--navy); background:#eef3f7; }
+    .recovery-room-option:has(input:focus-visible) { outline:2px solid var(--navy); outline-offset:1px; }
+    .recovery-room-option input { flex:none; width:18px; height:18px; margin:0; accent-color:var(--navy); }
+    .recovery-room-option strong, .recovery-room-option small { display:block; }
+    .recovery-room-option strong { font-size:14px; overflow-wrap:anywhere; }
+    .recovery-room-option small { color:#654527; font-size:12px; line-height:1.5; }
+    .recovery-picker-empty { margin:0; color:var(--muted); }
+    .recovery-picker-selection { gap:3px 8px; border-top:1px solid var(--line); }
+    .recovery-picker-selection strong { font-size:14px; }
+    .recovery-picker-time { display:flex; align-items:center; flex-wrap:wrap; gap:0 4px; color:var(--muted); font-size:12px; }
+    .recovery-picker-time .btn { min-height:44px; padding:4px; font-size:12px; }
+    .recovery-room-picker [hidden] { display:none; }
+    .recovery-batch-room { display:grid; gap:6px; padding:12px 0; border-bottom:1px solid var(--line); min-width:0; overflow-wrap:anywhere; }
+    .recovery-batch-room h3, .recovery-batch-room p { margin:0; }
+    @media (max-width:480px) {
+      .recovery-picker-list { max-height:min(36dvh,20rem); }
+    }
     .room-recovery-tools { display:grid; align-items:center; justify-items:end; }
     .room-recovery-tools .concept-filter-row { width:100%; }
     .room-recovery-tools [data-action="recovery-list"] { min-height:44px; padding:6px 8px; font-size:13px; font-weight:500; }
@@ -3619,9 +3651,10 @@
         if(!force&&session.expiresAt>Date.now()+90000)return session.accessToken;
         return (await refreshLiveSession({force,rejectedAccessToken})).accessToken;
       }
-      async function apiRequest(path,{method='GET',body=null,rawBody=null,contentType=null,responseType='json',auth=true,idempotencyKey=null,retryAuth=true,timeoutMs=12000,requestHeaders={}}={}){
+      async function apiRequest(path,{method='GET',body=null,rawBody=null,contentType=null,responseType='json',auth=true,idempotencyKey=null,retryAuth=true,timeoutMs=12000,requestHeaders={},canSend=null}={}){
         if(!liveMode())throw new ApiRequestError('api disabled',{code:'RUNTIME_NOT_CONFIGURED'});
         const requestOnce=async token=>{
+          if(canSend&&!canSend())throw Object.assign(new ApiRequestError('request context closed',{status:409,code:'SESSION_CHANGED'}),{cancelledBeforeSend:true});
           const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs),headers={...requestHeaders,Accept:requestHeaders.Accept||(responseType==='blob'?'image/jpeg,image/webp':'application/json')};
           if(rawBody!==null)headers['Content-Type']=contentType||'application/octet-stream';else if(body!==null)headers['Content-Type']='application/json';if(token)headers.Authorization=`Bearer ${token}`;if(idempotencyKey)headers['Idempotency-Key']=idempotencyKey;
           let response;
@@ -3683,19 +3716,20 @@
           throw error;
         }finally{command.busy=false;}
       }
-      async function mutationApiRequest(path,{method='POST',body=null,rawBody=null,contentType=null,idempotencyKey:suppliedIdempotencyKey=null,keepModalOnUncertain=false,validateResult=null,...options}={}){
+      async function mutationApiRequest(path,{method='POST',body=null,rawBody=null,contentType=null,idempotencyKey:suppliedIdempotencyKey=null,keepModalOnUncertain=false,validateResult=null,canSend=null,...options}={}){
         if(path==='/v1/auth/password')return sendPasswordChange(body);
         const generation=LIVE_RUNTIME.authGeneration,profileId=state.remote.auth.user?.profileId;
         if(path==='/v1/cleaning-templates')body=normalizeCleaningTemplateRequest(body);
         const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
         const payload=rawBody!==null?await rawBody.arrayBuffer():new TextEncoder().encode(JSON.stringify(canonical(body))),digest=await crypto.subtle.digest('SHA-256',payload),hash=[...new Uint8Array(digest)].map(value=>value.toString(16).padStart(2,'0')).join(''),signature=`${method}:${path}:${contentType||'application/json'}:${hash}`;
         if(generation!==LIVE_RUNTIME.authGeneration)throw new ApiRequestError('session changed',{status:409,code:'SESSION_CHANGED'});
+        if(canSend&&!canSend())throw new ApiRequestError('request context changed',{status:409,code:'SESSION_CHANGED'});
         if(uncertainLiveMutation&&uncertainLiveMutation.signature!==signature)throw new ApiRequestError('previous request unconfirmed',{status:409,code:'PREVIOUS_REQUEST_UNCONFIRMED'});
         if(!uncertainLiveMutation&&/^\/v1\/assignments\/(?:drafts|commit|[^/]+\/(?:change|unassign))$/.test(path))guardLivePlanningDay();
         let idempotencyKey=LIVE_IDEMPOTENCY_KEYS.get(signature);if(!idempotencyKey){if(LIVE_IDEMPOTENCY_KEYS.size>=50)LIVE_IDEMPOTENCY_KEYS.delete(LIVE_IDEMPOTENCY_KEYS.keys().next().value);idempotencyKey=suppliedIdempotencyKey||crypto.randomUUID();LIVE_IDEMPOTENCY_KEYS.set(signature,idempotencyKey);}
         const requestedAt=uncertainLiveMutation?.requestedAt??Date.now();
-        try{const result=await apiRequest(path,{...options,method,body,rawBody,contentType,idempotencyKey});if(generation!==LIVE_RUNTIME.authGeneration)throw new ApiRequestError('session changed',{status:409,code:'SESSION_CHANGED'});if(validateResult)validateResult(result.data);if(/^\/v1\/attempts\/[^/]+\/start-with-lease$/.test(path))rememberLiveWorkLease(result.data,requestedAt);LIVE_IDEMPOTENCY_KEYS.delete(signature);if(uncertainLiveMutation?.signature===signature)uncertainLiveMutation=null;return result;}
-        catch(error){if(generation!==LIVE_RUNTIME.authGeneration)throw error;const status=Number(error?.status)||0;if(status>=400&&status<500&&![408,425,429].includes(status)){LIVE_IDEMPOTENCY_KEYS.delete(signature);if(uncertainLiveMutation?.signature===signature)uncertainLiveMutation=null;}else{uncertainLiveMutation={path,method,body:rawBody===null?JSON.parse(JSON.stringify(body)):null,rawBody,contentType,signature,generation,profileId,requestedAt};if(!keepModalOnUncertain)closeModal();queueMicrotask(()=>render());}throw error;}
+        try{const result=await apiRequest(path,{...options,method,body,rawBody,contentType,idempotencyKey,canSend});if(generation!==LIVE_RUNTIME.authGeneration)throw new ApiRequestError('session changed',{status:409,code:'SESSION_CHANGED'});if(validateResult)validateResult(result.data);if(/^\/v1\/attempts\/[^/]+\/start-with-lease$/.test(path))rememberLiveWorkLease(result.data,requestedAt);LIVE_IDEMPOTENCY_KEYS.delete(signature);if(uncertainLiveMutation?.signature===signature)uncertainLiveMutation=null;return result;}
+        catch(error){if(generation!==LIVE_RUNTIME.authGeneration)throw error;if(error.cancelledBeforeSend){if(uncertainLiveMutation?.signature!==signature)LIVE_IDEMPOTENCY_KEYS.delete(signature);throw error;}const status=Number(error?.status)||0;if(status>=400&&status<500&&![408,425,429].includes(status)){LIVE_IDEMPOTENCY_KEYS.delete(signature);if(uncertainLiveMutation?.signature===signature)uncertainLiveMutation=null;}else{uncertainLiveMutation={path,method,body:rawBody===null?JSON.parse(JSON.stringify(body)):null,rawBody,contentType,signature,generation,profileId,requestedAt};if(!keepModalOnUncertain)closeModal();queueMicrotask(()=>render());}throw error;}
       }
       async function loadLiveAccounts({quiet=false}={}){
         if(!['developer','admin'].includes(state.remote.auth.user?.role))return;
@@ -4826,7 +4860,7 @@
         return `<article class="room-list-item tone-${tone}" data-live-room="${esc(room.roomNumber)}" data-allocation-ready="${allocationReady}"><div class="room-list-main"><div class="room-list-cell room-list-identity"><strong>${esc(room.roomNumber)}호</strong></div><div class="room-list-cell room-list-type"><strong>${esc(typeLabel)}</strong><span class="room-location-line">${icon('mapPin','icon-sm')}${esc(room.elevatorZone||'미기재')} 엘리베이터</span></div><div class="room-list-cell room-list-schedule" aria-label="${esc(room.roomNumber)}호 체크인과 체크아웃 일정">${schedule}${axes.arrivalAt&&axes.arrivalId!==reservation?.id?`<span>${icon('calendar','icon-sm')}다음 입실 <strong>${esc(liveKstDateTimeLabel(axes.arrivalAt))}</strong>${axes.arrival?'<small class="checkout-due-badge">입실 예정</small>':''}</span>`:axes.arrival?'<small class="checkout-due-badge">입실 예정</small>':''}${roomReservationHighlights(liveRoomReservationSummary(room))}</div><div class="room-list-cell room-list-status"><div class="concept-status-panel ${tone}"><span class="status-symbol">${icon(statusIcon)}</span><div class="concept-status-copy"><strong>${esc(primary.label)}</strong>${roomAxisBadges(axes,primary)}${!room.dateOnly&&room.pinSyncStatus!=='verified'?`<div class="room-list-badges"><span class="room-detail-badge">PIN ${room.pinSyncStatus==='mismatch'?'불일치':'미설정'}</span></div>`:''}</div></div></div><div class="room-list-cell room-list-pin">${renderLiveRoomPinManager(room)}</div></div><div class="room-list-actions" aria-label="${esc(room.roomNumber)}호 작업"><button class="btn btn-ghost" type="button" data-action="open-live-room-reservation-status" data-id="${esc(room.id)}">${icon('calendar')}${esc(reservationLabel)}</button><button class="btn btn-ghost" type="button" data-action="live-room-operations" data-id="${esc(room.id)}" aria-label="${esc(room.roomNumber)}호 현재 운영 상태">${icon('shield')}${room.dateOnly?'현재 운영 상태':'운영 상태'}</button>${room.dateOnly?'':cleaningButton}<button class="btn btn-ghost" type="button" data-action="open-live-room-detail" data-id="${esc(room.id)}">${icon('list')}${room.dateOnly?'현재 객실 상세':'전체 상세'}</button></div></article>`;
       }
       function renderLiveRooms(){
-        const recoveryListButton=button('복구 대상 객실 보기','recovery-list','ghost');
+        const recoveryListButton=button('객실 상태 복구','recovery-list','ghost');
         const slice=state.remote.rooms,stateMarkup=renderLiveRemoteState(slice,{label:'객실 현황',retryAction:'refresh-live-rooms'});if(stateMarkup)return `<div class="room-concept-layout">${renderLiveDateTools()}<div class="room-recovery-tools">${recoveryListButton}</div>${stateMarkup}</div>`;
         const items=liveRoomsForDate(),catalogOrder=new Map(ROOM_CATALOG.map(([roomNo],index)=>[roomNo,index])),typeOrder=new Map(LIVE_ROOM_TYPE_ORDER.map((type,index)=>[type,index])),orderedItems=[...items].sort((left,right)=>{const leftCatalog=catalogOrder.get(String(left.roomNumber)),rightCatalog=catalogOrder.get(String(right.roomNumber));if(leftCatalog!==undefined&&rightCatalog!==undefined)return leftCatalog-rightCatalog;const typeDifference=(typeOrder.get(left.roomTypeCode)??99)-(typeOrder.get(right.roomTypeCode)??99);return typeDifference||Number(left.roomNumber)-Number(right.roomNumber);}),query=String(slice.query||'').trim().toLowerCase(),typeFilter=slice.typeFilter||'all',filtered=orderedItems.filter(room=>liveRoomMatchesFilter(room,slice.filter)&&(typeFilter==='all'||room.roomTypeCode===typeFilter)&&(!query||String(room.roomNumber).toLowerCase().includes(query)||String(room.roomTypeName).toLowerCase().includes(query)));
         const typeTabs=LIVE_ROOM_TYPE_ORDER.map(id=>({id,name:LIVE_ROOM_TYPE_LABELS[id],count:items.filter(room=>room.roomTypeCode===id).length}));
@@ -5657,8 +5691,8 @@
         const readyPath=uncertainLiveMutation?.path?.match(/^\/v1\/rooms\/([^/]+)\/ready-correction$/);
         if(readyPath){
           const command=uncertainLiveMutation;
-          if(!liveRoleAllowed('admin')||command.generation!==LIVE_RUNTIME.authGeneration||command.profileId!==state.remote.auth.user?.profileId)return;
-          const roomId=decodeURIComponent(readyPath[1]),editor={roomId,roomNumber:liveRoomById(roomId)?.roomNumber||'해당 객실',generation:command.generation,retry:command.body};
+          if(!liveRoleAllowed('admin')||recoveryWriteActive()||command.generation!==LIVE_RUNTIME.authGeneration||command.profileId!==state.remote.auth.user?.profileId)return;
+          const roomId=decodeURIComponent(readyPath[1]),editor={roomId,roomNumber:liveRoomById(roomId)?.roomNumber||'해당 객실',generation:command.generation,profileId:command.profileId,retry:command.body};
           liveReadyRecovery=editor;showModal(recoveryOptions(editor));return;
         }
         if(uncertainLiveMutation?.path==='/v1/push-subscriptions'){await registerLivePushSubscription();return;}
@@ -9990,6 +10024,94 @@
         }catch(error){if(generation!==LIVE_RUNTIME.authGeneration||navigation!==liveHistoryRestoreSequence)return;if(!cached)liveRoomDetail=null;toast(apiErrorCopy(error,'객실 상세를 불러오지 못했습니다.')+(error?.requestId?' · 문의 번호 '+error.requestId:''),'error');}
       }
       const READY_RECOVERY_REQUEST = Object.freeze({targetStatus:'READY', reasonCode:'ADMIN_ROOM_READY_CORRECTION'});
+      function recoveryRoomSearchKey(value){
+        return String(value||'').trim().replace(/\s+/g,'').replace(/호$/,'').toLocaleLowerCase('ko');
+      }
+      function recoveryCandidateReason(candidate){
+        const reasons=candidate.reasonCodes.map(code=>LIVE_ROOM_REASON_LABELS[code]||'기타 운영 사유');
+        if(candidate.readinessStatus==='CHECKIN_BLOCKED')reasons.unshift('입실 차단');
+        return '예약 가능 표시 · 실제 '+Array.from(new Set(reasons)).join(' · ');
+      }
+      function renderRecoveryRoomSelector(editor){
+        const rooms=[...editor.rooms].sort((a,b)=>String(a.roomNumber).localeCompare(String(b.roomNumber),'ko',{numeric:true}));
+        const candidates=new Map((editor.list?.candidates||[]).map(row=>[row.roomId,row]));
+        const attention=rooms.filter(room=>candidates.has(room.id)), ordinary=rooms.filter(room=>!candidates.has(room.id));
+        const query=recoveryRoomSearchKey(editor.roomQuery);
+        function renderGroup(group,heading,items){
+          if(!items.length)return '';
+          const rows=items.map(room=>{
+            const match=recoveryRoomSearchKey(room.roomNumber).includes(query),candidate=candidates.get(room.id);
+            return `<label class="recovery-room-option" data-recovery-room-number="${esc(room.roomNumber)}" ${match?'':'hidden'}><input type="checkbox" data-recovery-room-check value="${esc(room.id)}" ${editor.selectedRoomIds.has(room.id)?'checked':''}><span><strong>${esc(room.roomNumber)}호</strong>${candidate?'<small>'+esc(recoveryCandidateReason(candidate))+'</small>':''}</span></label>`;
+          });
+          const hasMatch=items.some(room=>recoveryRoomSearchKey(room.roomNumber).includes(query));
+          return `<section class="recovery-picker-group" data-recovery-group="${group}" aria-labelledby="recovery-heading-${group}" ${hasMatch?'':'hidden'}><h3 id="recovery-heading-${group}">${heading} · ${items.length}개</h3><div class="recovery-picker-grid">${rows.join('')}</div></section>`;
+        }
+        const selectedCount=editor.selectedRoomIds.size, allSelected=rooms.length>0&&selectedCount===rooms.length;
+        const anyMatch=rooms.some(room=>recoveryRoomSearchKey(room.roomNumber).includes(query));
+        return `<div class="recovery-room-picker" data-recovery-room-selector>
+          <div class="recovery-picker-tools"><label class="search-field"><span class="sr-only">복구할 객실번호 검색</span>${icon('search')}<input class="input-control" id="recovery-room-search" type="search" placeholder="객실번호 검색" autocomplete="off" value="${esc(editor.roomQuery||'')}"></label>
+          <button class="btn btn-outline" type="button" data-recovery-toggle-all aria-label="전체 ${rooms.length}개 객실 ${allSelected?'선택 해제':'선택'}" ${rooms.length?'':'disabled'}>${allSelected?'전체 해제':'전체 선택'}</button></div>
+          ${rooms.length?'<button class="btn btn-outline recovery-skip-rooms" type="button" data-recovery-skip-rooms>객실 선택 목록 건너뛰기</button>':''}
+          <div class="recovery-picker-list">${renderGroup('attention','표시와 실제 상태가 다른 객실',attention)}${renderGroup('ordinary',attention.length?'그 밖의 객실':'객실 목록',ordinary)}
+          <p class="recovery-picker-empty" data-recovery-empty role="status" ${anyMatch?'hidden':''}>${rooms.length?'검색 결과가 없습니다.':'등록된 객실이 없습니다.'}</p></div>
+          <div class="recovery-picker-selection"><strong data-recovery-selection-count role="status" aria-live="polite">${selectedCount}개 선택</strong><span class="recovery-picker-time">현재 상태 기준 · ${esc(liveTimeLabel(editor.list.evaluatedAt))}${button('새로고침','recovery-refresh','ghost')}</span></div>
+        </div>`;
+      }
+      function activeRecoveryPicker(target){
+        const picker=target.closest?.('[data-recovery-room-selector]'),editor=liveReadyRecovery;
+        if(!picker||!editor||editor.stage!=='select'||editor.roomId||editor.busy||!recoveryCurrent(editor))return null;
+        return {picker,editor};
+      }
+      function syncRecoverySelection(picker,editor){
+        const selected=editor.selectedRoomIds.size, total=editor.rooms.length,allSelected=total>0&&selected===total;
+        const master=picker.querySelector('[data-recovery-toggle-all]');
+        master.textContent=allSelected?'전체 해제':'전체 선택';
+        master.setAttribute('aria-label',`전체 ${total}개 객실 ${allSelected?'선택 해제':'선택'}`);
+        picker.querySelector('[data-recovery-selection-count]').textContent=selected+'개 선택';
+        const previewButton=picker.closest('[role="dialog"]').querySelector('[data-action="recovery-preview-selected"]');
+        if(previewButton)previewButton.disabled=!selected;
+      }
+      document.addEventListener('input',event=>{
+        if(event.target.id!=='recovery-room-search')return;
+        const active=activeRecoveryPicker(event.target);if(!active)return;
+        const {editor,picker}=active;editor.roomQuery=event.target.value;
+        const query=recoveryRoomSearchKey(editor.roomQuery);
+        let anyMatch=false;
+        for(const group of picker.querySelectorAll('[data-recovery-group]')){
+          let groupMatch=false;
+          for(const row of group.querySelectorAll('[data-recovery-room-number]')){
+            row.hidden=!recoveryRoomSearchKey(row.dataset.recoveryRoomNumber).includes(query);
+            if(!row.hidden)groupMatch=true;
+          }
+          group.hidden=!groupMatch;
+          if(groupMatch)anyMatch=true;
+        }
+        picker.querySelector('[data-recovery-empty]').hidden=anyMatch;
+        picker.querySelector('.recovery-picker-list').scrollTop=0;
+      });
+      document.addEventListener('change',event=>{
+        if(!event.target.matches?.('[data-recovery-room-check]'))return;
+        const active=activeRecoveryPicker(event.target);if(!active)return;
+        const {picker,editor}=active, roomId=event.target.value;
+        if(!editor.rooms.some(room=>room.id===roomId))return;
+        if(event.target.checked)editor.selectedRoomIds.add(roomId);else editor.selectedRoomIds.delete(roomId);
+        syncRecoverySelection(picker,editor);
+      });
+      document.addEventListener('click',event=>{
+        const control=event.target.closest?.('[data-recovery-toggle-all],[data-recovery-skip-rooms]');if(!control)return;
+        const active=activeRecoveryPicker(control);if(!active)return;
+        const {picker,editor}=active;
+        if(control.hasAttribute('data-recovery-skip-rooms')){
+          const footer=picker.closest('[role="dialog"]').querySelector('.modal-foot');
+          const action=footer.querySelector('[data-action="recovery-preview-selected"]:enabled')||footer.querySelector('button');
+          action?.focus();return;
+        }
+        const select=editor.selectedRoomIds.size!==editor.rooms.length;
+        editor.selectedRoomIds.clear();
+        if(select)editor.rooms.forEach(room=>editor.selectedRoomIds.add(room.id));
+        picker.querySelectorAll('[data-recovery-room-check]').forEach(input=>{input.checked=select;});
+        syncRecoverySelection(picker,editor);
+      });
       const READY_RECOVERY_BLOCKS = {
         ROOM_INACTIVE:'비활성 객실입니다.', ROOM_TYPE_INACTIVE:'비활성 객실 유형입니다.',
         DATA_UNCONFIRMED:'객실 기준정보를 확인해 주세요.', OCCUPIED:'투숙 중입니다. 예약 현황에서 퇴실을 먼저 처리해 주세요.',
@@ -10005,8 +10127,7 @@
         return new ApiRequestError('invalid recovery response',{status:502,code:'ROOM_READY_CORRECTION_RESPONSE_INVALID'});
       }
       function recoveryCurrent(editor){
-        return liveReadyRecovery===editor && liveRoleAllowed('admin') &&
-          editor.generation===LIVE_RUNTIME.authGeneration && !!document.getElementById('room-recovery-content');
+        return liveReadyRecovery===editor&&recoveryActorCurrent(editor)&&!!document.getElementById('room-recovery-content');
       }
       function recoveryListData(data){
         if(!Array.isArray(data?.candidates)||!Number.isFinite(Date.parse(data.evaluatedAt)))throw recoveryInvalid();
@@ -10024,17 +10145,17 @@
            !/^[0-9a-f]{64}$/.test(p.impactFingerprint)||!Number.isFinite(Date.parse(p.evaluatedAt))||
            !(Date.parse(p.expiresAt)>Date.parse(p.evaluatedAt))||!Array.isArray(p.blockingReasons)||!Array.isArray(p.warnings)||
            !Array.isArray(effects?.cleaningTargets)||!Array.isArray(effects.operationBlockIds)||!Array.isArray(effects.roomIssueIds)||
-           !Number.isSafeInteger(effects.candleCount)||effects.candleCount<0||!Object.hasOwn(effects,'displayStatusOverride')||
+           !Number.isSafeInteger(effects.candleCount)||effects.candleCount<0||![null,'BLOCKED','OCCUPIED','ARRIVAL_PENDING','RESERVATION_PRESENT','CLEANING_REQUIRED','READY'].includes(effects.displayStatusOverride)||
            effects.cleaningTargets.some(t=>!t?.cleaningTargetId||typeof t.fieldCompleted!=='boolean'||typeof t.hasSubmission!=='boolean'))throw recoveryInvalid();
         return p;
       }
-      function validateRecoveryResult(data,roomId){
+      function validateRecoveryResult(data,roomId,expectedVersion=0){
         const c=data?.correction;
-        if(c?.roomId!==roomId||c.targetStatus!=='READY'||!Number.isSafeInteger(c.roomStateVersion)||c.roomStateVersion<1||
+        if(c?.roomId!==roomId||c.targetStatus!=='READY'||!Number.isSafeInteger(c.roomStateVersion)||c.roomStateVersion<=expectedVersion||
            !Number.isFinite(Date.parse(c.recordedAt))||!Array.isArray(c.cancelledCleaningTargetIds)||!Array.isArray(c.releasedOperationBlockIds)||
            !Array.isArray(c.resolvedRoomIssueIds)||typeof c.candlesCleared!=='boolean')throw recoveryInvalid();
       }
-      function recoveryImpactMarkup(p){
+      function recoveryImpactMarkup(p,batchRow=null){
         const e=p.effects, consequences=[];
         if(e.operationBlockIds.length)consequences.push('운영 중지 해제 '+e.operationBlockIds.length+'건');
         if(e.roomIssueIds.length)consequences.push('입실 차단 이슈 해결 '+e.roomIssueIds.length+'건');
@@ -10048,25 +10169,181 @@
         let html=`<h3>취소 대상 청소 ${targets.length}건</h3>${targets.length?'<ul>'+targets.join('')+'</ul>':''}${consequences.length?'<p>'+consequences.join(' · ')+'</p>':''}`;
         if(targets.length||p.requiresEarningAcknowledgement){
           html+='<p class="notice notice-warning">이 청소를 취소하면 해당 작업의 새 수당이 발생하지 않습니다. 지급해야 할 청소라면 취소하기 전에 검수·승인을 완료해 주세요.</p>';
-          html+=button('검수 목록 보기','recovery-inspections','outline');
+          if(!batchRow)html+=button('검수 목록 보기','recovery-inspections','outline');
         }
         if(!p.canApply||p.blockingReasons.length){
           html+='<h3>복구할 수 없는 이유</h3><ul>'+p.blockingReasons.map(reason=>'<li>'+esc(READY_RECOVERY_BLOCKS[reason]||'다른 업무 상태를 확인해 주세요.')+'</li>').join('')+'</ul>';
-          if(p.blockingReasons.some(x=>['OCCUPIED','RESERVATION_CURRENT','CHECKOUT_NOT_COMPLETED'].includes(x)))html+=button('예약·퇴실 확인','recovery-reservations','outline');
-          if(p.blockingReasons.some(x=>['ASSIGNMENT_CHANGE_PENDING','UNSUPPORTED_CLEANING_CHAIN','PHOTO_UPLOAD_IN_PROGRESS'].includes(x)))html+=button('청소 관리 보기','recovery-cleaning','outline');
+          if(!batchRow&&p.blockingReasons.some(x=>['OCCUPIED','RESERVATION_CURRENT','CHECKOUT_NOT_COMPLETED'].includes(x)))html+=button('예약·퇴실 확인','recovery-reservations','outline');
+          if(!batchRow&&p.blockingReasons.some(x=>['ASSIGNMENT_CHANGE_PENDING','UNSUPPORTED_CLEANING_CHAIN','PHOTO_UPLOAD_IN_PROGRESS'].includes(x)))html+=button('청소 관리 보기','recovery-cleaning','outline');
           return html;
         }
-        if(p.requiresEarningAcknowledgement)html+='<label class="check-row"><input type="checkbox" id="recovery-earnings"> 취소할 작업의 새 수당이 발생하지 않음을 확인했습니다.</label>';
-        if(e.candleCount)html+='<label class="check-row"><input type="checkbox" id="recovery-candles"> 객실에서 촛불을 모두 회수했습니다.</label>';
+        if(p.requiresEarningAcknowledgement)html+='<label class="check-row"><input type="checkbox" '+(batchRow?'data-recovery-ack="earnings"'+(batchRow.earnings?' checked':''):'id="recovery-earnings"')+'> 취소할 작업의 새 수당이 발생하지 않음을 확인했습니다.</label>';
+        if(e.candleCount)html+='<label class="check-row"><input type="checkbox" '+(batchRow?'data-recovery-ack="candles"'+(batchRow.candles?' checked':''):'id="recovery-candles"')+'> 객실에서 촛불을 모두 회수했습니다.</label>';
         return html;
+      }
+      let recoveryWriteOwner=null;
+      function recoveryActorCurrent(editor){
+        return editor?.generation===LIVE_RUNTIME.authGeneration&&editor.profileId===state.remote.auth.user?.profileId&&liveRoleAllowed('admin');
+      }
+      function recoveryWriteActive(){
+        return !!recoveryWriteOwner&&recoveryActorCurrent(recoveryWriteOwner);
+      }
+      function recoveryCatalog(data){
+        if(!Array.isArray(data?.rooms))throw recoveryInvalid();
+        const seen=new Set();
+        const rooms=data.rooms.map(room=>{
+          if(typeof room?.id!=='string'||!room.id||seen.has(room.id)||typeof room.roomNumber!=='string'||!room.roomNumber)throw recoveryInvalid();
+          seen.add(room.id);
+          const {id,roomNumber,roomTypeCode,elevatorZone}=room;
+          return {id,roomNumber,roomTypeCode,elevatorZone};
+        });
+        return rooms.sort((a,b)=>a.roomNumber.localeCompare(b.roomNumber,'ko',{numeric:true})||a.id.localeCompare(b.id));
+      }
+      function recoveryHasEffects(p){
+        const e=p.effects;
+        return e.cleaningTargets.length>0||e.operationBlockIds.length>0||e.roomIssueIds.length>0||e.candleCount>0||e.displayStatusOverride!==null;
+      }
+      const RECOVERY_ROW_LABELS={ready:'복구 가능',blocked:'복구 차단',unchanged:'변경할 항목 없음','preview-error':'조회 실패',saved:'복구 완료',stale:'다시 확인 필요',failed:'복구 실패',unknown:'결과 확인 필요'};
+      function recoveryBatchCanApply(editor){
+        const ready=editor.rows.filter(row=>row.status==='ready');
+        return editor.stage==='review'&&!editor.busy&&!uncertainLiveMutation&&ready.length>0&&ready.every(row=>
+          (!row.preview.requiresEarningAcknowledgement||row.earnings)&&(!row.preview.effects.candleCount||row.candles));
+      }
+      function recoveryBatchMarkup(editor){
+        const {rows,stage}=editor,review=stage==='review',results=stage==='results';
+        if(stage==='previewing')return {content:'<p role="status" aria-busy="true">선택한 객실의 복구 영향을 조회하고 있습니다.</p>'};
+        const ready=rows.filter(row=>row.status==='ready').length,saved=rows.filter(row=>row.status==='saved').length;
+        const excluded=rows.filter(row=>['blocked','unchanged'].includes(row.status)).length;
+        const errors=rows.length-ready-saved-excluded;
+        let content='<p role="status">선택 '+rows.length+'개 · '+(review?'복구 가능 ':'미처리 ')+ready+'개 · 완료 '+saved+'개 · 제외 '+excluded+'개'+(errors?' · 확인 필요 '+errors+'개':'')+'</p>';
+        if(review&&ready)content+='<p>아래 객실을 한 곳씩 복구합니다. 처리 도중 오류가 발생하면 남은 객실에서 멈춥니다.</p>';
+        if(review&&rows.some(row=>row.status==='ready'&&(row.preview.requiresEarningAcknowledgement||row.preview.effects.cleaningTargets.length))){
+          content+=button('검수 목록 보기','recovery-inspections','outline');
+        }
+        const renderRow=row=>{
+          let detail='';
+          if(row.preview&&(row.status==='blocked'||(review&&row.status==='ready')))detail=recoveryImpactMarkup(row.preview,row);
+          if(row.error)detail+='<p>'+esc(apiErrorCopy(row.error,'객실 상태를 다시 확인해 주세요.'))+'</p>';
+          if(row.status==='stale')detail+='<p>최신 영향을 다시 확인해 주세요.</p>';
+          if(row.status==='unknown')detail+='<p>같은 요청으로 이 객실의 결과를 먼저 확인해 주세요.</p>';
+          const status=results&&row.status==='ready'?'미처리':RECOVERY_ROW_LABELS[row.status];
+          return '<article class="recovery-batch-room" data-recovery-batch-room="'+esc(row.room.id)+'" data-recovery-status="'+esc(row.status)+'"><h3>'+esc(row.room.roomNumber)+'호 · '+esc(status)+'</h3>'+detail+'</article>';
+        };
+        const unchanged=rows.filter(row=>row.status==='unchanged');
+        const order=review?['ready','preview-error','stale','failed','blocked','saved']:['unknown','stale','failed','preview-error','ready','blocked','saved'];
+        content+=order.flatMap(status=>rows.filter(row=>row.status===status)).map(renderRow).join('');
+        const unchangedMarkup=unchanged.map(renderRow).join('');
+        content+=unchanged.length>=12?'<details><summary>변경할 항목 없음 · '+unchanged.length+'개</summary>'+unchangedMarkup+'</details>':unchangedMarkup;
+        let confirm={};
+        if(review){
+          if(!saved)content+=button('객실 선택 변경','recovery-batch-select','outline');
+          if(ready)confirm={confirmLabel:ready+'개 객실 복구 확정',confirmAction:'recovery-batch-apply',confirmVariant:'danger',confirmExtra:recoveryBatchCanApply(editor)?'':'disabled'};
+          else if(rows.some(row=>row.status==='preview-error'))confirm={confirmLabel:'영향 다시 확인',confirmAction:'recovery-batch-review'};
+        }else if(results){
+          if(rows.some(row=>row.status==='unknown'))confirm={confirmLabel:'같은 요청 결과 확인',confirmAction:'recovery-batch-retry'};
+          else if(rows.some(row=>['ready','stale','failed','preview-error'].includes(row.status)))confirm={confirmLabel:'남은 객실 영향 다시 확인',confirmAction:'recovery-batch-review'};
+        }else if(editor.busy)content='<p data-recovery-progress role="status" aria-live="polite">객실별 복구 결과를 확인하고 있습니다.</p>'+content;
+        return {content,confirm};
+      }
+      async function previewSelectedRecovery(editor,remaining=false){
+        if(!recoveryCurrent(editor)||editor.busy||recoveryWriteActive())return;
+        if(remaining&&(!['review','results'].includes(editor.stage)||editor.rows.some(row=>row.status==='unknown')))return;
+        if(!remaining&&editor.stage!=='select')return;
+        if(!remaining)editor.rows=editor.rooms.filter(room=>editor.selectedRoomIds.has(room.id)).map(room=>({room}));
+        const work=editor.rows.filter(row=>!remaining||!['saved','blocked','unchanged'].includes(row.status));
+        if(!work.length)return;
+        editor.stage='previewing';editor.busy=true;editor.error=null;editor.message='';
+        replaceModal(recoveryOptions(editor));
+        let next=0;
+        async function readNext(){
+          while(recoveryCurrent(editor)&&next<work.length){
+            const row=work[next++];
+            Object.assign(row,{preview:null,body:null,error:null,earnings:false,candles:false});
+            try{
+              const {data}=await apiRequest('/v1/rooms/'+encodeURIComponent(row.room.id)+'/ready-correction/preview',{method:'POST',body:READY_RECOVERY_REQUEST});
+              if(!recoveryCurrent(editor))return;
+              row.preview=recoveryPreviewData(data,row.room.id);
+              if(!row.preview.canApply||row.preview.blockingReasons.length)row.status='blocked';
+              else row.status=recoveryHasEffects(row.preview)?'ready':'unchanged';
+            }catch(error){if(!recoveryCurrent(editor))return;row.error=error;row.status='preview-error';}
+          }
+        }
+        await Promise.all(Array.from({length:Math.min(3,work.length)},readNext));
+        if(!recoveryCurrent(editor))return;
+        editor.busy=false;editor.stage='review';replaceModal(recoveryOptions(editor));
+      }
+      function recoveryRequestBody(p,earnings,candles){
+        return {...READY_RECOVERY_REQUEST,expectedRoomVersion:p.roomStateVersion,impactFingerprint:p.impactFingerprint,
+          evaluatedAt:p.evaluatedAt,expiresAt:p.expiresAt,confirmed:true,acknowledgeNoNewEarnings:earnings,confirmPhysicalCandleRemoval:candles};
+      }
+      document.addEventListener('change',event=>{
+        const input=event.target.closest?.('[data-recovery-ack]'),editor=liveReadyRecovery;
+        if(!input||!editor||!recoveryCurrent(editor)||editor.busy||editor.stage!=='review')return;
+        const row=editor.rows.find(item=>item.room.id===input.closest('[data-recovery-batch-room]')?.dataset.recoveryBatchRoom);
+        if(row?.status!=='ready'||!['earnings','candles'].includes(input.dataset.recoveryAck))return;
+        row[input.dataset.recoveryAck]=input.checked;
+        const confirm=document.querySelector('[data-action="recovery-batch-apply"]');
+        if(confirm)confirm.disabled=!recoveryBatchCanApply(editor);
+      });
+      async function applySelectedRecovery(editor,retry=false){
+        if(!recoveryCurrent(editor)||editor.busy||recoveryWriteActive())return;
+        const rows=editor.rows;
+        if(!rows||(retry?editor.stage!=='results':!recoveryBatchCanApply(editor)))return;
+        const work=rows.filter(row=>row.status===(retry?'unknown':'ready'));
+        if(!work.length||(retry&&work.length!==1))return;
+        recoveryWriteOwner=editor;editor.stage='applying';editor.busy=true;
+        const saved=[];
+        try{
+          replaceModal(recoveryOptions(editor));
+          for(const row of work){
+            if(!recoveryCurrent(editor))break;
+            const id=row.room.id,path='/v1/rooms/'+encodeURIComponent(id)+'/ready-correction';
+            const progress=document.querySelector('[data-recovery-progress]');
+            if(progress)progress.textContent='복구 처리 중 · '+row.room.roomNumber+'호 · 이번 요청 '+saved.length+'/'+work.length+'개 완료';
+            if(retry){
+              if(!row.body||uncertainLiveMutation?.path!==path||!recoveryActorCurrent(uncertainLiveMutation))break;
+            }else{
+              if(Date.now()>=Date.parse(row.preview.expiresAt)){row.status='stale';break;}
+              row.body=recoveryRequestBody(row.preview,row.earnings,row.candles);
+            }
+            try{
+              await mutationApiRequest(path,{body:row.body,keepModalOnUncertain:true,canSend:()=>recoveryCurrent(editor),
+                validateResult:data=>validateRecoveryResult(data,id,row.body.expectedRoomVersion)});
+              if(!recoveryActorCurrent(editor))break;
+              row.status='saved';row.error=null;row.body=null;saved.push(id);
+            }catch(error){
+              if(!recoveryActorCurrent(editor))break;
+              row.error=error;
+              if(uncertainLiveMutation?.path===path&&recoveryActorCurrent(uncertainLiveMutation))row.status='unknown';
+              else {row.status=error.status===409||error.status===410?'stale':'failed';row.body=null;}
+              break;
+            }
+          }
+          if(saved.length&&recoveryActorCurrent(editor))await refreshAfterReadyRecovery(null,saved);
+        }finally{
+          if(recoveryWriteOwner===editor)recoveryWriteOwner=null;
+          editor.busy=false;editor.stage='results';
+          if(recoveryCurrent(editor)){if(!renderLiveSurface())render();replaceModal(recoveryOptions(editor));}
+          else if(saved.length&&recoveryActorCurrent(editor))refreshVisibleRecoveryRooms();
+        }
+      }
+      function refreshVisibleRecoveryRooms(){
+        if(state.liveView!=='rooms'||state.detail||liveRoomDetail||document.querySelector('#modal-root [role="dialog"]'))return;
+        const focus=document.activeElement,descriptor=historyFocusDescriptor(focus);
+        const selection=focus?.type==='search'?[focus.selectionStart,focus.selectionEnd]:null;
+        if(!renderLiveSurface())return;
+        const target=findHistoryFocusTarget(descriptor);
+        target?.focus({preventScroll:true});
+        if(selection&&target?.type==='search'&&selection[0]!==null)target.setSelectionRange(...selection);
       }
       function recoveryOptions(editor){
         const {roomNumber,roomId,preview,list,error,busy}=editor;
-        const title=roomId?`${esc(roomNumber)}호 복구 전 확인`:'복구 대상 객실';
+        const title=roomId?`${esc(roomNumber)}호 복구 전 확인`:editor.stage==='review'?'선택한 객실 복구 확인':editor.stage==='results'?'객실 복구 결과':'입실 가능 상태로 복구';
         let content='',confirm={};
         if(editor.message)content+=`<p role="status">${esc(editor.message)}</p>`;
         if(error)content+=`<p class="notice notice-danger" role="alert">${esc(apiErrorCopy(error,'객실 상태를 불러오지 못했습니다.'))}${error.requestId?' · 문의 번호 '+esc(error.requestId):''}</p>`;
-        if(busy)content+='<p role="status" aria-busy="true">처리 중…</p>';
+        if(!roomId&&editor.stage&&editor.stage!=='select'){const batch=recoveryBatchMarkup(editor);content+=batch.content;confirm=batch.confirm||{};}
+        else if(busy)content+='<p role="status" aria-busy="true">처리 중…</p>';
         else if(editor.retry){
           content+='<p>확정 요청의 결과를 확인하지 못했습니다. 같은 요청으로 결과를 확인해 주세요.</p>';
           confirm={confirmLabel:'같은 요청 결과 확인',confirmAction:'recovery-apply'};
@@ -10077,9 +10354,8 @@
             confirm={confirmLabel:'복구 확정',confirmAction:'recovery-apply',confirmVariant:'danger',confirmExtra:needsAcknowledgement?'disabled':''};
           }else confirm={confirmLabel:'다시 조회',confirmAction:'recovery-refresh'};
         }else if(list&&!roomId){
-          content+=`<p class="meta">확인 시각 ${esc(liveTimeLabel(list.evaluatedAt))}</p>`;
-          content+=list.candidates.length?'<div class="rail-list">'+list.candidates.map(c=>`<div class="rail-row"><div><strong>${esc(c.roomNumber)}호</strong><span>예약 가능 표시 · ${c.readinessStatus==='CHECKIN_BLOCKED'?'입실 차단 · ':''}청소 필요</span></div>${button('영향 확인','recovery-select','outline',`data-id="${esc(c.roomId)}" aria-label="${esc(c.roomNumber)}호 복구 영향 확인"`)}</div>`).join('')+'</div>':'<p>복구 대상 객실이 없습니다.</p>';
-          confirm={confirmLabel:'새로고침',confirmAction:'recovery-refresh'};
+          content+=renderRecoveryRoomSelector(editor);
+          confirm={confirmLabel:'선택한 객실 영향 확인',confirmAction:'recovery-preview-selected',confirmExtra:editor.selectedRoomIds.size?'':'disabled'};
         }else if(error)confirm={confirmLabel:'다시 조회',confirmAction:'recovery-refresh'};
         return {title,historyKind:'room-recovery',closeLabel:'닫기',body:`<div id="room-recovery-content" class="detail-stack">${content}</div>`,...confirm};
       }
@@ -10092,15 +10368,20 @@
             const {data}=await apiRequest('/v1/rooms/'+encodeURIComponent(editor.roomId)+'/ready-correction/preview',{method:'POST',body:READY_RECOVERY_REQUEST});
             if(recoveryCurrent(editor))editor.preview=recoveryPreviewData(data,editor.roomId);
           }else{
-            const {data}=await apiRequest('/v1/rooms/recovery-candidates');
-            if(recoveryCurrent(editor))editor.list=recoveryListData(data);
+            const [catalog,anomalies]=await Promise.all([apiRequest('/v1/rooms'),apiRequest('/v1/rooms/recovery-candidates')]);
+            if(!recoveryCurrent(editor))return;
+            const rooms=recoveryCatalog(catalog.data),list=recoveryListData(anomalies.data);
+            editor.rooms=rooms;editor.list=list;editor.stage='select';editor.roomQuery??='';
+            editor.selectedRoomIds=new Set(rooms.filter(room=>editor.selectedRoomIds?.has(room.id)).map(room=>room.id));
           }
         }catch(error){if(recoveryCurrent(editor))editor.error=error;}
         finally{if(recoveryCurrent(editor)){editor.busy=false;replaceModal(recoveryOptions(editor));}}
       }
       function openReadyRecovery(roomId,roomNumber,trigger){
         if(!liveRoleAllowed('admin')||(roomId&&!roomNumber))return;
-        const editor={roomId,roomNumber,generation:LIVE_RUNTIME.authGeneration,busy:false};
+        if(recoveryWriteActive()){toast('진행 중인 객실 복구 결과를 기다려 주세요.');return;}
+        const editor={roomId,roomNumber,generation:LIVE_RUNTIME.authGeneration,profileId:state.remote.auth.user.profileId,busy:false,
+          stage:'select',rooms:[],selectedRoomIds:new Set(),roomQuery:''};
         liveReadyRecovery=editor;
         showModal({...recoveryOptions(editor),trigger});
         void readReadyRecovery(editor);
@@ -10116,19 +10397,21 @@
         const editor=liveReadyRecovery,save=document.querySelector('[data-action="recovery-apply"]');
         if(editor&&recoveryCurrent(editor)&&editor.preview&&save)save.disabled=!recoveryAcknowledgements(editor.preview);
       });
-      async function refreshAfterReadyRecovery(roomId){
+      async function refreshAfterReadyRecovery(roomId,changedRooms=[]){
         const lastPeriod=state.remote.reservations.bookabilityPreview;
         liveReservationBookabilityRequestSequence++;
         clearLiveReservationBookabilityCache();
         state.remote.reservations.calendarCache?.clear();
         invalidateLiveCleaningReadModels();
-        const reads=[refreshLiveRoomContext(roomId),loadLiveCleaning({quiet:true}),loadLiveCleaningHistory({quiet:true}),
+        for(const id of changedRooms){state.remote.roomRecords.delete(id);state.remote.roomIssueFilter.delete(id);}
+        const reads=[roomId?refreshLiveRoomContext(roomId):refreshLiveRoomState({quiet:true}),loadLiveCleaning({quiet:true}),loadLiveCleaningHistory({quiet:true}),
           loadLiveReservations({quiet:true}),loadLiveReservationCalendar({quiet:true,force:true})];
+        if(changedRooms.includes(liveRoomDetail?.id))reads.push(loadLiveRoomRecords(liveRoomDetail.id));
         if(lastPeriod?.checkInAt)reads.push(loadLiveReservationBookability(lastPeriod,{force:true}));
         await Promise.allSettled(reads);
       }
       async function applyReadyRecovery(editor){
-        if(!recoveryCurrent(editor)||!editor.roomId||editor.busy)return;
+        if(!recoveryCurrent(editor)||!editor.roomId||editor.busy||recoveryWriteActive())return;
         const p=editor.preview;
         const path='/v1/rooms/'+encodeURIComponent(editor.roomId)+'/ready-correction';
         let body=editor.retry;
@@ -10139,21 +10422,20 @@
             await readReadyRecovery(editor);return;
           }
           const acknowledgements=recoveryAcknowledgements(p);if(!acknowledgements)return;
-          body={...READY_RECOVERY_REQUEST,expectedRoomVersion:p.roomStateVersion,impactFingerprint:p.impactFingerprint,
-            evaluatedAt:p.evaluatedAt,expiresAt:p.expiresAt,confirmed:true,...acknowledgements};
+          body=recoveryRequestBody(p,acknowledgements.acknowledgeNoNewEarnings,acknowledgements.confirmPhysicalCandleRemoval);
         }
-        editor.busy=true;editor.error=null;editor.message='';replaceModal(recoveryOptions(editor));
+        recoveryWriteOwner=editor;editor.busy=true;editor.error=null;editor.message='';replaceModal(recoveryOptions(editor));
         try{
-          await mutationApiRequest(path,{body,keepModalOnUncertain:true,validateResult:data=>validateRecoveryResult(data,editor.roomId)});
+          await mutationApiRequest(path,{body,keepModalOnUncertain:true,canSend:()=>recoveryCurrent(editor),validateResult:data=>validateRecoveryResult(data,editor.roomId,body.expectedRoomVersion)});
         }catch(error){
           if(!recoveryCurrent(editor))return;
           editor.busy=false;editor.error=error;editor.preview=null;
           editor.retry=uncertainLiveMutation?.path===path?body:null;
           replaceModal(recoveryOptions(editor));return;
-        }
-        if(editor.generation!==LIVE_RUNTIME.authGeneration||!liveRoleAllowed('admin'))return;
+        }finally{if(recoveryWriteOwner===editor)recoveryWriteOwner=null;}
+        if(!recoveryActorCurrent(editor))return;
         await refreshAfterReadyRecovery(editor.roomId);
-        if(!recoveryCurrent(editor))return;
+        if(!recoveryCurrent(editor)){if(recoveryActorCurrent(editor))refreshVisibleRecoveryRooms();return;}
         Object.assign(editor,{roomId:null,roomNumber:null,busy:false,retry:null,message:'객실 복구를 완료했습니다.'});
         if(!renderLiveSurface())render();
         await readReadyRecovery(editor);
@@ -12433,7 +12715,7 @@
       productionCleaningActions.forEach(action=>rebuiltActions.add(action));
       const mutationActionLocks=new Set(),mutationActions=new Set(['complete-checkout-inspection','confirm-checkout-inspection','toggle-room-cleaning','confirm-room-cleaning-on','confirm-room-cleaning-off','save-reservation-v2','confirm-reservation-room-move','submit-cleaning-v2','confirm-approve-v2','confirm-reject-v2','confirm-toggle-payment','mark-payment-check','confirm-payment-open-v2','confirm-finish-payment']);
       ['live-availability-week','availability-week','current-availability-day','request-current-availability','decide-current-availability'].forEach(action=>rebuiltActions.add(action));
-      ['recovery-list','recovery-room','recovery-select','recovery-refresh','recovery-apply','recovery-inspections','recovery-reservations','recovery-cleaning'].forEach(action=>rebuiltActions.add(action));
+      ['recovery-preview-selected','recovery-batch-select','recovery-batch-apply','recovery-batch-retry','recovery-batch-review','recovery-list','recovery-room','recovery-select','recovery-refresh','recovery-apply','recovery-inspections','recovery-reservations','recovery-cleaning'].forEach(action=>rebuiltActions.add(action));
       ['room-fixed-memo-clear','room-fixed-memo-save'].forEach(action=>rebuiltActions.add(action));
       ['live-rates-refresh','live-rates-review','live-rates-save','live-rates-edit'].forEach(action=>rebuiltActions.add(action));
       ['request-current-availability','decide-current-availability'].forEach(action=>mutationActions.add(action));
@@ -12475,7 +12757,13 @@
           if(a==='recovery-list'){openReadyRecovery(null,null,el);return;}
           if(a==='recovery-room'){const room=liveRoomById(id);if(room)openReadyRecovery(room.id,room.roomNumber,el);return;}
           const editor=liveReadyRecovery;if(!editor||!recoveryCurrent(editor)||editor.busy)return;
-          if(a==='recovery-select'){
+          if(a==='recovery-preview-selected'){void previewSelectedRecovery(editor);}
+          else if(a==='recovery-batch-select'&&editor.stage==='review'&&!editor.rows.some(row=>row.status==='saved')){
+            editor.stage='select';editor.rows=[];replaceModal(recoveryOptions(editor));
+          }else if(a==='recovery-batch-apply')void applySelectedRecovery(editor);
+          else if(a==='recovery-batch-retry')void applySelectedRecovery(editor,true);
+          else if(a==='recovery-batch-review')void previewSelectedRecovery(editor,true);
+          else if(a==='recovery-select'){
             const item=editor.list?.candidates.find(c=>c.roomId===id);if(!item)return;
             Object.assign(editor,{roomId:id,roomNumber:item.roomNumber,message:''});void readReadyRecovery(editor);
           }else if(a==='recovery-refresh'){editor.message='';void readReadyRecovery(editor);}
