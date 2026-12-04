@@ -32,6 +32,7 @@ await page.route('**/*',async route=>{
   if(url.origin===new URL(origin).origin){if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:html});return route.continue();}
   if(!request.url().startsWith(api+'/')){missing.push(url.origin);return route.abort();}
   const path=url.pathname.replace('/functions/v1/api',''),method=request.method(),body=request.postData()?JSON.parse(request.postData()):null;requests.push({path,query:url.search,method,body,key:request.headers()['idempotency-key']});
+  if(method==='GET'&&path.endsWith('/force-recall'))return fixture(route,{candidate:null});
   if(path==='/v1/developer/room-catalog')return fixture(route,{catalog});
   if(path.endsWith('/capacity/preview'))return fixture(route,{preview:{roomTypeId:typeId,current:{baseOccupancy:2,maxOccupancy:3,version:4},proposed:{baseOccupancy:body.baseOccupancy,maxOccupancy:body.maxOccupancy},roomCount:1,activeReservationCount:0,exceedingActiveReservationCount:0,reasonCodes:[],impactFingerprint:'a'.repeat(64),evaluatedAt:now(),expiresAt:new Date(Date.now()+300000).toISOString()}});
   if(path.endsWith('/capacity')&&method==='PATCH'){assert.equal(body.expectedVersion,4);assert.equal(body.impactFingerprint,'a'.repeat(64));assert.equal(body.reasonCode,'CAPACITY_POLICY_CHANGE');if(conflict){conflict=false;return fixture(route,{error:{code:'STALE_VERSION',message:'conflict'}},409);}return fixture(route,{roomType:catalog.roomTypes[0]});}

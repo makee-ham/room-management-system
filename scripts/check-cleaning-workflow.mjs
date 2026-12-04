@@ -58,6 +58,7 @@ await page.route(`${api}/**`,async route=>{
   if(forceNext&&path===forceNext.path&&method===forceNext.method){const forced=forceNext;forceNext=null;return json(route,{error:{code:forced.code,message:'SAFE CONTRACT MESSAGE'},requestId:'qa-request-forced'},forced.status);}
   if(method==='POST'&&key&&receipts.has(key)){const receipt=receipts.get(key);assert.equal(receipt.path,path);assert.deepEqual(receipt.payload,payload);return json(route,receipt.value,receipt.status,{'idempotency-replayed':'true'});}
   const sendMutation=(value,status=200)=>{assert(key,`Missing Idempotency-Key for ${method} ${path}`);receipts.set(key,{path,payload,value,status});if(loseOncePath===path){loseOncePath=null;return route.abort('failed');}return json(route,value,status);};
+  if(method==='GET'&&path.endsWith('/force-recall'))return json(route,{candidate:null});
   if(method==='GET'&&path==='/v1/assignments')return json(route,{assignments:currentRole==='maid'?assignments.filter(item=>item.maidProfileId===ids.maid&&item.notifiedAt&&item.isCurrent):assignments});
   if(method==='GET'&&path==='/v1/checkout-incidents')return json(route,{items:[],nextCursor:null});
   if(method==='GET'&&path===`/v1/rooms/${ids.room}`)return json(route,{room:{id:ids.room,roomNumber:'211',roomTypeCode:'standard',roomTypeName:'스탠다드',elevatorZone:'A',dataStatus:'verified',stateVersion:2,occupied:true,cleaningRequired:false,candleCount:0,pinSyncStatus:'verified',allocationBlocked:true,allocationReady:false,reasonCodes:['OCCUPIED']}});
@@ -154,7 +155,7 @@ try{
   await page.setViewportSize({width:390,height:900});const beforeManage=requests.length;
   await manageButton.press('Enter');const management=page.getByRole('dialog');await management.getByRole('heading',{name:'211호 배정 관리',exact:true}).waitFor();
   assert.deepEqual(await management.locator('[data-assignment-management] button').allTextContents(),['담당 변경','배정 해제','담당 불가','수행 상태·인계']);
-  assert.equal(requests.length,beforeManage,'opening management only groups actions, without API commands');
+  assert(requests.slice(beforeManage).every(request=>request.method==='GET'&&request.path.endsWith('/force-recall')),'management can only read the force-recall candidate');
   for(const width of [360,390,768,1440]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:resolve(`WIREFRAME/QA/screenshots/cleaning-assignment-management-${width}.png`)});}
   await page.keyboard.press('Tab');assert(await page.locator('.modal').evaluate(m=>m.contains(document.activeElement)));await page.keyboard.press('Escape');
   await page.waitForFunction(()=>document.activeElement?.dataset.action==='cleaning-assignment-manage');
