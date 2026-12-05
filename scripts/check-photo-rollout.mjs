@@ -37,13 +37,23 @@ try {
   await copyFile(path.join(root, "scripts/serve.py"), path.join(fixture, "scripts/serve.py"));
   await writeFile(path.join(fixture, "WIREFRAME/index.html"), "<!doctype html><title>QA</title>");
   await copyFile(path.join(root, "WIREFRAME/sw.js"), path.join(fixture, "WIREFRAME/sw.js"));
+  const worker = await readFile(path.join(fixture, "WIREFRAME/sw.js"), "utf8");
+  const version = worker.match(/const SW_VERSION = "(\d{4}-\d{2}-\d{2}-\d+)"/u)?.[1];
+  assert.ok(version);
   for (const channel of ["production", "preview"]) {
     const config = await build({ RMS_DEPLOYMENT_CHANNEL: channel });
     const buildInfo=JSON.parse(await readFile(path.join(fixture,"_site/build-info.json"),"utf8"));
-    assert.equal(buildInfo.sourceCommit,env.VERCEL_GIT_COMMIT_SHA);assert.equal(buildInfo.deploymentChannel,channel);assert.equal(buildInfo.indexSha256.length,64);assert.equal(buildInfo.serviceWorkerVersion,"2026-10-30-2");
+    assert.equal(buildInfo.sourceCommit,env.VERCEL_GIT_COMMIT_SHA);assert.equal(buildInfo.deploymentChannel,channel);assert.equal(buildInfo.indexSha256.length,64);assert.equal(buildInfo.serviceWorkerVersion,version);
     assert.equal(config.mode, "live");
     assert.equal(config.deploymentChannel, channel);
     assert.equal(config.featureFlags.photoUploadSnapshot, true);
+    assert.equal(config.featureFlags.photoUploadBatch, false);
+    assert.equal(config.featureFlags.photoThumbnails, false);
+    for (const [setting, flag] of [["RMS_PHOTO_UPLOAD_BATCH", "photoUploadBatch"], ["RMS_PHOTO_THUMBNAILS", "photoThumbnails"]]) {
+      const flags = (await build({ RMS_DEPLOYMENT_CHANNEL: channel, [setting]: "true" })).featureFlags;
+      assert.equal(flags.photoUploadBatch, flag === "photoUploadBatch");
+      assert.equal(flags.photoThumbnails, flag === "photoThumbnails");
+    }
     assert.equal(config.featureFlags.optionalCleaningWorkflow, true);
     assert.equal(config.featureFlags.assignmentPlanningDate, true);
     assert.equal(config.featureFlags.roomPinExport, true);

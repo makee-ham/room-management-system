@@ -144,6 +144,8 @@ def load_runtime_config() -> dict[str, object]:
             **{
                 name: str(os.environ.get(env_name, file_values.get(env_name, default))).strip() == "true"
                 for name, env_name, default in (
+                    ("photoUploadBatch", "RMS_PHOTO_UPLOAD_BATCH", "false"),
+                    ("photoThumbnails", "RMS_PHOTO_THUMBNAILS", "false"),
                     ("photoUploadSnapshot", "RMS_PHOTO_UPLOAD_SNAPSHOT", "true"),
                     ("assignmentPlanningDate", "RMS_ASSIGNMENT_PLANNING_DATE", "true"),
                     ("roomPinExport", "RMS_ROOM_PIN_EXPORT", "true"),
