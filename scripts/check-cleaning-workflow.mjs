@@ -131,6 +131,125 @@ async function setup(role,{expand=true}={}){currentRole=role;await page.goto(`${
 const passed=[];
 console.log('[qa] cleaning API browser regression');
 try{
+  if(process.env.RMS_QA_SCOPE==='pin-recovery'){
+    const roomId=ids.room4,root=api+'/v1/rooms/'+roomId;
+    let version=2,phase='sheet_pending',allowed=['confirm_sheet'],mode='wrong';
+    const attempts=[];
+    await page.route(root+'/pin-recovery',r=>json(r,{recovery:{roomId,pinVersion:version,pinSyncStatus:phase==='verified'?'verified':'mismatch',recoveryState:phase,allowedActions:allowed}}));
+    await page.route(root+'/pin-recovery/confirm-sheet',r=>{
+      const body=r.request().postDataJSON(),key=r.request().headers()['idempotency-key'];
+      assert(key);attempts.push({key,body});assert.equal(body.observedPin,'0019');
+      if(mode==='wrong')return json(r,{error:{code:'SHEET_PIN_NOT_MATCHED'},requestId:'qa-pin'},409);
+      if(mode==='throttle')return json(r,{error:{code:'SHEET_PIN_CONFIRMATION_RATE_LIMITED'}},429,{'Retry-After':'1','access-control-expose-headers':'Retry-After'});
+      if(mode==='stale'){version++;return json(r,{error:{code:'STALE_PIN_VERSION'}},409);}
+      if(mode==='lost'){mode='success';return r.abort('failed');}
+      assert.equal(body.expectedPinVersion,version);phase='verified';allowed=[];
+      return json(r,{confirmation:{roomId,pinVersion:version,pinSyncStatus:'verified'}});
+    });
+    await setup('admin');
+    await page.evaluate(()=>__cleaningQA.view('rooms'));
+    await click('live-recovery-open');
+    const input=page.locator('#recovery-observed-pin'),submit=page.locator('[data-action="live-recovery-submit"]');
+    for(const width of [360,390,768,1440]){
+      await page.setViewportSize({width,height:900});await input.waitFor();
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(width===390)await page.getByRole('dialog').screenshot({path:resolve('WIREFRAME/QA/screenshots/pin-recovery-390.png')});
+    }
+    const send=async()=>{await input.fill('0019');await submit.click();};
+    await send();await page.getByText(/입력한 PIN이 일치하지/).waitFor();
+    mode='throttle';await send();await page.getByText(/요청 제한 중/).waitFor();assert(await submit.isDisabled());
+    await page.waitForFunction(()=>!document.querySelector('[data-action="live-recovery-submit"]').disabled);
+    mode='stale';await send();await page.getByText(/최신 버전을 확인/).waitFor();assert.equal(await input.inputValue(),'');
+    mode='lost';await send();await page.getByText(/같은 현장 값을 다시/).waitFor();
+    await send();await page.getByText(/도어락 확인 완료/).waitFor();
+    assert.equal(attempts.at(-1).key,attempts.at(-2).key);assert.equal(attempts.at(-1).body.expectedPinVersion,3);
+    assert.equal(await input.count(),0);assert.equal(await submit.count(),0);
+    phase='generated_pending';allowed=['confirm_generated'];
+    await page.route(root+'/pin/generated/confirm',r=>{assert.deepEqual(r.request().postDataJSON(),{expectedPinVersion:version});phase='verified';allowed=[];return json(r,{confirmation:{roomId,pinVersion:version,status:'verified'}});});
+    await click('live-recovery-read');await page.locator('#recovery-physical-check').check();await submit.click();
+    await page.getByText(/도어락 확인 완료/).waitFor();
+    const stored=await page.evaluate(()=>[location.href,JSON.stringify(history.state),JSON.stringify(localStorage),JSON.stringify(sessionStorage)]);
+    assert(stored.every(value=>!value.includes('0019')));assert.deepEqual(pageErrors,[]);
+    console.log('PASS synthetic PIN recovery, leading zero, mismatch, version race, cooldown, same-key replay, generated confirmation and four widths');await browser.close();process.exit(0);
+  }
+  if(process.env.RMS_QA_SCOPE==='balanced'){
+    await setup('admin');
+    await page.locator('[data-action="cleaning-tab"][data-tab="assignment-today"]').click();
+    const select=page.locator('[data-control="assignment-preview-strategy"]');
+    assert.equal(await select.inputValue(),'balanced_zone_fee');
+    await click('cleaning-preview');
+    await settled();
+    for(const value of ['proximity','fee_balance','room_count_balance']){
+      await select.selectOption(value);await settled();
+    }
+    const manual=page.locator('[data-control="live-assignment-maid"]:enabled').filter({has:page.locator('option[value="'+ids.maid2+'"]')}).first();
+    assert(await manual.isEnabled());
+    await manual.selectOption('');
+    await manual.selectOption(ids.maid2);
+    const writes=requests.filter(r=>r.method==='POST');
+    assert.deepEqual(writes.map(r=>r.payload.strategy),['balanced_zone_fee','proximity','fee_balance','room_count_balance']);
+    assert(writes.every(r=>r.path==='/v1/assignments/preview'&&r.payload.serviceDate===date));
+    for(const width of [360,390,768,1440]){
+      await page.setViewportSize({width,height:900});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(width===390)await page.locator('#assignment-random-title').locator('..').screenshot({path:resolve('WIREFRAME/QA/screenshots/balanced-strategy-390.png')});
+    }
+    assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
+    console.log('PASS four strategy selections, preview-only requests, four widths');await browser.close();process.exit(0);
+  }
+  if(process.env.RMS_QA_SCOPE==='reclean'){
+    const path='/v1/inspections/'+ids.submission+'/reject';
+    const openReview=async()=>{
+      submissions=[submissionFixture()];
+      await setup('admin');
+      await page.locator('[data-action="cleaning-tab"][data-tab="inspection"]').click();
+      await click('cleaning-inspection-open');
+      await click('cleaning-inspection-reject-review');
+    };
+    await openReview();
+    // The fixture server stores one decision and drops its response.
+    loseOncePath=path;
+    await page.locator('[data-action="cleaning-inspection-reject"]').evaluate(el=>{el.click();el.click();});
+    await click('confirm-uncertain-live-mutation');
+    await page.waitForFunction(()=>document.querySelector('[data-action="cleaning-inspection-reject-review"]')?.disabled);
+    const writes=requests.filter(r=>r.path===path&&r.method==='POST');
+    assert.equal(writes.length,2);
+    assert.equal(writes[0].key,writes[1].key);
+    assert.deepEqual(writes.map(r=>r.payload),[{reasonCode:'QUALITY_REWORK'},{reasonCode:'QUALITY_REWORK'}]);
+    assert.deepEqual(inspectionDecisions,['rejected']);
+    assert(!requests.some(r=>r.method==='POST'&&r.path.startsWith('/v1/assignments')));
+    await openReview();
+    const checkpoint=requests.length;
+    submissions[0].status='approved';
+    const freshDetail=page.waitForResponse(r=>r.url().endsWith('/v1/inspections/'+ids.submission));
+    forceNext={path,method:'POST',status:409,code:'STALE_VERSION'};
+    await click('cleaning-inspection-reject');
+    await freshDetail;
+    await page.waitForFunction(()=>document.querySelector('[data-action="cleaning-inspection-reject-review"]')?.disabled);
+    assert(requests.slice(checkpoint).some(r=>r.method==='GET'&&r.path==='/v1/inspections'));
+    assert(requests.slice(checkpoint).some(r=>r.method==='GET'&&r.path==='/v1/inspections/'+ids.submission));
+    assignments=[{...assignmentFixture(),cleaningKind:'reclean',feeSnapshot:0,
+      instructionMemo:'배정 메모 예시',recleanInstructions:'청소 지시 <i>예시</i>'}];
+    await setup('maid',{expand:false});
+    const card=page.locator('[data-maid-room-task]');
+    assert.equal(await card.count(),1);
+    await card.getByText('청소 지시 <i>예시</i>',{exact:true}).waitFor();
+    assert(await card.getByText('배정 메모 예시',{exact:true}).isVisible());
+    for(const width of [360,390,768,1440]){
+      await page.setViewportSize({width,height:900});
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(width===390)await card.screenshot({path:resolve('WIREFRAME/QA/screenshots/reclean-instructions-390.png')});
+    }
+    for(const text of ['',undefined]){
+      assignments[0].recleanInstructions=text;
+      await setup('maid',{expand:false});
+      assert.equal(await card.getByText('재청소 지시',{exact:true}).count(),0);
+      assert(await card.getByText('배정 메모 예시',{exact:true}).isVisible());
+    }
+    assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
+    console.log('PASS reclean UI, four widths, escaped instructions, independent memo, same-key replay, stale list/detail');
+    await browser.close();
+    process.exit(0);
+  }
   await setup('admin');
   await page.evaluate(()=>__cleaningQA.view('quickReservation'));await page.locator('.quick-booking-page').waitFor();assert(await page.locator('.quick-booking-hero h2',{hasText:'간편 예약'}).isVisible());assert.equal(await page.locator('.live-reservation-grid').count(),0);assert(await page.locator('.quick-grid').first().isVisible());assert(await page.locator('.quick-date-cell.is-reserved').first().isVisible());
   for(const width of [360,390,768,1440]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`quick reservation horizontal overflow at ${width}`);}
@@ -226,7 +345,7 @@ try{
   assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
   if(process.env.RMS_QA_SCOPE!=='maid-actions'){
   await setup('admin');await page.locator('[data-action="cleaning-tab"][data-tab="done"]').click();await page.getByText('최근 7일 완료 청소',{exact:true}).waitFor();assert.equal(await page.locator('[data-live-cleaning-history]').count(),1);assert.equal(await page.locator('[data-action="live-cleaning-history-detail"]').isDisabled(),false);passed.push('관리자 최근 7일 청소 완료 이력 · 제출 상세 연결');await page.locator('[data-action="cleaning-tab"][data-tab="inspection"]').click();await settled();await click('cleaning-inspection-open');await page.getByText('211호 전체 제출 검수',{exact:true}).waitFor();await page.waitForFunction(()=>{const images=[...document.querySelectorAll('.inspection-gallery img')];return images.length===2&&images.every(image=>image.complete&&image.naturalWidth>0&&image.naturalHeight>0);});assert.equal(await page.locator('.inspection-gallery img').count(),2);assert.deepEqual(await page.evaluate(()=>__cleaningQA.get().inspectionPhotoUrlCount),2);const inspectionReads=requests.filter(item=>item.method==='GET'&&item.path.startsWith('/v1/photos/')).length;await page.locator('[data-action="alerts"]:visible').first().click();await page.waitForFunction(()=>document.body.classList.contains('modal-open'));await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.body.classList.contains('modal-open'));assert.equal(await page.evaluate(()=>__cleaningQA.get().inspectionPhotoUrlCount),2);assert.equal(requests.filter(item=>item.method==='GET'&&item.path.startsWith('/v1/photos/')).length,inspectionReads);assert(await page.locator('.inspection-gallery img').evaluateAll(images=>images.every(image=>image.complete&&image.naturalWidth>0&&image.naturalHeight>0)));for(const width of [360,390,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`inspection detail overflow at ${width}`);}await page.setViewportSize({width:390,height:900});await page.screenshot({path:resolve('WIREFRAME/QA/screenshots/live-wireframe-inspection-detail-390.png'),fullPage:true});await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:resolve('WIREFRAME/QA/screenshots/live-wireframe-inspection-detail-1440.png'),fullPage:true});await click('cleaning-inspection-approve');await settled();assert.deepEqual(inspectionDecisions,['approved']);
-  submissions=[submissionFixture({version:2})];await page.evaluate(()=>__cleaningQA.refresh());await click('cleaning-inspection-open');await page.getByText('211호 전체 제출 검수',{exact:true}).waitFor();await click('cleaning-inspection-reject-review');await page.locator('#cleaning-inspection-reason').selectOption('QUALITY_REWORK');await click('cleaning-inspection-reject');await settled();assert.deepEqual(inspectionDecisions,['approved','rejected']);passed.push('관리자 와이어프레임형 사진 상세 · 승인 · 반려/재청소 결정');
+  submissions=[submissionFixture({version:2})];await page.evaluate(()=>__cleaningQA.refresh());await click('cleaning-inspection-open');await page.getByText('211호 전체 제출 검수',{exact:true}).waitFor();await click('cleaning-inspection-reject-review');await page.locator('#cleaning-inspection-reason').selectOption('QUALITY_REWORK');await click('cleaning-inspection-reject');await settled();assert.deepEqual(inspectionDecisions,['approved','rejected']);passed.push('관리자 와이어프레임형 사진 상세 · 승인 · 반려/재청소 결정');await click('back');
   submissions=[submissionFixture({version:3})];await page.evaluate(()=>__cleaningQA.refresh());await click('cleaning-inspection-open');await page.getByText('211호 전체 제출 검수',{exact:true}).waitFor();forceNext={path:`/v1/inspections/${ids.submission}/approve`,method:'POST',status:409,code:'CONFLICT'};await click('cleaning-inspection-approve');await settled();assert.equal((await page.evaluate(()=>__cleaningQA.get().errorCode)),'CONFLICT');assert.equal(submissions[0].status,'submitted');passed.push('stale submission 검수 409 차단 · 최신 목록 재조회');
 
   await page.evaluate(()=>__cleaningQA.view('maids'));await page.locator('[data-action="admin-maid-tab"][data-tab="history"]').click();await page.getByText('주간 근무 기록',{exact:true}).waitFor();assert(await page.getByText('가능 제출 메이드',{exact:true}).isVisible());assert(await page.getByText('1명',{exact:true}).first().isVisible());assert.equal(await page.locator('.work-history-person').count(),2);for(const width of [360,390,768,1440]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`work history horizontal overflow at ${width}`);}assert.equal(await page.locator('button:visible').evaluateAll(buttons=>buttons.filter(button=>!(button.getAttribute('aria-label')||button.textContent.trim())).length),0);assert(await page.locator('button:visible').evaluateAll(buttons=>buttons.every(button=>button.getBoundingClientRect().height>=44&&button.getBoundingClientRect().width>=44)));await page.setViewportSize({width:1440,height:1000});await page.evaluate(()=>{document.activeElement?.blur();window.scrollTo(0,0);document.getElementById('toast-region').innerHTML='';});await page.waitForTimeout(200);await page.evaluate(()=>window.scrollTo({top:0,left:0,behavior:'instant'}));await page.screenshot({path:resolve('WIREFRAME/QA/screenshots/live-admin-work-history-1440.png')});passed.push('관리자 주간 근무 기록 API · 가능/통보/실완료 독립 표시');

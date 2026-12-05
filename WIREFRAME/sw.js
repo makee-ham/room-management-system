@@ -1,6 +1,6 @@
 "use strict";
 
-const SW_VERSION = "2026-12-05-370";
+const SW_VERSION = "2026-12-05-373";
 const CACHE_PREFIX = "castle-the-art-shell-";
 const CACHE_NAME = `${CACHE_PREFIX}${SW_VERSION}`;
 const APP_DOCUMENT_URL = new URL("./index.html", self.location.href);
@@ -209,6 +209,20 @@ function typedNotificationUrl(id) {
   return url.href;
 }
 
+function assignmentPushCopy(value) {
+  if (typeof value.body !== "string") return null;
+  const added = value.title === "청소 배정 추가";
+  if (!added && value.title !== "청소 배정 해제") return null;
+  const link = value.deepLink.kind;
+  if (link !== "cleaningTarget" && (added || link !== "assignmentRequest")) return null;
+  const date = /^(\d{1,2})월 (\d{1,2})일 /.exec(value.body);
+  if (!date) return null;
+  const month = Number(date[1]), day = Number(date[2]);
+  if (month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(2000, month, 0)).getUTCDate()) return null;
+  const body = `${month}월 ${day}일 청소할 객실 1개가 ${added ? "추가" : "해제"}됐습니다.`;
+  return body === value.body ? { title: value.title, body } : null;
+}
+
 function readPushPayload(data) {
   if (!data) return { kind: "action_required", route: "more" };
 
@@ -224,11 +238,16 @@ function readPushPayload(data) {
   }
 
   const keys = Object.keys(value);
-  if (value.payloadVersion === 1 && PUSH_UUID.test(value.notificationId) &&
-      value.deepLink && PUSH_LINK_KINDS.has(value.deepLink.kind) && PUSH_UUID.test(value.deepLink.entityId) &&
+  if (value.payloadVersion === 1 && value.kind === "device_test" &&
+      typeof value.testId === "string" && PUSH_UUID.test(value.testId) &&
+      keys.every(key => ["payloadVersion", "kind", "testId", "title", "body"].includes(key))) {
+    return { kind: "device_test", route: "more", testId: value.testId.toLowerCase() };
+  }
+  if (value.payloadVersion === 1 && typeof value.notificationId === "string" && PUSH_UUID.test(value.notificationId) &&
+      value.deepLink && PUSH_LINK_KINDS.has(value.deepLink.kind) && typeof value.deepLink.entityId === "string" && PUSH_UUID.test(value.deepLink.entityId) &&
       keys.every((key) => ["payloadVersion", "notificationId", "title", "body", "deepLink"].includes(key)) &&
       Object.keys(value.deepLink).every((key) => ["kind", "entityId"].includes(key))) {
-    return { kind: "action_required", route: "more", notificationId: value.notificationId.toLowerCase() };
+    return { kind: "action_required", route: "more", notificationId: value.notificationId.toLowerCase(), copy: assignmentPushCopy(value) };
   }
   if (keys.some((key) => key !== "kind" && key !== "route")) {
     return { kind: "action_required", route: "more" };
@@ -307,8 +326,9 @@ self.addEventListener("message", (event) => {
 
 self.addEventListener("push", (event) => {
   const payload = readPushPayload(event.data);
-  const copy = PUSH_COPY[payload.kind];
-  const id = payload.notificationId;
+  const test = payload.kind === "device_test";
+  const copy = test ? { title: "기기 테스트 알림", body: "이 기기에서 알림을 받았습니다." } : payload.copy || PUSH_COPY[payload.kind];
+  const id = test ? "test-" + payload.testId : payload.notificationId;
   event.waitUntil((async () => {
     if (id && !await claimPushReceipt(id)) return;
     try {
@@ -317,14 +337,14 @@ self.addEventListener("push", (event) => {
         tag: id || copy.tag,
         icon: new URL("./icons/icon-192.png", self.location.href).href,
         badge: new URL("./icons/icon-192.png", self.location.href).href,
-        data: { url: id ? typedNotificationUrl(id) : ROUTE_URLS[payload.route] },
+        data: test ? { url: ROUTE_URLS.more, deviceTest: true } : { url: id ? typedNotificationUrl(id) : ROUTE_URLS[payload.route] },
         renotify: false
       });
     } catch (error) {
       if (id) await releasePushReceipt(id);
       throw error;
     } finally {
-      await notifyClients({ type: "PUSH_RECEIVED" });
+      if (!test) await notifyClients({ type: "PUSH_RECEIVED" });
     }
   })());
 });
@@ -342,7 +362,7 @@ self.addEventListener("notificationclick", (event) => {
 
     if (appWindow) {
       const notificationId = new URL(targetUrl).searchParams.get("notice");
-      appWindow.postMessage({ type: "PUSH_NOTIFICATION_OPEN", notificationId });
+      appWindow.postMessage(event.notification.data?.deviceTest === true ? { type: "OPEN_DEVICE_SETTINGS" } : { type: "PUSH_NOTIFICATION_OPEN", notificationId });
       await appWindow.focus();
       return;
     }

@@ -20,18 +20,19 @@ const attempt={attemptId:id(5),assignmentId:assignment.assignmentId,assignmentRe
 const browser=await chromium.launch({headless:true});
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const metrics=[];
-let jpeg;
-async function fixture({assignmentCount=1,old=false,beforeRecovery=false,snapshot=false,mode='valid',prepareMs=0,uploadMs=25,readMs=10,cpu=1}={}){
+let jpeg,thumbnail;
+async function fixture({assignmentCount=1,old=false,beforeRecovery=false,snapshot=false,batch=false,thumbs=false,reverse=false,mode='valid',prepareMs=0,uploadMs=25,readMs=10,cpu=1}={}){
   const context=await browser.newContext({viewport:{width:390,height:900},serviceWorkers:'block'}),page=await context.newPage();
   const cdp=await context.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:cpu});
   const slot={slotId:id(6),slotKey:'cleaning-proof',maxPhotos:20,required:true,collectionRevision:0,photos:[],photoCount:0,uploadStatus:'missing'};
   const payload=()=>({attemptId:attempt.attemptId,assignmentId:assignment.assignmentId,assignmentRevision:1,slots:[structuredClone(slot)]});
+  const reservations=new Map(), batchReceipts=new Map();
   const calls=[],errors=[],missing=[],receipts=new Map();let active=0,maxActive=0,lost=false,refreshFailed=false,conflict=false,readsActive=0,maxReads=0,operationReady=false;
   const boot=`
     const originalOptimize=optimizeLivePhoto,originalRender=render;let prepares=0,maxPrepares=0,renders=0;
     optimizeLivePhoto=async file=>{prepares++;maxPrepares=Math.max(maxPrepares,prepares);try{await new Promise(resolve=>setTimeout(resolve,${prepareMs}));return await originalOptimize(file);}finally{prepares--;}};
     render=()=>{renders++;return originalRender();};
-    window.__photoQA={setup:payload=>{LIVE_RUNTIME.authGeneration++;LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_abcdefghijklmnopqrstuvwxyz1234',featureFlags:{optionalCleaningWorkflow:true,photoUploadSnapshot:${snapshot}}});
+    window.__photoQA={setup:payload=>{LIVE_RUNTIME.authGeneration++;LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_abcdefghijklmnopqrstuvwxyz1234',featureFlags:{optionalCleaningWorkflow:true,photoUploadSnapshot:${snapshot},photoUploadBatch:${batch},photoThumbnails:${thumbs}}});
       state.remote=initialRemoteState();state.role='maid';state.liveView='my';state.detail=null;liveRoomDetail=null;state.remote.auth={...state.remote.auth,status:'authenticated',user:${JSON.stringify(actor)},session:{accessToken:'qa-only',expiresAt:Date.now()+3600000}};
       for(const key of ['rooms','accounts','notifications','complaints','availability','cleaningHistory'])Object.assign(state.remote[key],{status:'ready',lastSuccessAt:new Date().toISOString()});
       Object.assign(cleaningState(),{status:'ready',assignments:${JSON.stringify(Array.from({length:assignmentCount},(_,i)=>({...assignment,assignmentId:i?id(500+i):assignment.assignmentId,roomNumber:String(211+i)})))},attempts:new Map([['${assignment.assignmentId}',${JSON.stringify(attempt)}]]),photoSlots:new Map([['${attempt.attemptId}',payload]]),expandedMaidAssignments:new Set(['${assignment.assignmentId}']),maidAssignmentsInitialized:true});syncAuthState(state);render();renders=0;
@@ -49,10 +50,25 @@ async function fixture({assignmentCount=1,old=false,beforeRecovery=false,snapsho
     if(url.origin===new URL(origin).origin){if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:(old?baseline:beforeRecovery?recoveryBaseline:source).replace('\n      void bootApplication();',boot)});return route.continue();}
     if(!request.url().startsWith(api+'/')){missing.push(url.origin);return route.abort();}
     const path=url.pathname.replace('/functions/v1/api',''),method=request.method();
-    calls.push({path,method,key:request.headers()['idempotency-key'],hash:request.postDataBuffer()?createHash('sha256').update(request.postDataBuffer()).digest('hex'):null,bytes:request.postDataBuffer()?.length||0,optIn:url.searchParams.get('includePhotoSlots'),at:Date.now()});
+    calls.push({path,method,query:url.search,key:request.headers()['idempotency-key'],hash:request.postDataBuffer()?createHash('sha256').update(request.postDataBuffer()).digest('hex'):null,bytes:request.postDataBuffer()?.length||0,optIn:url.searchParams.get('includePhotoSlots'),at:Date.now()});
     if(path.endsWith('/photo-slots')){await wait(readMs);if(mode==='refresh-failure'&&slot.photos.length&&!refreshFailed){refreshFailed=true;return json(route,{error:{code:'PHOTO_CONTENT_UNAVAILABLE'}},503);}return json(route,payload());}
+    if(path.endsWith('/upload-batches')){
+      const input=request.postDataJSON(),key=request.headers()['idempotency-key'];
+      assert.equal(input.assignmentId,assignment.assignmentId);assert.equal(input.assignmentRevision,1);
+      assert.equal(input.items.length,2);assert.equal(new Set(input.items.map(item=>item.photoItemId)).size,2);
+      assert.equal(new Set([key,...input.items.map(item=>item.idempotencyKey)]).size,3);
+      if(batchReceipts.has(key))assert.deepEqual(batchReceipts.get(key),input);
+      else{
+        assert.equal(input.expectedCollectionRevision,slot.collectionRevision);
+        input.items.forEach((item,index)=>{assert.equal(item.expectedItemRevision,0);reservations.set(item.idempotencyKey,{...item,revision:slot.collectionRevision,index});});
+        batchReceipts.set(key,input);
+      }
+      if(mode==='lost-admission'&&!lost){lost=true;return route.abort('failed');}
+      return json(route,{batchId:id(402),maximumConcurrentTransfers:2,items:input.items.map(item=>({photoItemId:item.photoItemId,expiresAt:new Date(Date.now()+60000).toISOString(),quotaWarning:false}))});
+    }
     if(path.endsWith('/upload')){
-      active++;maxActive=Math.max(active,maxActive);await wait(uploadMs);active--;
+      active++;maxActive=Math.max(active,maxActive);const admission=reservations.get(request.headers()['idempotency-key']);
+      await wait(uploadMs+(reverse&&admission?.index===0?50:0));active--;
       const recoveryErrors={'in-flight':[409,'PHOTO_UPLOAD_IN_FLIGHT'],provider:[503,'PHOTO_PROVIDER_UNAVAILABLE'],'quota-unavailable':[503,'PHOTO_STORAGE_QUOTA_UNAVAILABLE'],'quota-exceeded':[503,'PHOTO_STORAGE_QUOTA_EXCEEDED'],'lease-limit':[409,'PHOTO_UPLOAD_LEASE_LIMIT'],terminal:[409,'PHOTO_OPERATION_TERMINAL']};
       if(recoveryErrors[mode]&&!conflict){conflict=true;const [status,code]=recoveryErrors[mode];return json(route,{error:{code,message:'DO_NOT_DISPLAY_PROVIDER_DETAIL'},requestId:'qa-photo-request'},status);}
       if(mode==='conflict'&&!conflict){conflict=true;return json(route,{error:{code:'PHOTO_COLLECTION_REVISION_CONFLICT'}},409);}
@@ -60,7 +76,8 @@ async function fixture({assignmentCount=1,old=false,beforeRecovery=false,snapsho
       const key=request.headers()['idempotency-key'];
       let receipt=receipts.get(key);
       if(!receipt){
-        assert.equal(url.searchParams.get('expectedCollectionRevision'),String(slot.collectionRevision));
+        assert.equal(url.searchParams.get('expectedCollectionRevision'),String(admission?.revision??slot.collectionRevision));
+        if(admission)assert.equal(path.split('/').at(-2),admission.photoItemId);
         const photoId=id(100+slot.photos.length),photoItemId=path.split('/').at(-2);slot.collectionRevision++;slot.photoCount++;slot.uploadStatus='verified';slot.photos.push({photoId,photoItemId,itemRevision:1,displayOrder:slot.photos.length,uploadStatus:'verified',mediaAvailability:'available'});
         receipt={operationId:id(50),attemptId:attempt.attemptId,targetSlotId:slot.slotId,photoItemId,status:'accepted',photoId,collectionRevision:slot.collectionRevision,itemRevision:1};receipts.set(key,receipt);
       }
@@ -71,7 +88,9 @@ async function fixture({assignmentCount=1,old=false,beforeRecovery=false,snapsho
       return json(route,data);
     }
     if(path.startsWith('/v1/photo-uploads/'))return json(route,operationReady?[...receipts.values()][0]:{operationId:id(50),status:'reconciliation_pending',photoId:null,retentionPolicy:null,mediaAvailability:null});
-    if(path.startsWith('/v1/photos/')){readsActive++;maxReads=Math.max(maxReads,readsActive);await wait(readMs);readsActive--;return route.fulfill({contentType:'image/jpeg',body:jpeg});}
+    if(path.startsWith('/v1/photos/')){
+      if(path.endsWith('/thumbnail')&&mode.startsWith('thumb-'))return json(route,{error:{code:'PHOTO_THUMBNAIL_UNAVAILABLE'}},Number(mode.slice(6)));
+      const bytes=path.endsWith('/thumbnail')?thumbnail:jpeg;calls.at(-1).downloadBytes=bytes.length;readsActive++;maxReads=Math.max(maxReads,readsActive);await wait(readMs);readsActive--;return route.fulfill({contentType:'image/jpeg',body:bytes});}
     if(path==='/v1/notifications')return json(route,{notifications:[],nextCursor:null});
     if(path==='/v1/complaints')return json(route,{complaints:[],nextCursor:null});
     if(path==='/v1/assignments')return json(route,{assignments:[assignment]});
@@ -82,6 +101,7 @@ async function fixture({assignmentCount=1,old=false,beforeRecovery=false,snapsho
   });
   await page.goto(origin+'/index.html');
   if(!jpeg)jpeg=Buffer.from(await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=2400;canvas.height=1600;const ctx=canvas.getContext('2d');ctx.fillStyle='#2c8968';ctx.fillRect(0,0,2400,1600);ctx.fillStyle='#fff';ctx.font='110px sans-serif';ctx.fillText('QA PHOTO FIXTURE',150,700);return canvas.toDataURL('image/jpeg',1).split(',')[1];}),'base64');
+  if(!thumbnail)thumbnail=Buffer.from(await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=160;canvas.height=100;const c=canvas.getContext('2d');c.fillStyle='#2c8968';c.fillRect(0,0,160,100);c.fillText('QA',40,55);return canvas.toDataURL('image/jpeg',0.7).split(',')[1];}),'base64');
   await page.evaluate(payload=>__photoQA.setup(payload),payload());
   await page.locator('[data-photo-slot]').first().scrollIntoViewIfNeeded();
   const settled=()=>page.waitForFunction(()=>!__photoQA.state().running);
@@ -89,6 +109,71 @@ async function fixture({assignmentCount=1,old=false,beforeRecovery=false,snapsho
   return {page,context,calls,slot,upload,settled,payload,operationReady:()=>{operationReady=true;},stats:()=>({maxActive,maxReads}),close:async()=>{assert.deepEqual(errors,[]);assert.deepEqual(missing,[]);await context.close();}};
 }
 try{
+  if(process.env.RMS_QA_SCOPE==='batch'){
+    for(const count of [1,5,20])for(const enabled of [false,true]){
+      const f=await fixture({batch:enabled,thumbs:enabled,snapshot:true});
+      const start=Date.now();await f.upload(count);await f.settled();
+      const elapsed=Date.now()-start;
+      assert.equal(f.slot.photos.length,count);
+      assert.equal(f.stats().maxActive,enabled&&count>1?2:1);
+      assert.equal(f.calls.filter(r=>r.path.endsWith('/upload-batches')).length,enabled?Math.floor(count/2):0);
+      const photos=f.slot.photos.map(p=>({...p,slotKey:'cleaning-proof'}));
+      for(const run of ['first','repeat']){
+        const before=f.calls.length,t=Date.now();
+        await f.page.evaluate(photos=>{void __photoQA.details(photos);},photos);
+        await f.page.waitForFunction(()=>{const img=document.querySelector('.inspection-gallery img');return img?.complete&&img.naturalWidth>0;});
+        const firstMs=Date.now()-t;
+        await f.page.waitForFunction(n=>{const imgs=[...document.querySelectorAll('.inspection-gallery img')];return imgs.length===n&&imgs.every(img=>img.complete&&img.naturalWidth>0);},count);
+        const reads=f.calls.slice(before).filter(c=>c.path.startsWith('/v1/photos/'));
+        assert.equal(reads.length,count);assert(reads.every(r=>r.path.endsWith(enabled?'/thumbnail':'/content')));
+        console.log(JSON.stringify({count,mode:enabled?'batch+thumbnail':'serial+original',run,bytes:reads.reduce((sum,r)=>sum+r.downloadBytes,0),firstMs,uploadMs:elapsed}));
+      }
+      if(enabled){
+        for(const width of [360,390,768,1440]){
+          await f.page.setViewportSize({width,height:900});assert(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        }
+        const original=f.page.waitForResponse(r=>r.url().endsWith('/content'));
+        await f.page.locator('[data-action="live-inspection-photo"]').first().click();await original;
+        await f.page.locator('.photo-viewer-visual img').waitFor();
+      }
+      await f.close();
+    }
+    for(const mode of ['lost-admission','lost','provider']){
+      const f=await fixture({snapshot:true,batch:true,reverse:true,mode});await f.upload(5);await f.settled();
+      const failed=await f.page.evaluate(()=>__photoQA.state().jobs);
+      assert(failed.length>=1);
+      assert.equal(f.calls.filter(r=>r.path.endsWith('/upload-batches')).length,1,'do not advance after partial failure');
+      await f.page.evaluate(slotId=>__photoQA.retry(slotId),f.slot.slotId);await f.settled();
+      assert.equal(f.slot.photos.length,5);assert.equal(new Set(f.slot.photos.map(item=>item.photoItemId)).size,5);
+      const posts=f.calls.filter(c=>c.method==='POST');
+      const repeated=posts.filter((p,i)=>posts.findIndex(other=>other.key===p.key)<i);
+      assert.equal(repeated.length,1,mode);
+      const original=posts.find(p=>p.key===repeated[0].key);assert.equal(original.hash,repeated[0].hash);assert.equal(original.query,repeated[0].query);
+      await f.close();
+    }
+    const replacement=await fixture({snapshot:true,batch:true,mode:'validation-after-first'});
+    await replacement.upload(3);await replacement.settled();assert.equal(replacement.slot.photos.length,1);
+    const saved=replacement.slot.photos[0].photoItemId;
+    await replacement.upload(1);await replacement.settled();assert.equal(replacement.slot.photos.length,3);
+    assert.equal(replacement.slot.photos.filter(item=>item.photoItemId===saved).length,1);
+    assert.equal(new Set(replacement.slot.photos.map(item=>item.photoItemId)).size,3);await replacement.close();
+    for(const code of [403,404,410,503]){
+      const f=await fixture({thumbs:true,mode:'thumb-'+code});
+      await f.page.evaluate(p=>__photoQA.details([p]),{photoId:id(901),slotKey:'cleaning-proof'});
+      const original=f.page.getByRole('button',{name:'원본 보기',exact:true});
+      if(code===503){
+        await original.waitFor();
+        await f.page.screenshot({path:'WIREFRAME/QA/screenshots/photo-thumbnail-fallback-390.png'});
+        await original.click();await f.page.locator('.photo-viewer-visual img').waitFor();
+      }else{
+        await f.page.getByText('사진 조회 실패',{exact:true}).waitFor();
+        assert.equal(await original.count(),0);
+      }
+      assert.equal(f.calls.filter(c=>c.path.endsWith('/content')).length,code===503?1:0);
+      await f.close();
+    }
+    console.log('PASS synthetic batches, reverse completions, affected-item replay, first/repeat read, original fallback, four widths');await browser.close();process.exit(0);
+  }
   for(const assignmentCount of [1,10,20])for(const snapshot of [false,true]){
     const f=await fixture({assignmentCount,snapshot});await f.upload(1);await f.settled();assert.equal(f.slot.photos.length,1);
     assert.equal(f.calls.filter(c=>c.path==='/v1/assignments'||c.path==='/v1/attempts/current'||c.path.endsWith('/submissions')).length,0);
