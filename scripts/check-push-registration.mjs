@@ -42,6 +42,13 @@ await page.route('**/*',async route=>{
   const path=url.pathname.replace('/functions/v1/api',''),body=req.postDataJSON(),key=req.headers()['idempotency-key'];
   requests.push({path,body,key});
   if(path.endsWith('/config'))return reply(route,{publicKey:Buffer.alloc(65,4).toString('base64url'),bindingProof:'binding-'+requests.length,proofExpiresAt:new Date(Date.now()+600000).toISOString()});
+  if(path.endsWith('/test')){
+    assert.equal(path,'/v1/push-subscriptions/'+deviceId+'/test');assert(key);
+    assert.equal(body.expectedVersion,1);assert.equal(body.subscription.keys.auth,'fixture-only');
+    if(mode==='throttled')return route.fulfill({status:429,headers:{'retry-after':'1','access-control-expose-headers':'Retry-After'},contentType:'application/json',body:JSON.stringify({error:{code:'WEB_PUSH_TEST_RATE_LIMITED'}})});
+    if(mode==='stale')return reply(route,{error:{code:'WEB_PUSH_STALE_VERSION'}},409);
+    return reply(route,{testPush:{id:deviceId,status:mode,requestedAt:new Date().toISOString()}},202);
+  }
   if(path.endsWith('/retire'))return reply(route,value('retired'));
   assert.equal(path,'/v1/push-subscriptions');assert.equal(req.method(),'POST');assert(key);
   if(mode==='lost'){mode='success';return route.abort('failed');}
@@ -70,6 +77,16 @@ try{
   const writes=requests.filter(x=>x.path==='/v1/push-subscriptions');assert.equal(writes.length,2);
   assert.equal(writes[0].key,writes[1].key);assert.deepEqual(writes[0].body,writes[1].body);
   assert.equal(requests.filter(x=>x.path.endsWith('/config')).length,1);
+  const testButton=panel.locator('[data-action="live-push-test"]');
+  for(const [status,copy] of [['queued','서버에서 테스트를 접수'],['processing','서버에서 처리 중'],['provider_accepted','푸시 서비스가 접수'],['outcome_unknown','발송 결과를 확인할 수 없습니다']]){
+    mode=status;await testButton.click();await panel.getByRole('status').filter({hasText:copy}).waitFor();
+  }
+  const tests=requests.filter(x=>x.path.endsWith('/test'));
+  assert(tests[0].key===tests[1].key&&tests[1].key===tests[2].key&&tests[2].key!==tests[3].key);
+  mode='throttled';await testButton.click();await panel.getByRole('status').filter({hasText:'초 후'}).waitFor();assert(await testButton.isDisabled());
+  await page.waitForFunction(()=>!document.querySelector('[data-action="live-push-test"]').disabled);
+  mode='stale';await testButton.click();await waitStatus('remembered');assert.equal(await testButton.count(),0);
+  mode='success';await connect();await waitStatus('active');
   const evidence=await page.evaluate(()=>window.__pushQA.evidence());
   for(const s of [evidence.storage,evidence.history])for(const raw of ['push.invalid','binding-','fixture-only','mock-public'])assert(!s.includes(raw));
   for(const width of [360,390,768,1440]){
@@ -93,5 +110,5 @@ try{
   assert.equal(await page.evaluate(()=>window.__pushQA.status()),'idle');
   assert((await label()).includes('서버 등록 필요'));
   await signIn('developer',admin);assert.equal(await panel.count(),0);
-  assert.deepEqual(errors,[]);console.log('PASS: permission vs current registration, remembered receipt, unknown OS receipt, safe manual retry, CAS binding, invalid receipt, failed permission, session switch, no test pushes, responsive settings.');
+  assert.deepEqual(errors,[]);console.log('PASS: permission vs current registration, remembered receipt, unknown OS receipt, safe manual retry, CAS binding, invalid receipt, failed permission, session switch, synthetic test receipts, rate limit, stale registration, responsive settings.');
 }finally{await browser.close();}

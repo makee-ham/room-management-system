@@ -39,8 +39,21 @@ try {
   await dispatch('notificationclick',{notification:{data:{url:'https://attacker.test/?token=secret'},close(){}}});
   const malformed=api.readPushPayload({json:()=>push(30,'https://attacker.test/')});
   const injected=api.safeNotificationUrl(location.origin+'/index.html?view=more&notice='+id(1)+'&token=secret');
-  return {concurrentCount,first,retryCount,count:receipts.length,receiptFields:Object.keys(receipts[0]).sort(),messages,navigations,focused,opened,malformed,injected,uniqueTags:shown.slice(0,8).map(n=>n.options.tag)};
+  const business=[], variations=[['추가','cleaningTarget',true],['해제','cleaningTarget',true],['해제','assignmentRequest',true],['추가','assignmentRequest',false],['해제','submission',false]];
+  for(const [i,[change,link,valid]] of variations.entries()){
+    const title='청소 배정 '+change,body='12월 6일 청소할 객실 1개가 '+change+'됐습니다.';
+    await send(push(50+i,link,{title,body}));business.push((shown.at(-1).title===title&&shown.at(-1).options.body===body)===valid);
+  }
+  const countBefore=shown.length,msgBefore=messages.length;
+  const testPayload={payloadVersion:1,kind:'device_test',testId:id(76)};
+  await Promise.all([send(testPayload),send(testPayload)]);
+  const test=shown.at(-1),testOK=shown.length===countBefore+1&&test.title==='기기 테스트 알림'&&messages.length===msgBefore&&test.options.data.url.endsWith('?view=more');
+  windows=[{url:location.origin+'/index.html',postMessage:m=>messages.push(m),focus:async()=>{}}];
+  await dispatch('notificationclick',{notification:{data:test.options.data,close(){}}});
+  const testClick=messages.pop();
+  return {testClick,business,testOK,concurrentCount,first,retryCount,count:receipts.length,receiptFields:Object.keys(receipts[0]).sort(),messages,navigations,focused,opened,malformed,injected,uniqueTags:shown.slice(0,8).map(n=>n.options.tag)};
  },source);
+ assert(result.testOK);assert(result.business.every(Boolean));assert.deepEqual(result.testClick,{type:'OPEN_DEVICE_SETTINGS'});
  assert.equal(result.concurrentCount,1,'concurrent identical delivery displays once');
  assert.equal(result.retryCount,1,'display failure releases receipt for retry');
  assert.equal(result.count,1000,'24-hour receipt store remains bounded');
