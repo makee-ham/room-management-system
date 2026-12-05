@@ -131,6 +131,30 @@ async function setup(role,{expand=true}={}){currentRole=role;await page.goto(`${
 const passed=[];
 console.log('[qa] cleaning API browser regression');
 try{
+  if(process.env.RMS_QA_SCOPE==='balanced'){
+    await setup('admin');
+    await page.locator('[data-action="cleaning-tab"][data-tab="assignment-today"]').click();
+    const select=page.locator('[data-control="assignment-preview-strategy"]');
+    assert.equal(await select.inputValue(),'balanced_zone_fee');
+    await click('cleaning-preview');
+    await settled();
+    for(const value of ['proximity','fee_balance','room_count_balance']){
+      await select.selectOption(value);await settled();
+    }
+    const manual=page.locator('[data-control="live-assignment-maid"]:enabled').filter({has:page.locator('option[value="'+ids.maid2+'"]')}).first();
+    assert(await manual.isEnabled());
+    await manual.selectOption('');
+    await manual.selectOption(ids.maid2);
+    const writes=requests.filter(r=>r.method==='POST');
+    assert.deepEqual(writes.map(r=>r.payload.strategy),['balanced_zone_fee','proximity','fee_balance','room_count_balance']);
+    assert(writes.every(r=>r.path==='/v1/assignments/preview'&&r.payload.serviceDate===date));
+    for(const width of [360,390,768,1440]){
+      await page.setViewportSize({width,height:900});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(width===390)await page.locator('#assignment-random-title').locator('..').screenshot({path:resolve('WIREFRAME/QA/screenshots/balanced-strategy-390.png')});
+    }
+    assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
+    console.log('PASS four strategy selections, preview-only requests, four widths');await browser.close();process.exit(0);
+  }
   if(process.env.RMS_QA_SCOPE==='reclean'){
     const path='/v1/inspections/'+ids.submission+'/reject';
     const openReview=async()=>{

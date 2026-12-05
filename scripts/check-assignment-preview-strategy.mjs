@@ -18,7 +18,7 @@ const saved = [];
 const message = [];
 let slice = reset(today);
 function reset(date) {
-  return { serviceDate: date, loadRevision: 1, previewStrategy: 'proximity', previewRequest: null,
+  return { serviceDate: date, loadRevision: 1, previewStrategy: 'balanced_zone_fee', previewRequest: null,
     preview: null, busy: false, error: null, assignments: [], manualEdits: new Map(),
     draftSaveResults: new Map(), draftIdempotencyKeys: new Map(), commitImpact: { committableDrafts: [] } };
 }
@@ -62,8 +62,8 @@ const payloads = () => requests.map(r => ({...r.body}));
 // Three requests for the same date, including an A→B→A transition. Only the last A owns the state.
 const first = api.preview();
 const second = api.preview('fee_balance');
-const third = api.preview('proximity');
-assert.deepEqual(payloads(), ['proximity','fee_balance','proximity'].map(strategy => ({serviceDate:today,strategy})));
+const third = api.preview('balanced_zone_fee');
+assert.deepEqual(payloads(), ['balanced_zone_fee','fee_balance','balanced_zone_fee'].map(strategy => ({serviceDate:today,strategy})));
 await api.save();
 assert.deepEqual(saved, []);
 answer(requests[0], 'old-proximity');
@@ -79,6 +79,10 @@ assert.equal(slice.preview.proposedAssignments[0].maidProfileId, 'new-proximity'
 assert.equal(message.length, 0);
 
 // Changing the strategy drops unsaved auto suggestions immediately and can save only the newly reviewed rows.
+const nearby=api.preview('proximity');
+assert.deepEqual({...requests.at(-1).body},{serviceDate:today,strategy:'proximity'});
+answer(requests.at(-1),'nearby');
+await nearby;
 const countRequest = api.preview('room_count_balance');
 assert.equal(slice.preview, null);
 await api.save();
@@ -94,7 +98,7 @@ assert.deepEqual(saved, ['count-recommendation']);
 const previousDay = api.preview('fee_balance');
 const previous = requests.at(-1);
 api.date(tomorrow);
-assert.equal(slice.previewStrategy, 'proximity');
+assert.equal(slice.previewStrategy, 'balanced_zone_fee');
 assert.equal(slice.busy, false);
 const nextDay = api.preview('fee_balance');
 previous.reject(new Error('old day failure'));
@@ -128,4 +132,4 @@ await api.preview('invalid strategy');
 slice.busy = true;
 await api.preview('fee_balance');
 assert.equal(requests.length, numberOfRequests);
-console.log('PASS: three strategies, stale success/failure, A→B→A, switching days/accounts, retry, reviewed-only save');
+console.log('PASS: four strategies, stale success/failure, A→B→A, switching days/accounts, retry, reviewed-only save');

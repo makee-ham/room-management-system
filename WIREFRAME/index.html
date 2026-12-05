@@ -11185,7 +11185,7 @@
       function resetLiveCleaningDate(date){
         const slice=cleaningState();
         if(slice.previewRequest){slice.previewRequest=null;slice.busy=false;slice.operation=null;}
-        slice.previewStrategy='proximity';
+        slice.previewStrategy='balanced_zone_fee';
         slice.serviceDate=date;slice.serviceDateRevision=(slice.serviceDateRevision||0)+1;slice.loadRevision++;slice.status='idle';slice.preview=null;slice.commitImpact=null;slice.commitImpactStatus='idle';slice.draftSaveResults?.clear?.();slice.draftIdempotencyKeys?.clear?.();slice.instructionEdits?.clear?.();slice.expandedMaidAssignments?.clear?.();slice.maidAssignmentsInitialized=false;
         if(cleaningActor('maid')){slice.assignments=[];slice.attempts.clear();slice.photoSlots.clear();slice.submissions.clear();slice.maidReads?.clear();clearActiveCleaningPhotoUrls();}
         // Upload jobs keep their original assignment and bytes when the displayed date changes.
@@ -11254,7 +11254,7 @@
         }
         for(const assignment of cleaningState().assignments){const attempt=cleaningAttemptForAssignment(assignment);if(attempt&&cleaningState().expandedMaidAssignments.has(assignment.assignmentId))void ensureLiveCleaningPhotoPreviews(attempt.attemptId);}
       }
-      function initialCleaningState(){return {status:'idle',assignments:[],attempts:new Map(),incidents:new Map(),blockedTargets:new Set(),incidentList:{status:'idle',items:[],error:null},photoSlots:new Map(),submissions:new Map(),leases:new Map(),uploadStates:new Map(),issueDrafts:new Map(),expandedMaidAssignments:new Set(),maidAssignmentsInitialized:false,preview:null,previewStrategy:'proximity',previewRequest:null,commitImpact:null,planningAvailability:{status:'idle',items:[],candidates:[]},commitImpactStatus:'idle',commitImpactError:null,draftSaveResults:new Map(),draftIdempotencyKeys:new Map(),instructionEdits:new Map(),changeRequests:[],inspections:[],inspectionDetail:null,lifecycleEdit:null,error:null,requestId:null,serviceDate:liveKstIsoDate(),busy:false,operation:null,lastReceipt:null,loadRevision:0};}
+      function initialCleaningState(){return {status:'idle',assignments:[],attempts:new Map(),incidents:new Map(),blockedTargets:new Set(),incidentList:{status:'idle',items:[],error:null},photoSlots:new Map(),submissions:new Map(),leases:new Map(),uploadStates:new Map(),issueDrafts:new Map(),expandedMaidAssignments:new Set(),maidAssignmentsInitialized:false,preview:null,previewStrategy:'balanced_zone_fee',previewRequest:null,commitImpact:null,planningAvailability:{status:'idle',items:[],candidates:[]},commitImpactStatus:'idle',commitImpactError:null,draftSaveResults:new Map(),draftIdempotencyKeys:new Map(),instructionEdits:new Map(),changeRequests:[],inspections:[],inspectionDetail:null,lifecycleEdit:null,error:null,requestId:null,serviceDate:liveKstIsoDate(),busy:false,operation:null,lastReceipt:null,loadRevision:0};}
       function cleaningState(){return state.remote.cleaning;}
       function cleaningWorkflowEnabled(){return liveMode()&&LIVE_RUNTIME.config?.featureFlags?.optionalCleaningWorkflow===true;}
       function cleaningActor(role=null){const actor=state.remote.auth.user;return cleaningWorkflowEnabled()&&state.remote.auth.status==='authenticated'&&['admin','maid'].includes(actor?.role)&&(!role||actor.role===role);}
@@ -11626,6 +11626,7 @@
         return `<div class="assignment-random-proposals" data-cleaning-commit-impact><div class="rail-list">${ready.map(item=>`<div class="rail-row"><strong>${esc(item.roomNumber)}호 · ${esc(item.maidDisplayName)}</strong>${assignmentInstructionMarkup(item.instructionMemo)}<span>저장·통보 준비 완료</span></div>`).join('')}${blocked.map(item=>`<div class="rail-row"><strong>${esc(item.roomNumber)}호 · 저장 차단</strong><span>${esc((item.reasonCodes||[]).join(' · '))}</span></div>`).join('')}</div></div>`;
       }
       const ASSIGNMENT_STRATEGIES = {
+        balanced_zone_fee: {label:'동선·요금 균형', rule:'같은 엘리베이터와 가까운 층을 우선하고 요금 차이가 클 때 인접 구역을 함께 검토합니다.'},
         proximity: {label:'근거리', rule:'같은 엘리베이터, 가까운 층과 호수 순으로 동선을 비교합니다.'},
         fee_balance: {label:'요금 균등', rule:'메이드별 총 청소요금의 격차와 편차를 먼저 줄입니다.'},
         room_count_balance: {label:'건수 균등', rule:'기존 담당 객실과 새로 추천한 객실을 합쳐 메이드별 건수 차이를 먼저 줄입니다.'},
