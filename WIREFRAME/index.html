@@ -5125,7 +5125,9 @@
         const push=state.remote.push,previouslyRegistered=push.subscription?.status==='active',retry=push.status==='error'||push.status==='remembered';
         const pushAction=(pushActive?'':button(retry?'등록 다시 확인':'알림 연결','notification-permission','outline',push.busy?'disabled':''))+
           (previouslyRegistered?button('푸시 해제','retire-live-push','outline',push.busy?'disabled':''):'');
-        const pushCard=['admin','maid'].includes(actor?.role)?settingCard('bell','브라우저 알림',browserNotificationLabel(),pushAction):'';
+        const testAction=pushActive&&actor?.role==='maid'?button(push.testReplay?'같은 테스트 결과 확인':'이 기기로 테스트 알림 보내기','live-push-test','outline',push.busy||push.testAfter>Date.now()?'disabled':''):'';
+        const testResult=push.testMessage?'<p role="status">'+esc(push.testMessage)+'</p>':'';
+        const pushCard=['admin','maid'].includes(actor?.role)?settingCard('bell','브라우저 알림',browserNotificationLabel(),pushAction+testAction+testResult):'';
         return `<div class="view-stack">${maidNotice}<div class="settings-grid">${actor?.role==='admin'?`${settingCard('wallet','청소 가격표','',button('가격표 수정','rates','outline'))}${settingCard('alert','오프라인 완료 확인','',button('기록 보기','live-quarantines','outline'))}` :''}${settingCard('user','계정·로그인',`${esc(actor?.displayName||'계정')} · ${esc(LIVE_ROLE_LABELS[actor?.role]||'역할 확인')} · ${sessionLabel}`,`${button('상태 보기','account-status','outline')}${button('비밀번호 변경','open-password-change','soft')}`)}${settingCard('download','앱 설치',LIVE_RUNTIME.updateWaiting?'새 앱 버전 적용 대기':pwaInstallLabel(),installAction)}${pushCard}${['admin','maid'].includes(actor?.role)?settingCard('bell','앱 알림음','소리가 들리지 않으면 소리 테스트를 눌러 주세요. 잠금 화면 소리는 기기 알림 설정을 따릅니다.',soundSettingsActions()):''}${settingCard('alert','컴플레인·벌점','',button('기록 보기','go-complaints','outline'))}${settingCard('sync','운영 연결',`마지막 확인 ${esc(liveTimeLabel(state.remote.accounts.lastSuccessAt||state.remote.rooms.lastSuccessAt||state.remote.payroll.lastSuccessAt))}`,button('다시 연결','refresh-live-all','outline'))}</div></div>`;
       }
 
@@ -10938,6 +10940,47 @@
           slice.error=error;slice.status='error';toast(pushRegistrationFailure(error),'error');return null;
         }finally{slice.busy=false;if(currentActor())render();}
       }
+      async function testCurrentDevicePush(){
+        const push=state.remote.push,device=push.subscription,generation=LIVE_RUNTIME.authGeneration;
+        const current=()=>state.remote.push===push&&generation===LIVE_RUNTIME.authGeneration&&liveRoleAllowed('maid')&&push.subscription===device;
+        if(!current()||push.busy||push.status!=='active'||device?.status!=='active'||typeof Notification==='undefined'||Notification.permission!=='granted'||push.testAfter>Date.now())return;
+        push.busy=true;push.testMessage='';render();
+        try{
+          const registration=LIVE_RUNTIME.serviceWorkerRegistration||await navigator.serviceWorker.getRegistration();
+          const subscription=(await registration?.pushManager?.getSubscription())?.toJSON();
+          if(!current())return;
+          if(!subscription?.endpoint||!subscription.keys?.auth||!subscription.keys?.p256dh){
+            push.status='remembered';push.testReplay=null;push.testMessage='현재 기기 등록을 다시 확인해 주세요.';return;
+          }
+          const body={expectedVersion:device.version,subscription};
+          const replay=push.testReplay;
+          if(replay&&(replay.id!==device.id||JSON.stringify(replay.body)!==JSON.stringify(body))){
+            push.testReplay=null;push.status='remembered';push.testMessage='기기 등록이 변경됐습니다. 다시 확인해 주세요.';return;
+          }
+          const key=replay?.key||crypto.randomUUID();
+          push.testReplay={id:device.id,key,body};
+          const {data}=await apiRequest('/v1/push-subscriptions/'+encodeURIComponent(device.id)+'/test',{method:'POST',body,idempotencyKey:key,canSend:current});
+          if(!current())return;
+          const status=data?.testPush?.status,labels={queued:'서버에서 테스트를 접수했습니다.',processing:'서버에서 처리 중입니다.',provider_accepted:'푸시 서비스가 접수했습니다. 기기에서 표시 여부를 확인해 주세요.',registration_expired:'기기 등록이 만료됐습니다. 다시 연결해 주세요.',provider_failed:'푸시 서비스로 보내지 못했습니다.',outcome_unknown:'발송 결과를 확인할 수 없습니다.'};
+          if(!PUSH_NOTICE_UUID.test(data?.testPush?.id||'')||!Object.hasOwn(labels,status))throw new ApiRequestError('invalid receipt',{status:502,code:'INVALID_RESPONSE'});
+          push.testMessage=labels[status];
+          if(!['queued','processing','outcome_unknown'].includes(status))push.testReplay=null;
+          if(status==='registration_expired')push.status='remembered';
+        }catch(error){
+          if(!current())return;
+          if(error.status===429){
+            const seconds=Number(error.retryAfter),delay=error.retryAfter&&Number.isFinite(seconds)?seconds*1000:Date.parse(error.retryAfter)-Date.now();
+            push.testAfter=Date.now()+(Number.isFinite(delay)?Math.max(1000,delay):60000);
+            setTimeout(()=>{if(current())render();},push.testAfter-Date.now()+1);
+            push.testMessage='요청이 많습니다. '+Math.ceil((push.testAfter-Date.now())/1000)+'초 후 다시 확인해 주세요.';
+          }else if([404,409,410].includes(error.status)){
+            push.testReplay=null;push.status='remembered';push.testMessage='등록 또는 테스트가 만료되거나 변경됐습니다. 현재 기기 등록을 다시 확인해 주세요.';
+          }else{
+            if(error.status>=400&&error.status<500)push.testReplay=null;
+            push.testMessage=apiErrorCopy(error)+(error.requestId?' · 문의 번호 '+error.requestId:'');
+          }
+        }finally{if(current()){push.busy=false;render();}}
+      }
       async function retireLivePushSubscription({quiet=false}={}){
         const slice=state.remote.push,profileId=state.remote.auth.user?.profileId,generation=LIVE_RUNTIME.authGeneration;
         const currentActor=()=>state.remote.push===slice&&profileId===state.remote.auth.user?.profileId&&generation===LIVE_RUNTIME.authGeneration;
@@ -10971,6 +11014,7 @@
           navigator.serviceWorker.addEventListener('message',event=>{
             if(event.data?.type==='SW_ACTIVATED'){LIVE_RUNTIME.updateWaiting=false;render();}
             if(event.data?.type==='PUSH_RECEIVED'&&liveRoleAllowed('admin','maid'))queueAssignmentRefresh();
+            if(event.data?.type==='OPEN_DEVICE_SETTINGS'&&liveMode()&&liveRoleAllowed('maid','admin'))document.querySelector('[data-action="nav"][data-view="more"]')?.click();
             if(event.data?.type==='PUSH_NOTIFICATION_OPEN'&&liveMode()){const id=event.data.notificationId;pendingPushNotice=PUSH_NOTICE_UUID.test(id||'')?id.toLowerCase():null;if(pendingPushNotice)void openPendingPushNotice();else if(state.remote.auth.status==='authenticated')void openLiveNotificationCenter();}
             if(event.data?.type==='PUSH_SUBSCRIPTION_CHANGE_REQUIRED'&&liveMode()&&state.remote.auth.status==='authenticated'&&typeof Notification!=='undefined'&&Notification.permission==='granted')void registerLivePushSubscription();
           });return registration;
@@ -12754,7 +12798,7 @@
       livePayrollComplaintActions.forEach(action=>rebuiltActions.add(action));
       ['live-payroll-toggle','live-payroll-reconfirm','live-payroll-toggle-save','live-payroll-reset-pending','live-payroll-marker-retry'].forEach(action=>{livePayrollComplaintActions.add(action);rebuiltActions.add(action);});
       ['live-payroll-start','live-payroll-carry','live-payroll-result','live-payroll-correction','live-payroll-reversal','live-payroll-late-carry','live-complaint-review','live-complaint-decision','live-complaint-response','live-complaint-appeal','live-complaint-close','live-complaint-rework','retire-live-push'].forEach(action=>mutationActions.add(action));
-      for(const action of ['retire-live-push','live-sound-toggle','live-sound-test'])rebuiltActions.add(action);
+      for(const action of ['live-push-test','retire-live-push','live-sound-toggle','live-sound-test'])rebuiltActions.add(action);
       rebuiltActions.add('live-inspection-photo');
       rebuiltActions.add('live-registered-photo');
       ['cleaning-submit-confirm','live-cleaning-history-detail','live-inspection-photo-retry','live-cleaning-photo','live-maid-detail','live-maid-work-history'].forEach(action=>rebuiltActions.add(action));
@@ -12886,6 +12930,7 @@
         if(a==='refresh-live-work-history'){if(liveMode()&&['admin','maid'].includes(state.remote.auth.user?.role))void loadLiveWorkHistory();return;}
         if(a==='refresh-live-developer'){if(liveMode()&&state.remote.auth.user?.role==='developer')void loadLiveDeveloperStatus();return;}
         if(a==='refresh-live-all'){if(liveMode())void refreshAllLiveData();return;}
+        if(a==='live-push-test'){if(liveMode())void testCurrentDevicePush();return;}
         if(a==='retire-live-push'){if(liveMode()){rawCloseModal();void retireLivePushSubscription();}return;}
         if(a==='open-live-room-reservation-status'){if(liveMode()&&state.remote.auth.user?.role==='admin')void openLiveRoomReservationStatus(id,el);return;}
         if(a==='open-live-reservation-create'){if(liveMode()&&state.remote.auth.user?.role==='admin')void openLiveReservationCreate(el.dataset.room||'',el);return;}

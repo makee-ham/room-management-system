@@ -3427,3 +3427,7 @@ Browser 플러그인이 제공되지 않아 번들 Playwright Chromium으로 검
 ### 2026-12-05 자동 배정 추천 (#359)
 
 합성 Chromium에서 네 전략의 전송값, 단일 후보의 수동 담당 변경, 명시적 확정 전 미리보기만 전송됨을 확인했다. 360·390·768·1440px 가로 넘침과 앱 콘솔 오류가 없었다. 화면은 `WIREFRAME/QA/screenshots/balanced-strategy-390.png`에 있다. `check-assignment-preview-strategy.mjs`에서 날짜·전략 연속 변경의 응답 역전과 저장할 초안도 검증했다.
+
+### 2026-12-05 기기 테스트와 배정 푸시 (#364, 백엔드 #622)
+
+`check-push-registration.mjs`에서 현재 메이드 등록값으로 발송 요청, 접수·처리·서비스 접수·결과 불명, 동일 요청 키, 429 대기, 충돌 후 등록 재확인, 권한과 계정 전환을 점검했다. 360·390·768·1440px 설정 화면을 확인했다. `check-device-push.mjs`는 합성 이벤트와 Chromium IndexedDB를 사용한다. 화면은 `WIREFRAME/QA/screenshots/device-test-setting-390.png`에 있다. 실제 휴대폰의 수신·잠금화면 표시는 미검수다.
