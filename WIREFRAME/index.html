@@ -4265,7 +4265,7 @@
       let livePinRevealSecret = null;
       let livePinRevealTimer = null;
       let liveRoomMovePreview = null;
-      let livePinChangeContext = null;
+      let livePinChangeContext = null,livePinRecovery=null;
       let livePinTransfer = null,livePinExportBusy=false;
       let liveRoomDetail = null;
       let liveRoomDetailReturnY = 0;
@@ -4848,7 +4848,7 @@
         if(!verified&&!room.dateOnly&&livePinRevealSecret?.roomId===room.id&&!livePinRevealSecret.assignmentId)clearLivePinReveal();
         const visible=verified&&!room.dateOnly&&livePinRevealSecret?.roomId===room.id&&!livePinRevealSecret.assignmentId&&livePinRevealSecret.expiresAt>Date.now();
         const busy=!!room.dateOnly||state.remote.rooms.status==='mutating',notice=status==='mismatch'?LIVE_ADMIN_PIN_MISMATCH:verified||unconfigured?'':'PIN 상태를 다시 조회해 주세요.';
-        return `<div class="room-list-pin-manager" data-pin-room="${esc(room.id)}"><div class="room-list-pin-copy"><span>객실 PIN</span><strong class="${visible?'sensitive-value':''}">${visible?esc(livePinRevealSecret.credential):'••••'}</strong>${visible?'<span>30초 이내 자동 숨김</span>':''}</div><div class="room-list-pin-actions">${visible?button('숨기기','live-pin-hide','outline',`data-id="${esc(room.id)}"`):button('보기','live-pin-show','outline',`data-id="${esc(room.id)}" ${verified&&!busy?'':'disabled'}`)}${button('수정','live-pin-edit','primary',`data-id="${esc(room.id)}" ${!busy&&(verified||unconfigured)?'':'disabled'}`)}</div>${notice?`<p class="room-pin-status">${esc(notice)}</p>`:''}</div>`;
+        return `<div class="room-list-pin-manager" data-pin-room="${esc(room.id)}"><div class="room-list-pin-copy"><span>객실 PIN</span><strong class="${visible?'sensitive-value':''}">${visible?esc(livePinRevealSecret.credential):'••••'}</strong>${visible?'<span>30초 이내 자동 숨김</span>':''}</div><div class="room-list-pin-actions">${visible?button('숨기기','live-pin-hide','outline',`data-id="${esc(room.id)}"`):button('보기','live-pin-show','outline',`data-id="${esc(room.id)}" ${verified&&!busy?'':'disabled'}`)}${button('수정','live-pin-edit','primary',`data-id="${esc(room.id)}" ${!busy&&(verified||unconfigured)?'':'disabled'}`)}${!busy&&!verified&&liveRoleAllowed('admin')?button('복구 상태 확인','live-recovery-open','outline',`data-id="${esc(room.id)}"`):''}</div>${notice?`<p class="room-pin-status">${esc(notice)}</p>`:''}</div>`;
       }
       function liveRoomListRow(room){
         const axes=liveRoomAxes(room),primary=liveRoomPrimary(room),tone=liveRoomVisualTone(primary),statusIcon=primary.key==='occupied'?'user':primary.key==='cleaning'?'briefcase':primary.key==='ready'?'check':primary.key==='arrival'||primary.key==='reservation'?'calendar':'alert',typeLabel=LIVE_ROOM_TYPE_LABELS[room.roomTypeCode]||room.roomTypeName,reservation=livePrimaryReservation(room),reservationReady=(room.dateOnly?room.dateStatus:state.remote.reservations.status)==='ready',allocationReady=axes.ready===true,activeReservationCount=liveReservationsForRoom(room.id,{activeOnly:true}).length;
@@ -5263,7 +5263,7 @@
       function historyIndex(entry=history.state) { return isWireframeHistory(entry)&&Number.isInteger(entry.index)?entry.index:0; }
       function cloneHistoryPayload(payload) { return payload==null?null:JSON.parse(JSON.stringify(payload)); }
       function isPinHistoryKind(kind) { return kind==='pin-editor'||kind==='pin-review'; }
-      function omitsModalHtml(kind) { return String(kind||'').startsWith('cleaning-')||isPinHistoryKind(kind)||kind==='reservation'||kind==='photo-viewer'||kind==='temporary-password'||kind==='room-recovery'||kind==='room-fixed-memo'; }
+      function omitsModalHtml(kind) { return String(kind||'').startsWith('cleaning-')||isPinHistoryKind(kind)||kind==='reservation'||kind==='photo-viewer'||kind==='temporary-password'||kind==='room-pin-recovery'||kind==='room-recovery'||kind==='room-fixed-memo'; }
       function safeModalHistoryPayload(kind,payload) {
         if(kind==='temporary-password'||String(kind||'').startsWith('cleaning-'))return null;
         if(isPinHistoryKind(kind))return payload?.room?{room:String(payload.room)}:null;
@@ -5429,7 +5429,7 @@
       }
       function rawCloseModal({restoreFocus=false,restoreScroll=true}={}) {
         const root=document.getElementById('modal-root'),wasPin=!!root?.querySelector('.pin-sheet'),trigger=modalTrigger;
-        liveRoomOperationsEditor=null;liveRoomExport=null;liveRatesEditor=null;liveReadyRecovery=null;roomMemoEditor=null;
+        livePinRecovery=null;liveRoomOperationsEditor=null;liveRoomExport=null;liveRatesEditor=null;liveReadyRecovery=null;roomMemoEditor=null;
         if(root)root.innerHTML='';restoreModalViewport({restore:restoreScroll});setModalBackgroundLocked(false);
         if(restoreFocus)trigger?.focus?.({preventScroll:true});modalTrigger=null;if(wasPin){pinCardTrigger=null;activePinModalSessionId=null;}
         if(assignmentUpdates?.adminDeferred||assignmentUpdates?.pendingCards.size)queueAssignmentRefresh();
@@ -9790,6 +9790,98 @@
           else toast(`${apiErrorCopy(error,'객실 PIN을 표시하지 못했습니다.')}${error?.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');
         }finally{if(generation===LIVE_RUNTIME.authGeneration){if(maid){cleaningState().busy=false;cleaningState().operation=null;}else state.remote.rooms.status='ready';render();}}
       }
+      const pinRecoveryLabels={
+        verified:'도어락 확인 완료',unconfigured:'최초 PIN 등록 전',sheet_pending:'가져온 PIN의 도어락 확인 대기',
+        generated_pending:'생성한 PIN의 도어락 확인 대기',change_pending:'도어락 변경 진행 중',
+        change_expired:'변경 시간이 만료되어 실제 PIN 재입력 필요',unresolved:'불일치 원인 확인 필요'
+      };
+      const pinRecoveryWait=new Map();
+      function pinRecoveryCurrent(editor){
+        return editor===livePinRecovery&&editor.generation===LIVE_RUNTIME.authGeneration&&liveRoleAllowed('admin')&&
+          document.getElementById('pin-recovery-state')?.dataset.room===editor.room.id;
+      }
+      function drawPinRecovery(editor,message=''){
+        const {room,recovery}=editor;
+        const allowed=action=>recovery?.allowedActions.includes(action);
+        const currentLease=livePinChangeContext;
+        const resume=recovery?.recoveryState==='change_pending'&&allowed('resume_change')&&currentLease?.roomId===room.id&&
+          currentLease.expectedPinVersion===recovery.pinVersion&&currentLease.leaseId&&Date.parse(currentLease.expiresAt)>Date.now();
+        let action='',label='',fields='';
+        if(recovery?.recoveryState==='sheet_pending'&&allowed('confirm_sheet')){action='sheet';label='현장 PIN 확인';}
+        if(recovery?.recoveryState==='change_expired'&&allowed('resolve_expired')){action='expired';label='실제 PIN 재입력';}
+        if(recovery?.recoveryState==='generated_pending'&&allowed('confirm_generated')){action='generated';label='도어락 적용 확인';}
+        if(recovery?.recoveryState==='unconfigured'&&allowed('initial_register')){action='initial';label='최초 등록';}
+        if(resume){action='resume';label='도어락 변경 확인';}
+        if(action==='sheet'||action==='expired')fields='<div class="field"><label for="recovery-observed-pin">도어락에서 확인한 PIN</label><input class="input-control sensitive-value" type="password" id="recovery-observed-pin" autocomplete="off" maxlength="128"></div>';
+        if(action==='generated'||action==='resume')fields='<label><input type="checkbox" id="recovery-physical-check"> 현장에서 도어락에 적용한 값을 확인했습니다.</label>';
+        const wait=(pinRecoveryWait.get(room.id)||0)-Date.now();
+        const info=recovery?(pinRecoveryLabels[recovery.recoveryState]||'상태 확인 필요')+' · v'+recovery.pinVersion:'복구 상태 조회 중';
+        const reason=recovery?.recoveryState==='change_pending'&&!resume?'변경을 시작한 관리자의 기존 화면에서 이어가세요.':recovery&&!action&&recovery.recoveryState!=='verified'?'현재 서버에서 허용한 확인 작업이 없습니다.':'';
+        editor.action=action;
+        const waitCopy=wait>0?'요청 제한 중입니다. '+Math.ceil(wait/1000)+'초 후 다시 확인해 주세요.':'';
+        showModal({title:esc(room.roomNumber)+'호 PIN 복구',historyKind:'room-pin-recovery',trigger:editor.trigger,closeLabel:'닫기',
+          body:'<div id="pin-recovery-state" data-room="'+esc(room.id)+'"><p>'+esc(info)+'</p>'+fields+'<p role="status">'+esc(message||waitCopy||reason)+'</p></div>',
+          confirmAction:action?'live-recovery-submit':'',confirmLabel:label,confirmExtra:editor.busy||wait>0?'disabled':'',
+          secondaryAction:recovery||message?'live-recovery-read':'',secondaryLabel:'상태 새로고침',secondaryExtra:editor.busy?'disabled':''});
+        if(wait>0)setTimeout(()=>{if(pinRecoveryCurrent(editor)&&!editor.busy&&Date.now()>=(pinRecoveryWait.get(room.id)||0)){const button=document.querySelector('[data-action="live-recovery-submit"]');if(button)button.disabled=false;}},wait+1);
+      }
+      async function openLivePinRecovery(id,trigger=document.activeElement,message=''){
+        const room=liveRoomById(id);
+        if(!liveRoleAllowed('admin')||!room||room.dateOnly)return;
+        const editor={room,trigger,generation:LIVE_RUNTIME.authGeneration,recovery:null,busy:false,key:null};
+        livePinRecovery=editor;clearLivePinReveal();drawPinRecovery(editor);
+        try{
+          const {data}=await apiRequest('/v1/rooms/'+encodeURIComponent(id)+'/pin-recovery');
+          if(!pinRecoveryCurrent(editor))return;
+          const recovery=data?.recovery;
+          if(recovery?.roomId!==id||!Number.isSafeInteger(recovery.pinVersion)||recovery.pinVersion<0||!Array.isArray(recovery.allowedActions))throw new ApiRequestError('invalid recovery',{status:502});
+          editor.recovery=recovery;drawPinRecovery(editor,message);
+        }catch(error){if(pinRecoveryCurrent(editor))drawPinRecovery(editor,'복구 상태 조회 실패'+(error.requestId?' · 문의 번호 '+error.requestId:''));}
+      }
+      async function submitLivePinRecovery(){
+        const editor=livePinRecovery;
+        if(!editor||!pinRecoveryCurrent(editor)||!editor.recovery||editor.busy||(pinRecoveryWait.get(editor.room.id)||0)>Date.now())return;
+        const {action,room,recovery}=editor,id=room.id,version=recovery.pinVersion;
+        if(action==='initial'){rawCloseModal();await openLivePinEditor(id,editor.trigger);return;}
+        if(['generated','resume'].includes(action)&&!document.getElementById('recovery-physical-check')?.checked){toast('먼저 현장 확인을 표시해 주세요.','error');return;}
+        if(action==='resume'){
+          if(livePinChangeContext?.roomId!==id||livePinChangeContext.expectedPinVersion!==version||Date.parse(livePinChangeContext.expiresAt)<=Date.now())return openLivePinRecovery(id,editor.trigger);
+          editor.busy=true;await finalizeLivePinChange('confirm');if(pinRecoveryCurrent(editor))await openLivePinRecovery(id,editor.trigger);return;
+        }
+        if(!['sheet','generated','expired'].includes(action))return;
+        const input=document.getElementById('recovery-observed-pin'),observed=input?.value||'';
+        if(action!=='generated'&&(!observed.trim()||/[\u0000-\u001f\u007f-\u009f]/u.test(observed)||new TextDecoder().decode(new TextEncoder().encode(observed))!==observed||new TextEncoder().encode(observed).length>128)){
+          toast('현장에서 확인한 PIN을 128바이트 이내로 입력해 주세요.','error');return;
+        }
+        const path=action==='sheet'?'pin-recovery/confirm-sheet':action==='expired'?'pin-changes/prepare':'pin/generated/confirm';
+        const body=action==='sheet'?{expectedPinVersion:version,observedPin:observed}:action==='expired'?{expectedPinVersion:version,pinDigits:observed,reasonCode:'ACTUAL_PIN_REENTRY'}:{expectedPinVersion:version};
+        editor.busy=true;if(input)input.value='';const submit=document.querySelector('[data-action="live-recovery-submit"]');if(submit)submit.disabled=true;
+        try{
+          editor.key??=crypto.randomUUID();
+          const {data}=await apiRequest('/v1/rooms/'+encodeURIComponent(id)+'/'+path,{method:'POST',body,idempotencyKey:editor.key,canSend:()=>pinRecoveryCurrent(editor)});
+          if(!pinRecoveryCurrent(editor))return;
+          if(action==='expired'){
+            const change=data?.change;
+            if(!change?.leaseId||change.currentPinVersion!==version||!Number.isFinite(Date.parse(change.expiresAt)))throw new ApiRequestError('invalid lease',{status:502});
+            livePinChangeContext={roomId:id,roomNumber:room.roomNumber,expectedPinVersion:version,leaseId:change.leaseId,expiresAt:change.expiresAt};
+          }else{
+            const receipt=data?.confirmation;
+            if(receipt?.roomId!==id||receipt.pinVersion!==version||(action==='sheet'?receipt.pinSyncStatus:receipt.status)!=='verified')throw new ApiRequestError('invalid confirmation',{status:502});
+          }
+          await refreshLiveRoomState({quiet:true});if(pinRecoveryCurrent(editor))await openLivePinRecovery(id,editor.trigger);render();
+        }catch(error){
+          if(!pinRecoveryCurrent(editor))return;
+          editor.busy=false;
+          if(error.status===409&&error.code!=='SHEET_PIN_NOT_MATCHED'){await refreshLiveRoomState({quiet:true});if(pinRecoveryCurrent(editor))await openLivePinRecovery(id,editor.trigger,'상태가 변경됐습니다. 최신 버전을 확인해 주세요.');return;}
+          if(error.status===429){
+            const delay=error.retryAfter&&/^\d+$/.test(error.retryAfter)?Number(error.retryAfter)*1000:Date.parse(error.retryAfter)-Date.now();
+            pinRecoveryWait.set(id,Date.now()+(Number.isFinite(delay)?Math.max(1000,delay):60000));
+          }
+          if(error.status>=400&&error.status<500)editor.key=null;
+          const copy=error.status===429?'요청 제한 중입니다. '+Math.ceil((pinRecoveryWait.get(id)-Date.now())/1000)+'초 후 다시 확인해 주세요.':error.code==='SHEET_PIN_NOT_MATCHED'?'입력한 PIN이 일치하지 않습니다. 도어락과 시트 값을 확인해 주세요.':'확인 결과를 받지 못했습니다. 같은 현장 값을 다시 입력해 주세요.';
+          drawPinRecovery(editor,copy+(error.requestId?' · 문의 번호 '+error.requestId:''));
+        }
+      }
       async function openLivePinEditor(roomId,trigger=document.activeElement){
         let room=liveRoomById(roomId);if(!liveRoleAllowed('admin')||room?.dateOnly||!['verified','unconfigured'].includes(liveAdminPinStatus(room))||state.remote.rooms.status==='mutating')return;
         let expectedPinVersion=0,longStay=false;const generation=LIVE_RUNTIME.authGeneration;clearLivePinReveal();state.remote.rooms.status='mutating';render();
@@ -12788,7 +12880,7 @@
       ['notification-filter','notification-mark-all-read','notification-toggle-push','notification-open'].forEach(action=>rebuiltActions.add(action));
       ['account-status','retry-runtime-config','retry-auth-boot','open-password-change','cancel-password-change','retry-live-password-change','restart-live-password-change','refresh-live-rooms','refresh-live-accounts','refresh-live-cleaning-history','refresh-live-work-history','refresh-live-all','open-live-account-create','submit-live-account-create','live-account-role','confirm-live-account-role','live-account-status','confirm-live-account-status','live-account-unlock','confirm-live-account-unlock','live-account-reset-password','confirm-live-account-reset-password','install-app','apply-app-update'].forEach(action=>rebuiltActions.add(action));
       ['refresh-live-reservations','refresh-live-availability','refresh-live-developer','open-live-room-reservation-status','open-live-reservation-create','open-live-reservation-detail','submit-live-reservation-create','submit-live-reservation-update','open-live-reservation-room-move','preview-live-reservation-room-move','confirm-live-reservation-room-move','live-reservation-guest-change','live-reservation-cancel-review','confirm-live-reservation-cancel','live-reservation-checkout-review','confirm-live-reservation-checkout','open-live-cleaning-request','submit-live-cleaning-request','confirm-live-cleaning-cancel','open-live-room-detail','open-live-room-master-data','submit-live-room-master-data','live-room-operations','live-candle-change','open-live-room-candle','open-live-room-block','open-live-room-issue','open-live-room-pin-sync','submit-live-room-candle','submit-live-room-block','submit-live-room-issue','submit-live-room-pin-sync','resolve-live-room-operation','submit-live-availability','live-availability-decision'].forEach(action=>rebuiltActions.add(action));
-      ['live-pin-show','live-pin-hide','live-pin-edit','live-pin-clear','live-pin-random','live-pin-prepare','live-pin-confirm','live-pin-rollback'].forEach(action=>rebuiltActions.add(action));
+      ['live-recovery-open','live-recovery-read','live-recovery-submit','live-pin-show','live-pin-hide','live-pin-edit','live-pin-clear','live-pin-random','live-pin-prepare','live-pin-confirm','live-pin-rollback'].forEach(action=>rebuiltActions.add(action));
       ['cleaning-incident-retry','live-pin-transfer-export','live-pin-transfer-open','live-pin-transfer-preview','live-pin-transfer-apply'].forEach(action=>rebuiltActions.add(action));
       ['live-room-cleaning','cleaning-clear-room-focus'].forEach(action=>rebuiltActions.add(action));
       ['submit-live-account-create','confirm-live-account-role','confirm-live-account-status','confirm-live-account-unlock','confirm-live-account-reset-password'].forEach(action=>mutationActions.add(action));
@@ -12952,6 +13044,9 @@
         if(a==='submit-live-cleaning-request'){if(liveMode()&&state.remote.auth.user?.role==='admin')void submitLiveCleaningRequest(el.dataset.room||'');return;}
         if(a==='confirm-live-cleaning-cancel'){if(liveMode()&&state.remote.auth.user?.role==='admin')void cancelLiveCleaningRequest(id,el.dataset.version);return;}
         if(a==='live-pin-show'){if(liveMode()&&state.remote.auth.user?.role==='admin')void revealLiveRoomPin(id);else if(liveMode()&&cleaningActor('maid'))void revealLiveRoomPin(id,el.dataset.assignment||null);return;}
+        if(a==='live-recovery-open'){void openLivePinRecovery(id,el);return;}
+        if(a==='live-recovery-read'){if(livePinRecovery&&!livePinRecovery.busy)void openLivePinRecovery(livePinRecovery.room.id,livePinRecovery.trigger);return;}
+        if(a==='live-recovery-submit'){void submitLivePinRecovery();return;}
         if(a==='live-pin-hide'){if(liveMode()){clearLivePinReveal();render();}return;}
         if(a==='live-pin-edit'){if(liveMode()&&state.remote.auth.user?.role==='admin')void openLivePinEditor(id,el);return;}
         if(a==='live-pin-clear'){const input=document.getElementById('live-room-pin-digits');if(input){input.value='';input.focus();}return;}
