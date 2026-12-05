@@ -3423,3 +3423,7 @@ Browser 플러그인이 제공되지 않아 번들 Playwright Chromium으로 검
 ### 2026-12-05 검수 반려와 재청소 (#363)
 
 합성 서버에서 `RMS_QA_SCOPE=reclean node scripts/check-cleaning-workflow.mjs`를 실행했다. 이중 클릭과 응답 유실 뒤 동일 키·사유 재시도에서 결정은 한 건이었다. 409 이후 목록·열린 상세를 다시 읽고 처리된 제출의 버튼이 비활성화됐다. 메이드 카드에서 배정 메모와 재청소 지시를 함께 확인했으며 이전 배정과 빈 지시에서는 해당 줄이 생기지 않았다. 360·390·768·1440px 가로 넘침과 콘솔 오류가 없었다. 화면 예시는 `WIREFRAME/QA/screenshots/reclean-instructions-390.png`에 있다.
+
+### 2026-12-05 자동 배정 추천 (#359)
+
+합성 Chromium에서 네 전략의 전송값, 단일 후보의 수동 담당 변경, 명시적 확정 전 미리보기만 전송됨을 확인했다. 360·390·768·1440px 가로 넘침과 앱 콘솔 오류가 없었다. 화면은 `WIREFRAME/QA/screenshots/balanced-strategy-390.png`에 있다. `check-assignment-preview-strategy.mjs`에서 날짜·전략 연속 변경의 응답 역전과 저장할 초안도 검증했다.
