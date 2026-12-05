@@ -82,7 +82,7 @@ const toggle=(page,i)=>page.locator(`[data-action="cleaning-maid-room-toggle"][d
 const card=(page,i)=>page.locator(`[data-maid-room-task="${assignments[i].assignmentId}"]`);
 const waitDetail=(page,i)=>page.waitForFunction(id=>__lazyQA.get().reads.find(r=>r.id===id)?.detail==='ready',assignments[i].assignmentId);
 const detailCalls=calls=>calls.filter(c=>/photo-slots$|\/submissions$|supplemental-room-issues$|\/rooms\/candles$|\/photos\//.test(c.path));
-async function checkRecleanRoom(){
+async function checkRecleanRoom({overnight=false}={}){
   const f=await fixture(source),{page,calls,gate}=f;
   page.setDefaultTimeout(7000);
   const originalRows=assignments.map(row=>({...row})),originalAttempts=attempts.map(row=>({...row}));
@@ -90,6 +90,11 @@ async function checkRecleanRoom(){
   try{
     // First render is a submitted room. The refreshed response includes the rejection and its new assignment.
     Object.assign(first,{cleaningKind:'checkout',attemptStatus:'submitted'});
+    if(overnight){
+      const previousDay=new Date(Date.parse(date+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+      Object.assign(first,{roomNumber:'139',serviceDate:previousDay,planningDate:previousDay,notifiedAt:previousDay+'T01:00:00Z',instructionMemo:'장기'});
+      attempts[0].startedAt=previousDay+'T02:00:00Z';attempts[0].fieldCompletedAt=previousDay+'T03:00:00Z';
+    }
     attempts[0].status='submitted';
     Object.assign(reclean,{roomId:first.roomId,roomNumber:first.roomNumber,cleaningKind:'reclean',sourceKind:'inspection_reclean',notifiedAt:null});
     await page.evaluate(()=>__lazyQA.setup());await page.waitForFunction(()=>__lazyQA.get().done);
@@ -98,10 +103,23 @@ async function checkRecleanRoom(){
     attempts[0].status='rejected';
     Object.assign(reclean,{notifiedAt:date+'T04:00:00Z',recleanInstructions:'욕실 거울의 물자국을 닦아 주세요.'});
     gate.rejectedSubmission={...submission,id:id(61),attemptId:attempts[0].attemptId,assignmentId:first.assignmentId,status:'rejected',inspectionReasonCode:'QUALITY_REWORK'};
-    await page.evaluate(()=>__lazyQA.reload());await waitDetail(page,1);
-    const roomButtons=page.getByRole('button',{name:/211호/});
+    await page.evaluate(()=>__lazyQA.reload());
+    const roomButtons=page.getByRole('button',{name:new RegExp(first.roomNumber+'호')});
     assert.equal(await roomButtons.count(),1);
+    await waitDetail(page,1);
     assert.equal(await roomButtons.getAttribute('aria-expanded'),'true');
+    const choices=card(page,1).getByRole('group',{name:'청소 회차'});
+    if(overnight){
+      assert.equal(await choices.getByRole('button',{name:'퇴실 청소 · 검수 반려 · '+first.serviceDate,exact:true}).count(),1);
+      assert.equal(await choices.getByRole('button',{name:'재청소 · '+date,exact:true}).count(),1);
+      assert.equal(await card(page,1).getByText('장기',{exact:true}).count(),1);
+      await page.reload();
+      await page.evaluate(()=>__lazyQA.setup());await page.waitForFunction(()=>__lazyQA.get().done);
+      assert.equal(await roomButtons.count(),1,'an existing rejection is grouped on first load');
+      assert.equal(await roomButtons.getAttribute('aria-expanded'),'false');
+      await roomButtons.press('Enter');await waitDetail(page,1);
+      assert.equal(await choices.getByRole('button',{name:'재청소 · '+date,exact:true}).getAttribute('aria-pressed'),'true');
+    }
     assert.equal(await card(page,1).getByRole('button',{name:'재청소 시작'}).getAttribute('data-id'),reclean.assignmentId);
     assert.equal(await card(page,1).getByText(reclean.recleanInstructions,{exact:true}).count(),1);
     assert.equal(await card(page,1).locator('[data-action="cleaning-submit"]').getAttribute('data-id'),reclean.assignmentId);
@@ -111,16 +129,17 @@ async function checkRecleanRoom(){
       for(const choice of await card(page,1).getByRole('group',{name:'청소 회차'}).getByRole('button').all()){
         const box=await choice.boundingBox();assert(box.width>=44&&box.height>=44);
       }
-      if(width===390)await page.screenshot({path:'WIREFRAME/QA/screenshots/maid-reclean-room-390.png'});
+      if(width===390)await page.screenshot({path:'WIREFRAME/QA/screenshots/'+(overnight?'maid-reclean-overnight-390.png':'maid-reclean-room-390.png')});
     }
     await page.setViewportSize({width:390,height:900});
     await card(page,1).getByRole('button',{name:'퇴실 청소 · 검수 반려'}).press('Enter');
     await card(page,0).getByText('반려 사유 · 품질 재작업').waitFor();
+    if(overnight)assert.match(await roomButtons.innerText(),new RegExp('청소일 '+date));
     assert.equal(await card(page,0).locator('[data-action="cleaning-submit"],[data-cleaning-upload],[data-action="live-pin-show"]').count(),0);
     await card(page,0).getByRole('button',{name:'제출 내역 보기'}).click();
     await until(()=>calls.some(call=>call.path==='/v1/cleaning-history/'+gate.rejectedSubmission.id));
     await page.locator('[data-action="back"]:visible').first().click();
-    await card(page,0).getByRole('button',{name:'재청소',exact:true}).click();
+    await card(page,0).getByRole('button',{name:overnight?'재청소 · '+date:'재청소',exact:true}).click();
     await card(page,1).getByRole('button',{name:'재청소 시작'}).click();
     await until(()=>calls.some(call=>call.method==='POST'&&call.path==='/v1/attempts/'+attempts[1].attemptId+'/start-with-lease'));
     await card(page,1).getByText('청소 진행 중',{exact:true}).waitFor();
@@ -145,6 +164,7 @@ async function checkRecleanRoom(){
   }
 }
 try{
+  await checkRecleanRoom({overnight:true});
   await checkRecleanRoom();
   if(process.env.RMS_QA_BASELINE){
     const baseline=execFileSync('git',['show',`${process.env.RMS_QA_BASELINE}:WIREFRAME/index.html`],{encoding:'utf8',maxBuffer:4e6});

@@ -10815,10 +10815,11 @@
         return row.sourceKind!=='post_approval_complaint_reclean'&&[row.submissionStatus,row.attemptStatus,row.targetStatus,attempt?.status].includes('rejected');
       }
       function maidRoomGroups(rows){
-        const keyOf=row=>JSON.stringify([row.roomId,row.maidProfileId,liveAssignmentCleaningDate(row)]);
+        // The selected work list includes carried-over assignments from an earlier cleaning day.
+        const keyOf=row=>JSON.stringify([row.roomId,row.maidProfileId]);
         const groups=new Map();
         for(const row of rows){
-          if(inspectionReclean(row)&&row.roomId&&row.maidProfileId&&liveAssignmentCleaningDate(row))groups.set(keyOf(row),[]);
+          if(inspectionReclean(row)&&row.roomId&&row.maidProfileId)groups.set(keyOf(row),[]);
         }
         const cards=[];
         for(const row of rows){
@@ -10854,9 +10855,10 @@
       function renderMaidRoundChoices(group,selected){
         if(group.length<2)return '';
         const recleans=group.filter(inspectionReclean).sort((a,b)=>Date.parse(a.notifiedAt)-Date.parse(b.notifiedAt)||a.sequenceNumber-b.sequenceNumber);
+        const showDates=new Set(group.map(liveAssignmentCleaningDate)).size>1;
         return '<div class="maid-round-choices" role="group" aria-label="청소 회차">'+group.map(row=>{
           const kind=inspectionReclean(row)&&recleans.length>1?`재청소 ${recleans.indexOf(row)+1}차`:liveCleaningKindLabel(row.cleaningKind);
-          const label=rejectedMaidWork(row)?kind+' · 검수 반려':kind;
+          const label=[kind,rejectedMaidWork(row)?'검수 반려':'',showDates?liveAssignmentCleaningDate(row):''].filter(Boolean).join(' · ');
           return '<button type="button" class="btn btn-outline" data-action="cleaning-maid-round" data-id="'+esc(row.assignmentId)+'" aria-pressed="'+(row.assignmentId===selected.assignmentId)+'">'+esc(label)+'</button>';
         }).join('')+'</div>';
       }
@@ -11856,7 +11858,7 @@
         const instructions=assignmentInstructionMarkup(assignment.recleanInstructions,'재청소 지시');
         const roomStatus=inspectionReclean(latest)?'재청소 · '+latestStatus:label;
         const scheduleBadges=liveAssignmentScheduleBadges(latest),expanded=cleaningState().expandedMaidAssignments.has(assignment.assignmentId),bodyId='maid-room-task-'+assignment.assignmentId,status=statusBadge(roomStatus,latestStatus===CLEANING_STATUS_LABELS.approved?'green':rejectedMaidWork(latest)?'red':'blue');
-        return `<section class="maid-room-task ${expanded?'is-expanded':''}" data-maid-room-task="${esc(assignment.assignmentId)}"><button class="maid-room-task-toggle" type="button" data-action="cleaning-maid-room-toggle" data-id="${esc(assignment.assignmentId)}" aria-expanded="${expanded}" aria-controls="${esc(bodyId)}"><span class="maid-room-task-heading"><strong>${esc(assignment.roomNumber||'객실 정보 없음')}${assignment.roomNumber?'호':''}</strong><span class="maid-task-facts">${esc(liveCleaningKindLabel(original.cleaningKind))} · 베딩 수 ${esc(assignmentBeddingLabel(original))}</span><span>청소일 ${esc(liveAssignmentCleaningDate(assignment)||'API 미제공')}</span>${scheduleBadges?`<span class="maid-task-schedule-badges">${scheduleBadges}</span>`:''}</span><span class="maid-room-task-toggle-meta">${status}<span class="maid-room-task-toggle-state" data-collapse-label>${expanded?'접기':'펼치기'}</span><span class="maid-room-task-chevron" aria-hidden="true">${icon('chevronRight','icon-sm')}</span></span></button>${assignmentInstructionMarkup(assignment.instructionMemo)}${expanded?'':instructions}<div class="maid-room-task-body" id="${esc(bodyId)}" ${expanded?'':'hidden'}>${expanded?`<div data-maid-round-choices>${renderMaidRoundChoices(group,assignment)}</div>`:''}${expanded?instructions:''}${expanded&&!(group.length>1&&rejectedMaidWork(assignment))?roomMemoMarkup(assignment.roomId,assignment):''}${details}</div></section>`;
+        return `<section class="maid-room-task ${expanded?'is-expanded':''}" data-maid-room-task="${esc(assignment.assignmentId)}"><button class="maid-room-task-toggle" type="button" data-action="cleaning-maid-room-toggle" data-id="${esc(assignment.assignmentId)}" aria-expanded="${expanded}" aria-controls="${esc(bodyId)}"><span class="maid-room-task-heading"><strong>${esc(assignment.roomNumber||'객실 정보 없음')}${assignment.roomNumber?'호':''}</strong><span class="maid-task-facts">${esc(liveCleaningKindLabel(original.cleaningKind))} · 베딩 수 ${esc(assignmentBeddingLabel(original))}</span><span>청소일 ${esc(liveAssignmentCleaningDate(latest)||'API 미제공')}</span>${scheduleBadges?`<span class="maid-task-schedule-badges">${scheduleBadges}</span>`:''}</span><span class="maid-room-task-toggle-meta">${status}<span class="maid-room-task-toggle-state" data-collapse-label>${expanded?'접기':'펼치기'}</span><span class="maid-room-task-chevron" aria-hidden="true">${icon('chevronRight','icon-sm')}</span></span></button>${assignmentInstructionMarkup(assignment.instructionMemo||original.instructionMemo)}${expanded?'':instructions}<div class="maid-room-task-body" id="${esc(bodyId)}" ${expanded?'':'hidden'}>${expanded?`<div data-maid-round-choices>${renderMaidRoundChoices(group,assignment)}</div>`:''}${expanded?instructions:''}${expanded&&!(group.length>1&&rejectedMaidWork(assignment))?roomMemoMarkup(assignment.roomId,assignment):''}${details}</div></section>`;
       }
       function renderAdminAssignment(assignment){
         const slice=cleaningState(),draft=!assignment.notifiedAt,current=assignment.isCurrent,disabled=slice.busy||slice.status!=='ready';
