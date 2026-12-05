@@ -3419,3 +3419,7 @@ Browser 플러그인이 제공되지 않아 번들 Playwright Chromium으로 검
 - 객실별로 취소될 청소, 수당, 촛불, 운영 중지·이슈의 영향을 먼저 확인한다. 변경할 항목이 없거나 서버가 막은 객실은 건너뛴다. 최종 확인 뒤 처리 중 오류가 생기면 완료한 객실, 확인이 필요한 객실, 남은 객실을 구분한다.
 - 360·390·768·1440px에서 합성 관리자 화면의 선택·취소·확정, 차단, 응답 유실·재시도와 개별 객실 상세의 기존 복구 흐름을 검증했다. 사진·수당·객실 현황 등 실제 운영 데이터는 검증에 사용하지 않았다.
 - 화면 예시 [모바일 객실 선택](QA/screenshots/room-recovery-multi-list-390.png) · [데스크톱 객실 선택](QA/screenshots/room-recovery-multi-list-1440.png) · [선택한 객실의 영향](QA/screenshots/room-recovery-multi-preview-390.png)
+
+### 2026-12-05 검수 반려와 재청소 (#363)
+
+합성 서버에서 `RMS_QA_SCOPE=reclean node scripts/check-cleaning-workflow.mjs`를 실행했다. 이중 클릭과 응답 유실 뒤 동일 키·사유 재시도에서 결정은 한 건이었다. 409 이후 목록·열린 상세를 다시 읽고 처리된 제출의 버튼이 비활성화됐다. 메이드 카드에서 배정 메모와 재청소 지시를 함께 확인했으며 이전 배정과 빈 지시에서는 해당 줄이 생기지 않았다. 360·390·768·1440px 가로 넘침과 콘솔 오류가 없었다. 화면 예시는 `WIREFRAME/QA/screenshots/reclean-instructions-390.png`에 있다.
