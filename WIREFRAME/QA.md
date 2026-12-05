@@ -3438,3 +3438,7 @@ Browser 플러그인이 제공되지 않아 번들 Playwright Chromium으로 검
 ### 2026-12-05 기기 테스트와 배정 푸시 (#364, 백엔드 #622)
 
 `check-push-registration.mjs`에서 현재 메이드 등록값으로 발송 요청, 접수·처리·서비스 접수·결과 불명, 동일 요청 키, 429 대기, 충돌 후 등록 재확인, 권한과 계정 전환을 점검했다. 360·390·768·1440px 설정 화면을 확인했다. `check-device-push.mjs`는 합성 이벤트와 Chromium IndexedDB를 사용한다. 화면은 `WIREFRAME/QA/screenshots/device-test-setting-390.png`에 있다. 실제 휴대폰의 수신·잠금화면 표시는 미검수다.
+
+### 2026-12-05 관리자 PIN 복구 (#220)
+
+`RMS_QA_SCOPE=pin-recovery node scripts/check-cleaning-workflow.mjs`에서 4개 화면 폭, 선행 0 보존, 불일치 유지, 버전 변경 뒤 입력 폐기, 429 대기, 응답 유실 뒤 같은 키 재시도, 생성 PIN의 명시적 현장 확인 체크와 재조회를 합성 자료로 검증했다. 실제 PIN·도어락은 사용하지 않았다. 화면은 `WIREFRAME/QA/screenshots/pin-recovery-390.png`에 있다.

@@ -131,6 +131,47 @@ async function setup(role,{expand=true}={}){currentRole=role;await page.goto(`${
 const passed=[];
 console.log('[qa] cleaning API browser regression');
 try{
+  if(process.env.RMS_QA_SCOPE==='pin-recovery'){
+    const roomId=ids.room4,root=api+'/v1/rooms/'+roomId;
+    let version=2,phase='sheet_pending',allowed=['confirm_sheet'],mode='wrong';
+    const attempts=[];
+    await page.route(root+'/pin-recovery',r=>json(r,{recovery:{roomId,pinVersion:version,pinSyncStatus:phase==='verified'?'verified':'mismatch',recoveryState:phase,allowedActions:allowed}}));
+    await page.route(root+'/pin-recovery/confirm-sheet',r=>{
+      const body=r.request().postDataJSON(),key=r.request().headers()['idempotency-key'];
+      assert(key);attempts.push({key,body});assert.equal(body.observedPin,'0019');
+      if(mode==='wrong')return json(r,{error:{code:'SHEET_PIN_NOT_MATCHED'},requestId:'qa-pin'},409);
+      if(mode==='throttle')return json(r,{error:{code:'SHEET_PIN_CONFIRMATION_RATE_LIMITED'}},429,{'Retry-After':'1','access-control-expose-headers':'Retry-After'});
+      if(mode==='stale'){version++;return json(r,{error:{code:'STALE_PIN_VERSION'}},409);}
+      if(mode==='lost'){mode='success';return r.abort('failed');}
+      assert.equal(body.expectedPinVersion,version);phase='verified';allowed=[];
+      return json(r,{confirmation:{roomId,pinVersion:version,pinSyncStatus:'verified'}});
+    });
+    await setup('admin');
+    await page.evaluate(()=>__cleaningQA.view('rooms'));
+    await click('live-recovery-open');
+    const input=page.locator('#recovery-observed-pin'),submit=page.locator('[data-action="live-recovery-submit"]');
+    for(const width of [360,390,768,1440]){
+      await page.setViewportSize({width,height:900});await input.waitFor();
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(width===390)await page.getByRole('dialog').screenshot({path:resolve('WIREFRAME/QA/screenshots/pin-recovery-390.png')});
+    }
+    const send=async()=>{await input.fill('0019');await submit.click();};
+    await send();await page.getByText(/입력한 PIN이 일치하지/).waitFor();
+    mode='throttle';await send();await page.getByText(/요청 제한 중/).waitFor();assert(await submit.isDisabled());
+    await page.waitForFunction(()=>!document.querySelector('[data-action="live-recovery-submit"]').disabled);
+    mode='stale';await send();await page.getByText(/최신 버전을 확인/).waitFor();assert.equal(await input.inputValue(),'');
+    mode='lost';await send();await page.getByText(/같은 현장 값을 다시/).waitFor();
+    await send();await page.getByText(/도어락 확인 완료/).waitFor();
+    assert.equal(attempts.at(-1).key,attempts.at(-2).key);assert.equal(attempts.at(-1).body.expectedPinVersion,3);
+    assert.equal(await input.count(),0);assert.equal(await submit.count(),0);
+    phase='generated_pending';allowed=['confirm_generated'];
+    await page.route(root+'/pin/generated/confirm',r=>{assert.deepEqual(r.request().postDataJSON(),{expectedPinVersion:version});phase='verified';allowed=[];return json(r,{confirmation:{roomId,pinVersion:version,status:'verified'}});});
+    await click('live-recovery-read');await page.locator('#recovery-physical-check').check();await submit.click();
+    await page.getByText(/도어락 확인 완료/).waitFor();
+    const stored=await page.evaluate(()=>[location.href,JSON.stringify(history.state),JSON.stringify(localStorage),JSON.stringify(sessionStorage)]);
+    assert(stored.every(value=>!value.includes('0019')));assert.deepEqual(pageErrors,[]);
+    console.log('PASS synthetic PIN recovery, leading zero, mismatch, version race, cooldown, same-key replay, generated confirmation and four widths');await browser.close();process.exit(0);
+  }
   if(process.env.RMS_QA_SCOPE==='balanced'){
     await setup('admin');
     await page.locator('[data-action="cleaning-tab"][data-tab="assignment-today"]').click();
