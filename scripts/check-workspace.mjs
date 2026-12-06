@@ -552,7 +552,7 @@ if (!/!\s*attempt(?:\?\.)?\.startedAt/.test(rolloverSource) || !/attempt(?:\?\.)
   throw new Error('Cleaning rollover must distinguish assigned-not-started from started-unfinished work.');
 }
 if (!/maidId\s*[:=]\s*['\"]{2}/.test(rolloverSource) || !/order\s*[:=]\s*null/.test(rolloverSource)) {
-  throw new Error('Assigned-but-unstarted carryover must reopen without a current maid or order.');
+  throw new Error('Unassigned carryover must have no current maid or order.');
 }
 if (!rolloverSource.includes("assignment.status==='notified'?assignment.maidId:assignment.previousMaidId||null") || !rolloverSource.includes("carryReason=notifiedMaidId?'not-started':'unassigned'")) {
   throw new Error('Unsaved assignment drafts must not be recorded as previously notified maids during rollover.');
@@ -2765,7 +2765,7 @@ for(const contract of ['/v1/assignments/preview','/v1/assignments/commit-impact'
 for(const contract of ['runLiveCleaningMutation','expectedImpactFingerprint','expectedPhotoRevision','expectedCollectionRevision','expectedItemRevision','cleaning-photo-delete','liveCleaningPhotoGroups','clientSubmissionId','responseType===\'blob\'','handleLiveNotificationAction']){
   if(!html.includes(contract))throw new Error(`Cleaning live implementation contract missing: ${contract}`);
 }
-for(const contract of ['commitImpactStatus:\'idle\'','draftSaveResults:new Map()','draftIdempotencyKeys:new Map()','data-cleaning-planning-impact','function saveLiveAssignmentDraftRows','cleaning-save-all-drafts','cleaning-manual-draft-review','await loadLiveCommitImpact({quiet:true,announce:false})','function liveAssignmentAllowsDirectChange','이미 시작된 작업은 직접 재배정하지 않습니다.']){
+for(const contract of ['commitImpactStatus:\'idle\'','draftSaveResults:new Map()','draftIdempotencyKeys:new Map()','data-cleaning-planning-impact','function saveLiveAssignmentDraftRows','cleaning-save-all-drafts','cleaning-manual-draft-review','await loadLiveCommitImpact({quiet:true,announce:false})','function liveAssignmentAllowsDirectChange','openLiveCleaningHandover(assignment,impact,trigger)']){
   if(!html.includes(contract))throw new Error(`Continuous cleaning assignment contract missing: ${contract}`);
 }
 const assignmentContinuitySource=readFileSync(resolve(root,'scripts/check-cleaning-assignment-continuity.mjs'),'utf8');

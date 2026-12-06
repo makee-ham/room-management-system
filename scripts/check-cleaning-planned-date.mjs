@@ -27,7 +27,7 @@ await page.route('**/*',async r=>{
   const date=u.searchParams.get('serviceDate'),visible=date===now?assignment.planningDate<=now:role==='admin'?assignment.planningDate<=date:assignment.planningDate===date;
   return json(r,{assignments:visible?[{...assignment,attemptStatus:attempt?.status??null}]:[]});
  }
- if(path.endsWith('/history'))return json(r,{assignments:[assignment]});
+ if(path.endsWith('/history'))return json(r,{assignments:[{...assignment,attemptStatus:attempt?.status??null}]});
  if(path==='/v1/assignments/commit-impact')return json(r,{impact:{serviceDate:u.searchParams.get('serviceDate'),impactFingerprint:'a'.repeat(64),committableDrafts:[],blockedDrafts:[],remainingUnassignedTargets:[]}});
  if(path==='/v1/availability/candidates')return json(r,{candidates:[{maidProfileId:maid.profileId,displayName:maid.displayName,workDate:u.searchParams.get('workDate'),availabilityVersion:1}]});
  if(path==='/v1/availability')return json(r,{availability:[]});
@@ -42,6 +42,11 @@ await page.route('**/*',async r=>{
  if(path==='/v1/rooms')return json(r,{rooms:[room]});
  if(path==='/v1/reservations')return json(r,{reservations:[]});
  if(path==='/v1/room-types')return json(r,{items:[]});
+ if(path==='/v1/notifications/unread-count')return json(r,{unreadCount:0});
+ if(path==='/v1/attempts/current/batch'){
+  assert.equal(role,'maid');assert.deepEqual(body.assignmentIds,[assignment.assignmentId]);
+  return json(r,{items:[{assignmentId:assignment.assignmentId,assignmentRevision:1,attempt}]});
+ }
  if(path==='/v1/attempts/current'){assert.equal(role,'maid');return json(r,{attempt});}
  if(path==='/v1/attempts/lifecycle-impact'){assert.equal(role,'admin');return json(r,attempt?{attempt}:{error:{code:'ATTEMPT_ACCESS_REQUIRED'}},attempt?200:403);}
  if(path.endsWith('/photo-slots'))return json(r,{attemptId:attempt.attemptId,assignmentId:assignment.assignmentId,assignmentRevision:1,slots:[]});
@@ -65,10 +70,16 @@ try{
  now='2026-11-07';await page.clock.setFixedTime(new Date('2026-11-07T11:00:00+09:00'));attempt={attemptId:id(5),assignmentId:assignment.assignmentId,assignmentRevision:1,cleaningTargetId:assignment.cleaningTargetId,maidProfileId:maid.profileId,executionVersion:1,status:'scheduled',instructionMemo:assignment.instructionMemo};
  await setup('maid');await task().getByRole('button',{name:/117호/}).click();await page.waitForFunction(()=>!document.querySelector('[data-maid-room-task]')?.textContent.includes('불러오는 중'));
  await shot('maid-active',task());const start=task().locator('[data-action="cleaning-start"]');check(await start.count()===1,'old checkout must not block assigned cleaning on planned day');
- if(!before){assert(await start.isEnabled());assert(!(await task().innerText()).includes('관리자 처리 필요'));await start.click();await page.waitForFunction(()=>!__dateQA.get().busy);assert.equal(attempt.status,'in_progress');assert.equal(calls.filter(c=>c.method==='POST').length,1);}
+ if(!before){assert(await start.isEnabled());assert(!(await task().innerText()).includes('관리자 처리 필요'));await start.click();await page.waitForFunction(()=>!__dateQA.get().busy);assert.equal(attempt.status,'in_progress');assert.equal(calls.filter(c=>c.method==='POST'&&c.path!=='/v1/attempts/current/batch').length,1);}
  assert.equal(assignment.serviceDate,'2026-10-08');assert.equal(assignment.planningDate,'2026-11-07');
- assert(await page.evaluate(([a,t])=>__dateQA.readOnly({...a,planningDate:'2026-11-05'},t),[assignment,attempt]));
+ assert.equal(await page.evaluate(([a,t])=>__dateQA.readOnly({...a,planningDate:'2026-11-05'},t),[assignment,attempt]),false,'unfinished current work remains actionable today');
  assert(await page.evaluate(([a,t])=>__dateQA.readOnly(a,{...t,status:'approved'}),[assignment,attempt]));
+ if(!before){
+  now='2026-11-08';await page.clock.setFixedTime(new Date(now+'T11:00:00+09:00'));await setup('maid');
+  await page.evaluate(()=>__dateQA.notify());
+  assert.equal(await page.evaluate(()=>__dateQA.get().date),now,'a carried-over ordinary cleaning notification opens today');
+  await task().getByText('청소 진행 중',{exact:true}).waitFor();
+ }
  for(const width of [360,390,768,1440]){await page.setViewportSize({width,height:950});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);}
  const toggle=task().getByRole('button',{name:/117호/});await toggle.focus();await page.keyboard.press('Enter');assert.equal(await toggle.getAttribute('aria-expanded'),'false');await page.keyboard.press('Enter');assert.equal(await toggle.getAttribute('aria-expanded'),'true');await page.waitForFunction(()=>document.activeElement?.dataset.action==='cleaning-maid-room-toggle');
  assert.deepEqual(errors,[]);assert.deepEqual(warnings,[]);console.log(before?'Baseline date defects reproduced.':'PASS: distinct checkout/planned day, November 6→7 KST from US timezone, notification planned-day navigation, maid start, immutable original dates, historical read-only, 4 widths, keyboard/focus, console.');

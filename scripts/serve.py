@@ -149,6 +149,8 @@ def load_runtime_config() -> dict[str, object]:
                     ("photoUploadSnapshot", "RMS_PHOTO_UPLOAD_SNAPSHOT", "true"),
                     ("assignmentPlanningDate", "RMS_ASSIGNMENT_PLANNING_DATE", "true"),
                     ("roomPinExport", "RMS_ROOM_PIN_EXPORT", "true"),
+                    ("cleaningPerformerCorrections", "RMS_CLEANING_PERFORMER_CORRECTIONS", "false"),
+                    ("manualPayrollAdditions", "RMS_MANUAL_PAYROLL_ADDITIONS", "false"),
                     ("manualPenalties", "RMS_MANUAL_PENALTIES", "false"),
                     ("roomPinTransfer", "RMS_ROOM_PIN_TRANSFER", "false"),
                     ("supplementalMemoOnly", "RMS_SUPPLEMENTAL_MEMO_ONLY", "true"),
