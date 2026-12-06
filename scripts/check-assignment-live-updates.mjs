@@ -89,8 +89,8 @@ async function pageFor(n,role='maid',supported=true){
   if(supported)await p.waitForFunction(()=>window.__sockets[0]?.topic&&liveQA.get().amount>0,null,{timeout:5000});
   return result;
 }
-async function signal(page,idNum=93){
-  await page.evaluate(eventId=>{const socket=window.__sockets.at(-1);socket.onmessage?.({data:JSON.stringify({topic:socket.topic,event:'broadcast',payload:{event:'changed',payload:{version:1,eventId,changed:['assignments']}}})});},id(idNum));
+async function signal(page,idNum=93,changed=['assignments']){
+  await page.evaluate(([eventId,changed])=>{const socket=window.__sockets.at(-1);socket.onmessage?.({data:JSON.stringify({topic:socket.topic,event:'broadcast',payload:{event:'changed',payload:{version:1,eventId,changed}}})});},[id(idNum),changed]);
 }
 try{
   const a=await pageFor(1),b=await pageFor(2),admin=await pageFor(3,'admin');
@@ -102,6 +102,11 @@ try{
   assert.equal(join.join.payload.config.private,true);assert.equal(join.join.payload.access_token,token(1));
   await a.p.evaluate(value=>liveQA.renew(value),token(1)+'refreshed');
   assert.equal(await a.p.evaluate(()=>__sockets[0].sent.at(-1).event),'access_token');
+  const initialReads=fixtures(1).queries;
+  fixtures(1).notices.push(notice(80));await signal(a.p,94,['notifications']);
+  await a.p.waitForFunction(()=>liveQA.get().amount===2);
+  assert.equal(fixtures(1).queries,initialReads,'notification-only signal must skip assignments');
+  fixtures(1).notices.pop();
   const aRow=row(12,1),other=row(13,2);
   fixtures(1).rows=[aRow];fixtures(3).rows=[aRow];
   fixtures(1).notices.push(notice(82));await Promise.all([signal(a.p),signal(admin.p)]);
