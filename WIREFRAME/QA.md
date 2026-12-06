@@ -3469,3 +3469,9 @@ Browser 플러그인이 제공되지 않아 번들 Playwright Chromium으로 검
 ### 2026-12-05 관리자 PIN 복구 (#220)
 
 `RMS_QA_SCOPE=pin-recovery node scripts/check-cleaning-workflow.mjs`에서 4개 화면 폭, 선행 0 보존, 불일치 유지, 버전 변경 뒤 입력 폐기, 429 대기, 응답 유실 뒤 같은 키 재시도, 생성 PIN의 명시적 현장 확인 체크와 재조회를 합성 자료로 검증했다. 실제 PIN·도어락은 사용하지 않았다. 화면은 `WIREFRAME/QA/screenshots/pin-recovery-390.png`에 있다.
+
+## 2026-12-06 검수 결정별 컴플레인 기록과 변경 알림
+
+- Chromium 158에서 신청 날짜별 첫 페이지 1회, 추가 조회 버튼으로만 커서 요청 1회, 주급 조회 0회를 확인했다. 같은 호실의 반려 원청소·승인 재청소, 수익 없는 사건 접수·검토·판정, 날짜 응답 역전, 오류 재시도와 360/390/768/1440px 레이아웃을 합성 데이터로 검증했다.
+- 알림만 변경된 신호의 배정 조회 0회, 배정 변경·접속 복구와 여러 탭 알림음 중복 방지 회귀를 확인했다. 운영 사건 및 실제 휴대폰 알림은 생성하지 않았다.
+- 화면 기록은 `WIREFRAME/QA/screenshots/complaint-date-results-390.png`에 있다.
