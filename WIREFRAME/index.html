@@ -3172,9 +3172,29 @@
         do{if(!isCurrent())throw new ApiRequestError('read changed',{status:409,code:'STALE_VERSION'});const url=new URL(path,location.origin);if(cursor)url.searchParams.set('cursor',cursor);const {data}=await apiRequest(url.pathname+url.search);if(!isCurrent())throw new ApiRequestError('read changed',{status:409,code:'STALE_VERSION'});if(!Array.isArray(data?.[key]))throw new ApiRequestError('invalid list',{status:502,code:'INVALID_RESPONSE'});items.push(...data[key]);last=data;cursor=data.nextCursor||null;if(cursor&&(seen.has(cursor)||seen.size>=100))throw new ApiRequestError('invalid cursor',{status:502,code:'INVALID_RESPONSE'});if(cursor)seen.add(cursor);}while(cursor);
         return {...last,[key]:items};
       }
+      async function loadRoomReportPage(roomId,record,{more=false}={}){
+        if(!liveRoleAllowed('admin')||!record||record.reportBusy||(more&&!record.reportCursor))return;
+        const generation=LIVE_RUNTIME.authGeneration,sequence=liveRoomDetailSequence,cursor=more?record.reportCursor:null;
+        const current=()=>generation===LIVE_RUNTIME.authGeneration&&state.remote.roomRecords.get(roomId)===record&&sequence===liveRoomDetailSequence;
+        const paint=()=>{if(current())for(const el of document.querySelectorAll('[data-room-reports="'+CSS.escape(roomId)+'"]'))el.outerHTML=renderLiveRegisteredReports({id:roomId},record);};
+        record.reportBusy=true;record.reportsError=null;paint();
+        try{
+          const query=new URLSearchParams({limit:'10'});if(cursor)query.set('cursor',cursor);
+          const {data}=await apiRequest('/v1/rooms/'+encodeURIComponent(roomId)+'/reports?'+query);
+          if(!current())return;
+          if(data?.roomId!==roomId||!Array.isArray(data.items)||data.items.length>10||data.items.some(r=>!r.id||!Array.isArray(r.evidence))||
+            (data.nextCursor!=null&&(typeof data.nextCursor!=='string'||!data.nextCursor||data.nextCursor===cursor||record.reportCursors.has(data.nextCursor))))
+            throw new ApiRequestError('invalid report page',{status:502,code:'INVALID_RESPONSE'});
+          const reports=new Map((more?record.reports:[]).map(row=>[row.id,row]));
+          for(const row of data.items)reports.set(row.id,row);
+          if(cursor)record.reportCursors.add(cursor);
+          record.reports=[...reports.values()];record.reportCursor=data.nextCursor||null;
+        }catch(error){if(current())record.reportsError=error;}
+        finally{record.reportBusy=false;paint();}
+      }
       async function loadLiveRoomRecords(roomId){
-        if(!liveRoleAllowed('admin'))return null;const generation=LIVE_RUNTIME.authGeneration,record={status:'loading',events:[],blocks:[],issues:[],error:null};state.remote.roomRecords.set(roomId,record);
-        try{const [events,blocks,issues,reports]=await Promise.all([apiRequest(`/v1/rooms/${encodeURIComponent(roomId)}/events?limit=50`),livePageItems(`/v1/rooms/${encodeURIComponent(roomId)}/operation-blocks?status=actionable`),livePageItems(`/v1/rooms/${encodeURIComponent(roomId)}/issues?status=open`),livePageItems(`/v1/rooms/${encodeURIComponent(roomId)}/reports?limit=10`).then(data=>{if(data.roomId!==roomId||!Array.isArray(data.items)||data.items.some(item=>!Array.isArray(item.evidence)))throw new ApiRequestError('report room mismatch',{status:502,code:'INVALID_RESPONSE'});return data;}).catch(error=>({error,items:[]}))]);if(generation!==LIVE_RUNTIME.authGeneration||state.remote.roomRecords.get(roomId)!==record)return null;if(events.data?.roomId!==roomId||blocks.roomId!==roomId||issues.roomId!==roomId||!Array.isArray(events.data.items))throw new ApiRequestError('room mismatch',{status:502,code:'INVALID_RESPONSE'});Object.assign(record,{status:'ready',events:events.data.items,blocks:blocks.items,issues:issues.items,reports:reports.items,reportsError:reports.error,blockVersion:blocks.roomStateVersion,issueVersion:issues.roomStateVersion,lastSuccessAt:new Date().toISOString()});for(const [id,item]of state.remote.roomOperations)if(item.roomId===roomId&&['block','issue'].includes(item.kind))state.remote.roomOperations.delete(id);for(const [kind,items,version]of [['block',record.blocks,record.blockVersion],['issue',record.issues,record.issueVersion]])for(const item of items)state.remote.roomOperations.set(item.id,{...item,kind,roomId,roomStateVersion:version});return record;}
+        if(!liveRoleAllowed('admin'))return null;const generation=LIVE_RUNTIME.authGeneration,record={status:'loading',events:[],blocks:[],issues:[],reports:[],reportCursor:null,reportCursors:new Set(),error:null};state.remote.roomRecords.set(roomId,record);
+        try{const [events,blocks,issues]=await Promise.all([apiRequest(`/v1/rooms/${encodeURIComponent(roomId)}/events?limit=50`),livePageItems(`/v1/rooms/${encodeURIComponent(roomId)}/operation-blocks?status=actionable`),livePageItems(`/v1/rooms/${encodeURIComponent(roomId)}/issues?status=open`),loadRoomReportPage(roomId,record)]);if(generation!==LIVE_RUNTIME.authGeneration||state.remote.roomRecords.get(roomId)!==record)return null;if(events.data?.roomId!==roomId||blocks.roomId!==roomId||issues.roomId!==roomId||!Array.isArray(events.data.items))throw new ApiRequestError('room mismatch',{status:502,code:'INVALID_RESPONSE'});Object.assign(record,{status:'ready',events:events.data.items,blocks:blocks.items,issues:issues.items,blockVersion:blocks.roomStateVersion,issueVersion:issues.roomStateVersion,lastSuccessAt:new Date().toISOString()});for(const [id,item]of state.remote.roomOperations)if(item.roomId===roomId&&['block','issue'].includes(item.kind))state.remote.roomOperations.delete(id);for(const [kind,items,version]of [['block',record.blocks,record.blockVersion],['issue',record.issues,record.issueVersion]])for(const item of items)state.remote.roomOperations.set(item.id,{...item,kind,roomId,roomStateVersion:version});return record;}
         catch(error){if(generation===LIVE_RUNTIME.authGeneration)Object.assign(record,{status:'error',error});return null;}
       }
       function renderLiveRoomIssues(room){
@@ -3186,8 +3206,10 @@
         try{const {data}=await apiRequest('/v1/room-pin-sheet-sync/status');if(generation!==LIVE_RUNTIME.authGeneration)return null;if(!Number.isInteger(data?.sync?.version))throw new ApiRequestError('sync missing',{status:502,code:'INVALID_RESPONSE'});Object.assign(slice,{status:'ready',data:data.sync,lastSuccessAt:new Date().toISOString()});return data.sync;}catch(error){if(generation===LIVE_RUNTIME.authGeneration)Object.assign(slice,{status:'error',error});return null;}
       }
       function renderLiveRegisteredReports(room,record){
-        if(!record)return '';if(record.reportsError)return cleaningErrorMarkup(record.reportsError);
-        return (record.reports||[]).length?'<h4>메이드 신고</h4><div class="rail-list">'+record.reports.map(report=>'<div class="rail-row"><div class="post-issue-record"><strong>'+(report.kind==='bomb_room'?'폭탄방':'특이사항')+' · '+esc(report.memo)+'</strong><span>'+esc(liveKstDateTimeLabel(report.reportedAt))+' · '+esc(({open:'미해결',resolved:'해결',reported:'제출 전',pending:'검수 대기',approved:'인정',rejected:'불인정'})[report.status])+'</span><div class="job-actions">'+report.evidence.map((photo,index)=>button(photo.readState==='available'?'사진 '+(index+1) :photo.readState==='unavailable'?'사진 조회 불가':'사진 보관 만료','live-registered-photo','outline',`data-room="${esc(room.id)}" data-id="${esc(photo.photoId)}" ${photo.readState==='available'?'':'disabled'}`)).join('')+'</div></div></div>').join('')+'</div>':'';
+        if(!record)return '';
+        const rows=(record.reports||[]).length?'<h4>메이드 신고</h4><div class="rail-list">'+record.reports.map(report=>'<div class="rail-row"><div class="post-issue-record"><strong>'+(report.kind==='bomb_room'?'폭탄방':'특이사항')+' · '+esc(report.memo)+'</strong><span>'+esc(liveKstDateTimeLabel(report.reportedAt))+' · '+esc(({open:'미해결',resolved:'해결',reported:'제출 전',pending:'검수 대기',approved:'인정',rejected:'불인정'})[report.status])+'</span><div class="job-actions">'+report.evidence.map((photo,index)=>button(photo.readState==='available'?'사진 '+(index+1) :photo.readState==='unavailable'?'사진 조회 불가':'사진 보관 만료','live-registered-photo','outline',`data-room="${esc(room.id)}" data-id="${esc(photo.photoId)}" ${photo.readState==='available'?'':'disabled'}`)).join('')+'</div></div></div>').join('')+'</div>':'';
+        const controls=record.reportsError||record.reportCursor?button(record.reportsError?'신고 다시 조회':'더 보기','live-room-report-page','outline',`data-id="${esc(room.id)}" ${record.reportBusy?'disabled':''}`):'';
+        return '<div data-room-reports="'+esc(room.id)+'">'+rows+(record.reportsError?cleaningErrorMarkup(record.reportsError):'')+controls+'</div>';
       }
       async function openLiveRegisteredPhoto(roomId,photoId,trigger){
         if(!liveRoleAllowed('admin')||!state.remote.roomRecords.get(roomId)?.reports?.some(report=>report.evidence.some(photo=>photo.photoId===photoId&&photo.readState==='available')))return;
@@ -4545,6 +4567,7 @@
       let liveRoomMovePreview = null;
       let livePinChangeContext = null,livePinRecovery=null;
       let livePinTransfer = null,livePinExportBusy=false;
+      let liveRoomDetailSequence=0;
       let liveRoomDetail = null;
       let liveRoomDetailReturnY = 0;
       const completedModalSessions = [];
@@ -10454,15 +10477,15 @@
       }
       async function openLiveRoomDetailPage(roomId){
         if(state.remote.auth.user?.role!=='admin')return;
-        const cached=liveRoomById(roomId),generation=LIVE_RUNTIME.authGeneration,navigation=liveHistoryRestoreSequence;liveRoomDetailReturnY=window.scrollY;clearLivePinReveal();cleaningState().serviceDate=liveKstIsoDate();cleaningState().status='loading';
+        const sequence=++liveRoomDetailSequence,cached=liveRoomById(roomId),generation=LIVE_RUNTIME.authGeneration,navigation=liveHistoryRestoreSequence;liveRoomDetailReturnY=window.scrollY;clearLivePinReveal();cleaningState().serviceDate=liveKstIsoDate();cleaningState().status='loading';
         if(cached){liveRoomDetail=cached;if(!renderLiveSurface())render();requestAnimationFrame(()=>{window.scrollTo(0,0);document.getElementById('main-content')?.focus({preventScroll:true});});}
         try{
           const [{data}]=await Promise.all([coalesceLiveLoad('room-detail:'+roomId,()=>apiRequest('/v1/rooms/'+encodeURIComponent(roomId))),coalesceLiveLoad('room-reservations:'+roomId,()=>loadLiveRoomReservations(roomId)),loadLiveRoomRecords(roomId),loadLiveCleaning({quiet:true,focusRoomId:roomId})]);
-          if(generation!==LIVE_RUNTIME.authGeneration||navigation!==liveHistoryRestoreSequence)return;
+          if(sequence!==liveRoomDetailSequence||generation!==LIVE_RUNTIME.authGeneration||navigation!==liveHistoryRestoreSequence)return;
           const room=data?.room;if(!room)throw new ApiRequestError('room missing',{status:502,code:'INVALID_RESPONSE'});
           const index=state.remote.rooms.items.findIndex(item=>item.id===room.id);if(index>=0)state.remote.rooms.items.splice(index,1,room);
           liveRoomDetail=room;if(!renderLiveSurface())render();if(!cached)requestAnimationFrame(()=>{window.scrollTo(0,0);document.getElementById('main-content')?.focus({preventScroll:true});});
-        }catch(error){if(generation!==LIVE_RUNTIME.authGeneration||navigation!==liveHistoryRestoreSequence)return;if(!cached)liveRoomDetail=null;toast(apiErrorCopy(error,'객실 상세를 불러오지 못했습니다.')+(error?.requestId?' · 문의 번호 '+error.requestId:''),'error');}
+        }catch(error){if(sequence!==liveRoomDetailSequence||generation!==LIVE_RUNTIME.authGeneration||navigation!==liveHistoryRestoreSequence)return;if(!cached)liveRoomDetail=null;toast(apiErrorCopy(error,'객실 상세를 불러오지 못했습니다.')+(error?.requestId?' · 문의 번호 '+error.requestId:''),'error');}
       }
       const READY_RECOVERY_REQUEST = Object.freeze({targetStatus:'READY', reasonCode:'ADMIN_ROOM_READY_CORRECTION'});
       function recoveryRoomSearchKey(value){
@@ -13628,7 +13651,7 @@
       for(const action of ['catalog-import-template','catalog-import-preview','catalog-import-apply'])rebuiltActions.add(action);
       rebuiltActions.add('live-photo-retry');rebuiltActions.add('live-photo-discard');rebuiltActions.add('live-offline-sync');
       ['cleaning-save-notify','cleaning-preview-clear','cleaning-add-review','cleaning-add-room'].forEach(action=>rebuiltActions.add(action));
-      ['room-correction-open','room-correction-review','room-correction-save'].forEach(action=>rebuiltActions.add(action));
+      ['live-room-report-page','room-correction-open','room-correction-review','room-correction-save'].forEach(action=>rebuiltActions.add(action));
       ['limited-detail','limited-complete','limited-list','limited-logout'].forEach(action=>rebuiltActions.add(action));
       ['live-post-recovery','live-post-status','live-post-handover','live-post-reset','live-post-refresh','live-post-new','live-post-remove','live-post-save','live-post-candle','live-post-candle-save','live-post-photo','live-post-close'].forEach(action=>rebuiltActions.add(action));
 
@@ -13643,6 +13666,11 @@
           if(a==='limited-logout'){void logoutLiveSession();return;}
           if(a==='limited-list')void readLimitedWork();
           if(a==='limited-detail'||a==='limited-complete')void readLimitedWork(id,{complete:a==='limited-complete'});
+          return;
+        }
+        if(a==='live-room-report-page'){
+          const record=state.remote.roomRecords.get(id);
+          if(el.closest('[data-room-reports]')?.dataset.roomReports===id)void loadRoomReportPage(id,record,{more:!!record?.reportCursor});
           return;
         }
         if(a==='room-correction-open'){void openRoomCorrection(id,el.dataset.kind,el);return;}
