@@ -18,7 +18,7 @@ const slots=assignments.map((a,i)=>({slotId:id(50+i),slotKey:'cleaning-proof',re
 const payload=i=>({attemptId:attempts[i].attemptId,assignmentId:assignments[i].assignmentId,assignmentRevision:1,slots:[slots[i]]});
 const submission={id:id(60),attemptId:attempts[2].attemptId,assignmentId:assignments[2].assignmentId,version:1,current:true,status:'submitted',candleCount:3,submittedAt:date+'T03:00:00Z'};
 const boot=`window.__lazyQA={setup:()=>{LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';LIVE_RUNTIME.authGeneration++;LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_qa_fixture_not_a_real_key_1234567890',featureFlags:{optionalCleaningWorkflow:true,photoUploadSnapshot:true}});state.remote=initialRemoteState();state.role='maid';state.liveView='my';state.remote.auth={...state.remote.auth,status:'authenticated',user:{profileId:'${id(1)}',role:'maid',displayName:'QA 메이드'},session:{accessToken:'qa-fixture',expiresAt:Date.now()+3600000}};for(const key of ['rooms','notifications','complaints','availability','cleaningHistory'])Object.assign(state.remote[key],{status:'ready',lastSuccessAt:new Date().toISOString()});syncAuthState(state);window.__lazyDone=false;void loadLiveCleaning().then(()=>{window.__lazyDone=true;});},get:()=>({done:window.__lazyDone,busy:cleaningState().busy,status:cleaningState().status,reads:[...(cleaningState().maidReads||new Map())].map(([id,r])=>({id,summary:r.summaryStatus,detail:r.detailStatus,post:!!r.postPromise})),photoUrls:LIVE_CLEANING_ACTIVE_PHOTO_URLS.size,photoLoading:LIVE_CLEANING_ACTIVE_PHOTO_LOADING.size}),reload:()=>loadLiveCleaning({quiet:true}),viewReload:()=>{window.__viewDone=false;void loadLiveViewData('my',{force:true}).then(()=>{window.__viewDone=true;});},expire:id=>{const r=cleaningState().maidReads.get(id);r.summaryAt=0;r.detailAt=0;},defaults:()=>({sections:state.todaySections,pay:state.maidPayOpenWeek,week:!!state.weekAvailabilityOpen,assignment:!!state.assignmentAvailabilityOpen}),invalidate:()=>{LIVE_RUNTIME.authGeneration++;state.remote=initialRemoteState();clearActiveCleaningPhotoUrls();},render:()=>render(),demo:(role,view)=>{LIVE_RUNTIME.mode='demo';writeAuthSession(authAccounts().find(a=>a.role===role));state=makeScenario(0);state.role=role;state.adminView=view;state.maidView=view;render();}};`;
-const browser=await chromium.launch({headless:true});
+const browser=await chromium.launch({headless:true,executablePath:process.env.RMS_QA_BROWSER_EXECUTABLE});
 const navigationHook='window.__lazyQA.navigation=()=>({restoring:restoringHistory,date:cleaningState().serviceDate});';
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const until=async test=>{for(let n=0;n<300&&!test();n++)await pause(10);assert(test(),'fixture signal timeout');};
@@ -37,7 +37,7 @@ async function fixture(html,{delays=false}={}){
     const req=route.request(),url=new URL(req.url()),method=req.method();
     if(url.origin===origin){if(url.pathname==='/index.html')return route.fulfill({contentType:'text/html',body:html.replace('\n      void bootApplication();',boot+navigationHook)});return route.continue();}
     if(!req.url().startsWith(api+'/')){unexpected.push(url.origin);return route.abort();}
-    const path=url.pathname.replace('/functions/v1/api','');calls.push({path,method,assignment:url.searchParams.get('assignmentId'),at:Date.now()});
+    const path=url.pathname.replace('/functions/v1/api','');calls.push({path,method,assignment:url.searchParams.get('assignmentId'),ids:path==='/v1/attempts/current/batch'?req.postDataJSON().assignmentIds:null,at:Date.now()});
     if(mobile)await pause(250);
     if(delays)await pause(path==='/v1/assignments'?100:path.includes('/attempts/current')?200:path.includes('/supplemental-room-issues')||path==='/v1/rooms/candles'?200:100);
     if(path==='/v1/assignments'){
@@ -45,11 +45,24 @@ async function fixture(html,{delays=false}={}){
       return json(route,{assignments:[date,gate.historyDate].includes(url.searchParams.get('serviceDate'))?assignments:[]});
     }
     if(path==='/v1/assignment-change-requests')return json(route,{requests:[],nextCursor:null});
+    if(path==='/v1/notifications/unread-count')return json(route,{unreadCount:0});
     if(path==='/v1/notifications')return json(route,{notifications:[],nextCursor:null});
     if(path==='/v1/complaints')return json(route,{complaints:[],nextCursor:null});
     if(path==='/v1/cleaning-history')return json(route,{date:gate.historyDate,fromDate:gate.historyDate,toDate:gate.historyDate,items:[{submissionId:submission.id,attemptId:attempts[0].attemptId,roomId:assignments[0].roomId,roomNumber:'117',roomTypeName:'QA 객실',performerDisplayName:'QA 메이드',cleaningKind:'checkout',fieldCompletedAt:gate.historyDate+'T03:00:00Z',originalServiceDate:gate.historyDate,serviceDate:gate.historyDate,submittedAt:gate.historyDate+'T03:05:00Z',decidedAt:gate.historyDate+'T04:00:00Z',baseFeeSnapshot:16000,earningTotalAmount:16000,inspectionStatus:'approved',photoCount:0,mediaAvailability:'purged'}],nextCursor:null});
     if(gate.rejectedSubmission&&path==='/v1/cleaning-history/'+gate.rejectedSubmission.id)return json(route,{submission:{...gate.rejectedSubmission,photos:[]}});
     if(path==='/v1/cleaning-history/'+submission.id)return json(route,{submission:{...submission,status:'approved',photos:[],reviewContext:{},fieldCompletedAt:gate.historyDate+'T03:00:00Z'}});
+    if(path==='/v1/attempts/current/batch'){
+      const ids=req.postDataJSON().assignmentIds;
+      if(gate.failSummary&&ids.includes(assignments[2].assignmentId))return json(route,{error:{code:'ATTEMPT_SUMMARY_QUERY_FAILED'}},gate.failSummary);
+      if(gate.summary===true||ids.includes(gate.summary)){gate.summary=false;await new Promise(resolve=>{gate.releaseSummary=resolve;});}
+      return json(route,{items:ids.flatMap(id=>{
+        const row=assignments.find(a=>a.assignmentId===id);
+        if(!row)return [];
+        const raw=attempts.find(a=>a.assignmentId===id);
+        const attempt=raw?{attemptId:raw.attemptId,status:raw.status,executionVersion:raw.executionVersion,startedAt:raw.startedAt,fieldCompletedAt:raw.fieldCompletedAt}:null;
+        return [{assignmentId:id,assignmentRevision:row.revision,attempt}];
+      })});
+    }
     if(path==='/v1/attempts/current'){
       if(gate.failSummary&&url.searchParams.get('assignmentId')===assignments[2].assignmentId)return json(route,{error:{code:gate.failSummary===403?'CAPABILITY_ACCESS_REQUIRED':'UPSTREAM_UNAVAILABLE'},requestId:'qa-room-only'},gate.failSummary);
       if(gate.summary===true||gate.summary===url.searchParams.get('assignmentId')){gate.summary=false;await new Promise(resolve=>{gate.releaseSummary=resolve;});}
@@ -216,8 +229,8 @@ try{
   assert.equal(await toggle(page,0).getAttribute('aria-expanded'),'false');assert.equal((await page.evaluate(()=>__lazyQA.get())).status,'ready');
   await card(page,1).locator('[data-action="cleaning-maid-detail-retry"]').click();await waitDetail(page,1);
   const beforeCommand=calls.length;await card(page,1).locator('[data-action="cleaning-start"]').click();await page.waitForFunction(()=>!__lazyQA.get().busy);
-  const commandReads=calls.slice(beforeCommand).filter(c=>c.method==='GET'&&!c.path.startsWith('/v1/photos/'));
-  assert.equal(commandReads.length,3);assert(commandReads.every(c=>c.assignment===assignments[1].assignmentId||c.path.includes(attempts[1].attemptId)));
+  const commandReads=calls.slice(beforeCommand).filter(c=>(c.method==='GET'||c.path==='/v1/attempts/current/batch')&&!c.path.startsWith('/v1/photos/'));
+  assert.equal(commandReads.length,3);assert(commandReads.every(c=>c.ids?.length===1&&c.ids[0]===assignments[1].assignmentId||c.path.includes(attempts[1].attemptId)));
   console.log('[ok] room-scoped error/retry and mutation refresh; no assignment or other-room reload');
   gate.detail=2;await toggle(page,2).click();await until(()=>!!gate.release);await toggle(page,2).click();gate.release();gate.release=null;await waitDetail(page,2);
   assert.equal(calls.filter(c=>c.path.endsWith('/supplemental-room-issues')).length,0);

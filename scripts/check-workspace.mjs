@@ -2576,7 +2576,9 @@ for(const contract of ['occupied','roomWorkflow','allocationBlocked','allocation
 for(const forbidden of ['primaryDisplayStatus','displayStatusOverride']){
   if(livePrimarySource.includes(forbidden))throw new Error(`Cosmetic display override must not classify operational axes: ${forbidden}`);
 }
-if(html.includes('room-correction-display')||html.includes("/display-status"))throw new Error('Cosmetic room state override UI remains.');
+for(const token of ['correctedRoomCardLabel(room,primary)',"'display-status-overrides'","'occupancy-corrections'"]){
+  if(!html.includes(token))throw new Error('Room correction controls missing: '+token);
+}
 for(const contract of ['function roomWorkflowFromRecords','function fetchLiveRoomProjection',"plan.remainingUnassignedTargets","'검수 대기'","'업로드 대기'","'퇴실 대기'","'재청소'",'function refreshLiveRoomState']){
   if(!html.includes(contract))throw new Error(`Independent cleaning workflow contract missing: ${contract}`);
 }
