@@ -4273,12 +4273,75 @@
       function endLiveSession({error=null}={}){
         LIVE_RUNTIME.authGeneration+=1;clearTimeout(LIVE_RUNTIME.refreshTimer);LIVE_RUNTIME.refreshTimer=null;clearStoredLiveSession();clearAuthSession();clearLiveAuthSurface();state.remote=initialRemoteState();state.remote.auth.status='unauthenticated';state.remote.auth.error=error;state.remote.auth.remember=liveAllowsPersistentSession();state.loggedIn=false;state.authSession=null;
       }
+      function enterLimitedSession(error){
+        const old=state.remote.auth,session=old.session;
+        if(error.code!=='ACCOUNT_INACTIVE'||!session?.accessToken||(session.user&&session.user.role!=='maid'))return false;
+        LIVE_RUNTIME.authGeneration++;clearTimeout(LIVE_RUNTIME.refreshTimer);clearLiveAuthSurface();
+        state.remote=initialRemoteState();
+        state.remote.auth={...state.remote.auth,status:'limited',session,remember:old.remember};
+        state.remote.limited={items:[],detail:null,error:null,busy:false,revision:0,retry:null};
+        state.loggedIn=false;state.authSession=null;state.role='maid';
+        void readLimitedWork();return true;
+      }
+      async function readLimitedWork(id=null,{complete=false}={}){
+        const slice=state.remote.limited,session=state.remote.auth.session;
+        if(state.remote.auth.status!=='limited'||!slice||slice.busy)return;
+        const row=slice.items.find(item=>item.attemptId===id),detail=slice.detail;
+        if(id&&!row)return;
+        if(complete&&!limitedCanComplete(row,detail))return;
+        const generation=LIVE_RUNTIME.authGeneration,current=()=>slice===state.remote.limited&&generation===LIVE_RUNTIME.authGeneration;
+        const path='/v1/limited/attempts'+(id?'/'+encodeURIComponent(id):'');
+        slice.busy=true;slice.error=null;
+        if(!complete)slice.detail=null;
+        render();
+        try{
+          if(session.expiresAt<=Date.now())throw new ApiRequestError('expired',{status:401,code:'SESSION_REVOKED'});
+          const options={auth:false,retryAuth:false,requestHeaders:{Authorization:'Bearer '+session.accessToken},canSend:current};
+          if(complete){
+            const attempt=detail.attempt,body={expectedAssignmentId:attempt.assignmentId,expectedAssignmentRevision:attempt.assignmentRevision,expectedExecutionVersion:attempt.executionVersion};
+            const signature=JSON.stringify([id,body]);
+            if(slice.retry?.signature!==signature)slice.retry={signature,key:crypto.randomUUID()};
+            await apiRequest(path+'/complete-field-work',{...options,method:'POST',body,idempotencyKey:slice.retry.key});
+            if(!current())return;slice.retry=null;slice.detail=null;slice.busy=false;await readLimitedWork();return;
+          }
+          const {data}=await apiRequest(path+(row?'?assignmentRevision='+row.assignmentRevision:''),options);
+          if(!current())return;
+          if(row){
+            if(data?.attempt?.attemptId!==id||data.attempt.assignmentId!==row.assignmentId||data.attempt.assignmentRevision!==row.assignmentRevision||!data.capability||data.capability.attemptId!==id||data.capability.assignmentId!==row.assignmentId||data.capability.assignmentRevision!==row.assignmentRevision||data.capability.revokedAt||Date.parse(data.capability.expiresAt)<=Date.now())
+              throw new ApiRequestError('capability changed',{status:409,code:'CAPABILITY_ACCESS_REQUIRED'});
+            slice.detail=data;
+          }else{
+            if(!Array.isArray(data?.items))throw new ApiRequestError('invalid discovery',{status:502,code:'INVALID_RESPONSE'});
+            slice.items=data.items.filter(item=>PUSH_NOTICE_UUID.test(item.attemptId)&&Number.isSafeInteger(item.assignmentRevision)&&Array.isArray(item.allowedActions)&&Date.parse(item.expiresAt)>Date.now());
+          }
+        }catch(error){
+          if(!current())return;
+          if(error.status===401||(!id&&error.status===403)){endLiveSession({error});render();return;}
+          if(id&&[403,404,409].includes(error.status)){slice.detail=null;slice.retry=null;slice.busy=false;await readLimitedWork();return;}
+          slice.error=error;
+        }finally{if(current()){slice.busy=false;render();}}
+      }
+      function limitedCanComplete(row,detail){
+        return row?.allowedActions.includes('complete_field_work')&&detail?.attempt.status==='in_progress'&&
+          detail.capability?.allowedActions?.includes('complete_field_work')&&Date.parse(detail.capability.expiresAt)>Date.now()&&Date.parse(row.expiresAt)>Date.now();
+      }
+      function renderLimitedWork(){
+        const slice=state.remote.limited,detail=slice.detail,items=slice.items,disabled=slice.busy?'disabled':'';
+        const row=items.find(item=>item.attemptId===detail?.attempt?.attemptId);
+        const content=row?statusBadge(CLEANING_STATUS_LABELS[detail.attempt.status]||'상태 확인')+
+          (detail.attempt.instructionMemo?'<p>'+esc(detail.attempt.instructionMemo)+'</p>':'')+
+          (limitedCanComplete(row,detail)?button('현장 완료','limited-complete','primary','data-id="'+esc(row.attemptId)+'" '+disabled):''):
+          items.map((item,index)=>button('업무 '+(index+1)+' · '+(CLEANING_STATUS_LABELS[item.status]||'상태 확인'),'limited-detail','outline','data-id="'+esc(item.attemptId)+'" '+disabled)).join('');
+        return '<main id="main-content" tabindex="-1" class="detail-stack"><section class="card card-pad"><h1>제한된 내 업무</h1>'+
+          (slice.error?cleaningErrorMarkup(slice.error):'')+(content||'<p role="status">'+(slice.busy?'업무 확인 중':slice.error?'업무를 확인하지 못했습니다.':'현재 허용된 업무가 없습니다.')+'</p>')+
+          '<div class="job-actions">'+button(row?'목록으로':'다시 확인','limited-list','outline',disabled)+button('로그아웃','limited-logout','ghost')+'</div></section></main>';
+      }
       async function restoreLiveSession(){
         const generation=++LIVE_RUNTIME.authGeneration,stored=readStoredLiveSession();state.remote.auth={...state.remote.auth,status:'booting',error:null,session:stored?.session||null,remember:stored?.remember??(LIVE_RUNTIME.config.sessionPersistence==='local')};render();
         if(!stored){state.remote.auth.status='unauthenticated';render();return;}
         try{
           state.remote.auth.session=stored.session;await ensureLiveAccessToken();const {data}=await apiRequest('/v1/auth/me');if(generation!==LIVE_RUNTIME.authGeneration)return;const actor=establishLiveActor(data?.user,state.remote.auth.session,stored.remember);render();if(!actor.mustChangePassword)await loadLiveRoleData();
-        }catch(error){if(generation!==LIVE_RUNTIME.authGeneration)return;if([400,401,403].includes(error?.status)||['SESSION_REVOKED','INVALID_ACCESS_TOKEN','ACCOUNT_INACTIVE'].includes(error?.code)){endLiveSession({error});}else state.remote.auth={...state.remote.auth,status:'error',error};render();}
+        }catch(error){if(generation!==LIVE_RUNTIME.authGeneration)return;if(enterLimitedSession(error))return;if([400,401,403].includes(error?.status)||['SESSION_REVOKED','INVALID_ACCESS_TOKEN','ACCOUNT_INACTIVE'].includes(error?.code)){endLiveSession({error});}else state.remote.auth={...state.remote.auth,status:'error',error};render();}
       }
       async function loginWithApi(loginId,password,remember){
         remember=liveAllowsPersistentSession()&&!!remember;
@@ -4293,7 +4356,7 @@
         if(!liveMode()||state.remote.auth.status!=='authenticated')return;
         const generation=LIVE_RUNTIME.authGeneration;
         try{await ensureLiveAccessToken();const {data}=await apiRequest('/v1/auth/me');if(generation!==LIVE_RUNTIME.authGeneration)return;const actor=safeLiveActor(data?.user);if(!actor)throw new ApiRequestError('actor invalid',{status:502,code:'INVALID_RESPONSE'});const previousActor=state.remote.auth.user;state.remote.auth.user=actor;state.remote.auth.session={...state.remote.auth.session,user:actor};persistLiveSession(state.remote.auth.session,state.remote.auth.remember);syncAuthState(state);if(!sameLiveActorIdentity(previousActor,actor)||previousActor?.mustChangePassword!==actor.mustChangePassword||previousActor?.displayName!==actor.displayName)render();scheduleLiveRefresh();}
-        catch(error){if(generation!==LIVE_RUNTIME.authGeneration)return;if([400,401,403].includes(error?.status)||['SESSION_REVOKED','INVALID_ACCESS_TOKEN','ACCOUNT_INACTIVE'].includes(error?.code)){endLiveSession({error});render();}else{state.remote.auth.error=error;scheduleLiveRefresh();}}
+        catch(error){if(generation!==LIVE_RUNTIME.authGeneration)return;if(enterLimitedSession(error))return;if([400,401,403].includes(error?.status)||['SESSION_REVOKED','INVALID_ACCESS_TOKEN','ACCOUNT_INACTIVE'].includes(error?.code)){endLiveSession({error});render();}else{state.remote.auth.error=error;scheduleLiveRefresh();}}
       }
       async function logoutLiveSession(){
         const token=state.remote.auth.session?.accessToken,config=LIVE_RUNTIME.config,profileId=state.remote.auth.user?.profileId;try{await retireLivePushSubscription({quiet:true});}catch{}try{const registration=LIVE_RUNTIME.serviceWorkerRegistration||('serviceWorker' in navigator?await navigator.serviceWorker.getRegistration('./'):null),subscription=await registration?.pushManager?.getSubscription();await subscription?.unsubscribe();}catch{}clearSafePushProjection(profileId);endLiveSession();render();requestAnimationFrame(()=>document.getElementById('login-id')?.focus());
@@ -5432,7 +5495,7 @@
         app.className=['admin','developer'].includes(state.role)?'admin-mode':'';
         app.innerHTML=`
           ${liveMode()&&(state.loggedIn||runtimeDeploymentChannel()==='preview')?renderLiveStrip():state.loggedIn?renderDemoStrip():''}
-          ${passwordGate?renderLivePasswordChange():state.loggedIn ? `
+          ${liveMode()&&state.remote.auth.status==='limited'?renderLimitedWork():passwordGate?renderLivePasswordChange():state.loggedIn ? `
           <div class="app-shell">
             ${renderSidebar(nav)}
             <div class="workspace">
@@ -13455,6 +13518,7 @@
       for(const action of ['catalog-import-template','catalog-import-preview','catalog-import-apply'])rebuiltActions.add(action);
       rebuiltActions.add('live-photo-retry');rebuiltActions.add('live-photo-discard');rebuiltActions.add('live-offline-sync');
       ['cleaning-save-notify','cleaning-preview-clear','cleaning-add-review','cleaning-add-room'].forEach(action=>rebuiltActions.add(action));
+      ['limited-detail','limited-complete','limited-list','limited-logout'].forEach(action=>rebuiltActions.add(action));
       ['live-post-reset','live-post-refresh','live-post-new','live-post-remove','live-post-save','live-post-candle','live-post-candle-save','live-post-photo','live-post-close'].forEach(action=>rebuiltActions.add(action));
 
       document.addEventListener('click', e => {
@@ -13464,6 +13528,12 @@
         if(a==='backdrop-close'&&e.target!==el)return;
         if(a==='calendar-backdrop'&&e.target!==el)return;
         e.preventDefault();e.stopImmediatePropagation();
+        if(state.remote.auth.status==='limited'){
+          if(a==='limited-logout'){void logoutLiveSession();return;}
+          if(a==='limited-list')void readLimitedWork();
+          if(a==='limited-detail'||a==='limited-complete')void readLimitedWork(id,{complete:a==='limited-complete'});
+          return;
+        }
         if(a.startsWith('recovery-')){
           if(!liveRoleAllowed('admin')||el.disabled)return;
           if(a==='recovery-list'){openReadyRecovery(null,null,el);return;}
