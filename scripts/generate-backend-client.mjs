@@ -11,7 +11,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const snapshotPath = resolve(root, 'contracts/backend-openapi.json');
 const generatedPath = resolve(root, 'src/api/generated/room-management-api.ts');
 const manifestPath = resolve(root, 'contracts/backend-openapi.manifest.json');
-const backendSourceCommit = 'cc70cb09b544d8178359fcf9c303cfaac65c3a72';
+const backendSourceCommit = '96af5705ba2e4acb379dcb071bbe5655b8ac4998';
 
 const snapshotBytes = await readFile(snapshotPath);
 const document = JSON.parse(snapshotBytes.toString('utf8'));
@@ -25,7 +25,7 @@ const manifest = {
   schemaVersion: 1,
   backendRepository: 'https://github.com/wrongstory/room-management-system-backend',
   backendSourceCommit,
-  backendSourceCommand: 'backend v1.0.16 (PR #656) Edge openApiDocument export',
+  backendSourceCommand: 'backend v1.0.17 (PR #664) Edge openApiDocument export',
   backendSourcePath: 'supabase/functions/_shared/openapi.ts',
   openapiVersion: document.openapi,
   apiVersion: document.info.version,
