@@ -910,6 +910,7 @@
     .complaint-period-controls { display:grid; grid-template-columns:minmax(0,240px) max-content; gap:8px; align-items:start; width:100%; max-width:520px; }
     .live-complaint-form .complaint-period-controls > .btn { grid-column:auto; }
     .complaint-form-actions { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; min-width:0; }
+    .manual-penalty-reason strong { white-space:pre-wrap; overflow-wrap:anywhere; }
     .complaint-stage-note { flex:1 1 240px; margin:0; color:var(--muted); font-size:12px; line-height:1.5; }
     .complaint-form-actions > .btn { flex:0 0 auto; }
     .complaint-row > * { min-width:0; overflow-wrap:anywhere; }
@@ -2233,6 +2234,7 @@
     .live-rate-row .meta { margin:6px 0 0; }
     @media (max-width:600px) { .live-rate-row { grid-template-columns:minmax(0,1fr) auto; } .live-rate-row > div:first-child { grid-column:1/-1; } }
     .live-developer-room-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+    .catalog-file-picker:focus-within { outline:2px solid var(--primary); outline-offset:3px; }
     .live-developer-room-form { display:grid; gap:14px; margin-top:16px; }
     .live-developer-room-form .field { margin:0; }
     .live-developer-room-form .select-control, .live-developer-room-form .input-control { width:100%; }
@@ -3134,7 +3136,8 @@
         availability:{status:'idle',items:[],changeRequests:[],error:null,mutationError:null,requestId:null,lastSuccessAt:null,weekStart:null,draftDates:[],draftDirty:false},
         developer:{status:'idle',overview:null,runtime:null,database:null,scheduler:null,error:null,requestId:null,lastSuccessAt:null},
         catalog:{status:'idle',data:null,error:null,lastSuccessAt:null},
-        complaintSources:{status:'idle',items:[],date:null,weekStart:null,error:null,revision:0},
+        manualPenaltyBusy:false,
+        complaintSources:{status:'idle',items:[],date:null,nextCursor:null,selectedId:null,category:null,error:null,revision:0},
         pinSheet:{status:'idle',data:null,error:null,lastSuccessAt:null},
         roomRecords:new Map(),
         notifications:{status:'idle',items:[],nextCursor:null,error:null,requestId:null,lastSuccessAt:null,busy:false},
@@ -3314,6 +3317,184 @@
         finally{if(generation===LIVE_RUNTIME.authGeneration){livePinExportBusy=false;if(button?.isConnected)button.disabled=false;}}
       }
       function demoMode(){return LIVE_RUNTIME.mode==='demo';}
+      async function readCatalogWorkbook(file){
+        // Read only workbook metadata, the two approved worksheets and their shared strings.
+        const invalid=message=>{throw new Error(message||'엑셀 양식을 확인해 주세요.');};
+        if(file.size>8*1024*1024)invalid('8MB 이하의 엑셀 파일을 선택하세요.');
+        const bytes=new Uint8Array(await file.arrayBuffer()),view=new DataView(bytes.buffer),decode=new TextDecoder('utf-8',{fatal:true});
+        const u16=i=>view.getUint16(i,true),u32=i=>view.getUint32(i,true),entries=new Map();
+        let end=bytes.length-22;
+        for(;end>=Math.max(0,bytes.length-65557);end--)if(u32(end)===0x06054b50&&end+22+u16(end+20)===bytes.length)break;
+        if(end<0||u32(end)!==0x06054b50||u16(end+10)>512)invalid();
+        let offset=u32(end+16);
+        for(let n=0;n<u16(end+10);n++){
+          if(offset+46>end||u32(offset)!==0x02014b50)invalid();
+          const length=u16(offset+28),name=decode.decode(bytes.subarray(offset+46,offset+46+length));
+          if(entries.has(name))invalid();
+          entries.set(name,{method:u16(offset+10),size:u32(offset+24),compressed:u32(offset+20),at:u32(offset+42)});
+          offset+=46+length+u16(offset+30)+u16(offset+32);
+        }
+        const xml=async name=>{
+          const entry=entries.get(name);
+          if(!entry||entry.size>4*1024*1024||u32(entry.at)!==0x04034b50)invalid();
+          const start=entry.at+30+u16(entry.at+26)+u16(entry.at+28);
+          if(start+entry.compressed>end)invalid();
+          let part=bytes.subarray(start,start+entry.compressed);
+          if(entry.method===8){
+            const reader=new Blob([part]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+            part=new Uint8Array(entry.size);let used=0;
+            for(;;){
+              const {done,value}=await reader.read();if(done)break;
+              if(used+value.length>part.length){await reader.cancel();invalid();}
+              part.set(value,used);used+=value.length;
+            }
+            if(used!==part.length)invalid();
+          }else if(entry.method!==0||part.length!==entry.size)invalid();
+          const source=decode.decode(part);if(/<!DOCTYPE/i.test(source))invalid();
+          const doc=new DOMParser().parseFromString(source,'application/xml');
+          if(doc.getElementsByTagName('parsererror').length)invalid();
+          return doc;
+        };
+        const nodes=(el,tag)=>Array.from(el.getElementsByTagNameNS('*',tag));
+        const workbook=await xml('xl/workbook.xml'),rels=nodes(await xml('xl/_rels/workbook.xml.rels'),'Relationship');
+        const sheets=nodes(workbook,'sheet'),strings=entries.has('xl/sharedStrings.xml')?nodes(await xml('xl/sharedStrings.xml'),'si').map(el=>nodes(el,'t').map(t=>t.textContent).join('')):[];
+        async function rows(name,headers,fields){
+          const matches=sheets.filter(el=>el.getAttribute('name')===name);
+          if(matches.length!==1)invalid(name+' 시트를 확인하세요.');
+          const id=matches[0].getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');
+          const rel=rels.find(el=>el.getAttribute('Id')===id&&!el.hasAttribute('TargetMode'));
+          const target=rel?.getAttribute('Target')||'',path=target.startsWith('/')?target.slice(1):'xl/'+target;
+          if(!/^xl\/worksheets\/[\w.-]+\.xml$/.test(path))invalid();
+          const result=[],seen=new Set();let header=false;
+          for(const row of nodes(await xml(path),'row')){
+            const rowNumber=Number(row.getAttribute('r'));
+            if(!Number.isInteger(rowNumber)||rowNumber<1||rowNumber>1000000||seen.has(rowNumber))invalid();
+            seen.add(rowNumber);
+            const out={rowNumber},cells=new Map();
+            for(const cell of nodes(row,'c')){
+              const ref=/^([A-Z]+)(\d+)$/.exec(cell.getAttribute('r')||'');
+              if(!ref||Number(ref[2])!==rowNumber)invalid();
+              const col=ref[1].charCodeAt(0)-65;
+              if(ref[1].length!==1||col>=fields.length)continue;
+              if(nodes(cell,'f').length)invalid(name+' '+rowNumber+'행 · 수식을 값으로 바꿔 주세요.');
+              const type=cell.getAttribute('t')||'n',raw=nodes(cell,'v')[0]?.textContent||'';
+              let value=raw;
+              if(type==='s'){
+                if(!/^\d+$/.test(raw)||strings[Number(raw)]===undefined)invalid();
+                value=strings[Number(raw)];
+              }else if(type==='inlineStr')value=nodes(cell,'t').map(t=>t.textContent).join('');
+              if(value==='')continue;
+              if(cells.has(col))invalid();
+              if(rowNumber>1&&name==='객실'&&col===0&&!['s','inlineStr','str'].includes(type))invalid('객실 '+rowNumber+'행 · 호실을 텍스트로 입력하세요. 앞자리 0을 확인해 주세요.');
+              cells.set(col,value);
+              if(rowNumber>1)out[fields[col]]=name==='객실 타입'&&col>=2&&/^\d+$/.test(value)?Number(value):value;
+            }
+            if(rowNumber===1){
+              if(!headers.every((h,i)=>cells.get(i)===h))invalid(name+' 시트의 열 제목을 확인하세요.');
+              header=true;
+            }else if(cells.size)result.push(out);
+            if(result.length>500)invalid(name+' 시트는 500행까지 등록할 수 있습니다.');
+          }
+          if(!header)invalid(name+' 시트의 첫 행에 열 제목이 필요합니다.');
+          return result;
+        }
+        const roomTypes=await rows('객실 타입',['타입 코드','타입명','기준 인원','최대 인원','기본 청소 시간(분)','기본 청소 단가(원)'],['code','name','baseOccupancy','maxOccupancy','defaultDurationMinutes','baseCleaningFee']);
+        const rooms=await rows('객실',['호실','타입 코드'],['roomNumber','roomTypeCode']);
+        if(!roomTypes.length&&!rooms.length)invalid('등록할 행을 한 개 이상 입력하세요.');
+        const body={roomTypes,rooms};
+        if(new TextEncoder().encode(JSON.stringify(body)).length>262144)invalid('등록할 행을 나누어 미리보세요.');
+        return body;
+      }
+      const catalogImportPath='/v1/developer/room-catalog/import/';
+      const importReasons={
+        INVALID_ROW:'필수 값이나 입력 형식을 확인하세요.',DUPLICATE_ROW:'행 번호 중복',DUPLICATE_TYPE_CODE:'파일 안에서 타입 코드 중복',DUPLICATE_ROOM_NUMBER:'파일 안에서 호실 중복',
+        TYPE_INACTIVE:'비활성 타입과 충돌',TYPE_MISMATCH:'기존 타입의 설정과 다름',TYPE_NOT_FOUND:'참조할 수 없는 타입',TYPE_INVALID:'타입 값 오류',ROOM_INACTIVE:'비활성 객실과 충돌',ROOM_TYPE_MISMATCH:'기존 호실의 타입과 다름'
+      };
+      function renderCatalogImport(){
+        const draft=state.remote.catalog.importDraft,preview=draft?.preview,locked=draft?.busy||draft?.retry;
+        let review='';
+        if(preview){
+          const counts=preview.counts;
+          const details=preview.rows.map(row=>{
+            const source=draft.rowMap.get(row.sheet+'/'+row.rowNumber);
+            const label=row.sheet==='rooms'?'객실':'객실 타입',key=source?.roomNumber??source?.code??'';
+            const reason=row.status==='new'?(row.sheet==='rooms'?'신규 · 운영 정보 확인 대기':'신규 · 청소 기준 미게시'):row.status==='unchanged'?'동일 · 건너뜀':importReasons[row.reasonCode]||'수정 필요';
+            return '<li>'+esc(label)+' '+esc(row.rowNumber)+'행 · '+esc(key)+' · '+esc(reason)+'</li>';
+          }).join('');
+          review='<p role="status">신규 타입 '+counts.newTypes+'개 · 신규 객실 '+counts.newRooms+'개 · 동일 '+counts.unchanged+'행 · 오류 '+counts.errors+'행</p>';
+          if(preview.canApply)review+=button(draft.retry?'같은 요청으로 결과 확인':'확인하고 등록','catalog-import-apply','primary',draft.busy?'disabled':'');
+          review+='<details '+(counts.errors?'open':'')+'><summary>행별 결과 보기</summary><ul>'+details+'</ul></details>';
+        }
+        return '<section class="card card-pad"><h3>객실 엑셀 일괄 등록</h3><div class="live-developer-room-form">'+button('빈 양식 다운로드','catalog-import-template','outline')+
+          '<label class="btn btn-outline catalog-file-picker">엑셀 파일 선택<input class="sr-only" type="file" id="catalog-import-file" accept=".xlsx" '+(locked?'disabled':'')+'></label>'+
+          (draft?.fileName?'<span class="meta">'+esc(draft.fileName)+'</span>':'')+
+          (draft?.busy?'<p role="status">처리 중입니다.</p>':'')+(draft?.message?'<p role="status">'+esc(draft.message)+'</p>':'')+review+
+          (draft?.body&&!preview&&!draft.busy?button('다시 미리보기','catalog-import-preview','outline'):'')+'</div></section>';
+      }
+      async function downloadCatalogTemplate(){
+        if(!liveRoleAllowed('developer'))return;
+        const generation=LIVE_RUNTIME.authGeneration;
+        try{
+          const mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+          const {data}=await apiRequest(catalogImportPath+'template',{responseType:'blob',requestHeaders:{Accept:mime}});
+          if(generation!==LIVE_RUNTIME.authGeneration)return;
+          const url=URL.createObjectURL(data),link=document.createElement('a');link.href=url;link.download='room-catalog-template.xlsx';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        }catch(error){if(generation===LIVE_RUNTIME.authGeneration)toast(apiErrorCopy(error,'양식을 받지 못했습니다.'),'error');}
+      }
+      async function previewCatalogFile(file=null){
+        if(!liveRoleAllowed('developer'))return;
+        const slice=state.remote.catalog,generation=LIVE_RUNTIME.authGeneration;
+        if(slice.importDraft?.retry||slice.importDraft?.applying)return;
+        const draft={body:file?null:slice.importDraft?.body,fileName:file?.name??slice.importDraft?.fileName,preview:null,message:'',busy:true};
+        const current=()=>generation===LIVE_RUNTIME.authGeneration&&slice.importDraft===draft;
+        slice.importDraft=draft;render();
+        try{
+          if(file){
+            try{draft.body=await readCatalogWorkbook(file);}
+            catch(error){draft.message=error.name==='Error'?error.message:'표준 .xlsx 양식과 파일 내용을 확인하세요.';return;}
+          }
+          if(!current()||!draft.body)return;
+          draft.rowMap=new Map();
+          for(const sheet of ['rooms','roomTypes'])for(const row of draft.body[sheet])draft.rowMap.set(sheet+'/'+row.rowNumber,row);
+          const {data}=await apiRequest(catalogImportPath+'preview',{method:'POST',body:draft.body});
+          if(!current())return;
+          const p=data?.preview,counts=p?.counts,keys=new Set();
+          if(!p||!counts||!['newTypes','newRooms','unchanged','errors'].every(k=>Number.isSafeInteger(counts[k])&&counts[k]>=0)||
+             !Array.isArray(p.rows)||p.rows.length!==draft.rowMap.size||!p.rows.every(r=>{
+               const key=r.sheet+'/'+r.rowNumber;if(!draft.rowMap.has(key)||keys.has(key)||!['new','unchanged','error'].includes(r.status))return false;keys.add(key);return true;
+             })||p.canApply!==(counts.errors===0)||(p.canApply&&(!/^[0-9a-f]{64}$/.test(p.impactFingerprint)||!Number.isFinite(Date.parse(p.expiresAt)))))throw new ApiRequestError('invalid preview',{status:502,code:'INVALID_RESPONSE'});
+          draft.preview=p;draft.key=crypto.randomUUID();
+        }catch(error){if(current())draft.message=apiErrorCopy(error,'미리보기를 불러오지 못했습니다.');}
+        finally{if(current()){draft.busy=false;render();}}
+      }
+      async function applyCatalogFile(){
+        if(!liveRoleAllowed('developer'))return;
+        const slice=state.remote.catalog,draft=slice.importDraft,generation=LIVE_RUNTIME.authGeneration,preview=draft?.preview;
+        if(!preview?.canApply||draft.busy)return;
+        if(!draft.retry&&Date.parse(preview.expiresAt)<=Date.now()){
+          draft.preview=null;draft.message='확인 시간이 지났습니다. 다시 미리보기해 주세요.';render();return;
+        }
+        draft.busy=true;draft.applying=true;draft.message='';render();
+        const current=()=>generation===LIVE_RUNTIME.authGeneration&&slice.importDraft===draft;
+        try{
+          const {data}=await apiRequest(catalogImportPath+'apply',{method:'POST',body:{...draft.body,impactFingerprint:preview.impactFingerprint},idempotencyKey:draft.key});
+          if(!current())return;
+          const r=data?.result;
+          if(!r||r.createdTypes!==preview.counts.newTypes||r.createdRooms!==preview.counts.newRooms||r.skippedRows!==preview.counts.unchanged)throw new ApiRequestError('invalid result',{status:502,code:'INVALID_RESPONSE'});
+          const message='타입 '+r.createdTypes+'개, 객실 '+r.createdRooms+'개 등록 · 동일 '+r.skippedRows+'행 건너뜀';
+          slice.importDraft={message};toast(message);await loadLiveCatalog();
+        }catch(error){
+          if(!current())return;
+          const definitive=error.status>=400&&error.status<500&&![408,425,429].includes(error.status);
+          draft.retry=!definitive;
+          if(definitive)draft.preview=null;
+          draft.message=error.status===409?'객실 자료가 변경되었거나 미리보기가 만료됐습니다. 다시 미리보기해 주세요.':draft.retry?'처리 결과를 확인하지 못했습니다. 같은 요청으로 결과를 확인하세요.':apiErrorCopy(error,'등록 권한과 파일을 확인해 주세요.');
+        }finally{draft.busy=false;draft.applying=false;if(generation===LIVE_RUNTIME.authGeneration)render();}
+      }
+      document.addEventListener('change',e=>{
+        if(e.target.id==='catalog-import-file'&&e.target.files?.[0])void previewCatalogFile(e.target.files[0]);
+      });
+
       async function loadLiveCatalog(){
         if(!liveRoleAllowed('developer'))return;const slice=state.remote.catalog,generation=LIVE_RUNTIME.authGeneration;slice.status='loading';slice.error=null;
         try{const {data}=await apiRequest('/v1/developer/room-catalog');if(generation!==LIVE_RUNTIME.authGeneration)return;if(!Array.isArray(data?.catalog?.roomTypes)||!Array.isArray(data.catalog.rooms))throw new ApiRequestError('catalog missing',{status:502,code:'INVALID_RESPONSE'});Object.assign(slice,{status:'ready',data:data.catalog,lastSuccessAt:new Date().toISOString()});}catch(error){if(generation===LIVE_RUNTIME.authGeneration)Object.assign(slice,{status:'error',error});}
@@ -3326,7 +3507,7 @@
           if(preview.exceedingActiveReservationCount){showModal({title:'인원 변경 불가',body:`<p>최대 인원을 초과하는 예약 ${Number(preview.exceedingActiveReservationCount)}건이 있습니다.</p>`});return;}
           showLiveConnectionReview({role:'developer',title:`${type.displayName} 인원 변경`,body:`<p>기준 ${type.baseOccupancy}명 → ${baseOccupancy}명 · 최대 ${type.maxOccupancy}명 → ${maxOccupancy}명</p><p>객실 ${preview.roomCount}실 · 활성 예약 ${preview.activeReservationCount}건</p>`,path,method:'PATCH',payload:{...payload,impactFingerprint:preview.impactFingerprint,reasonCode:'CAPACITY_POLICY_CHANGE'},expiresAt:preview.expiresAt,reload});
         }else if(action==='live-catalog-create'){
-          const roomNumber=document.getElementById('developer-room-number').value.trim(),type=catalog.roomTypes.find(item=>item.id===document.getElementById('developer-room-type').value&&item.active);if(!/^\d{1,20}$/.test(roomNumber)||!type){toast('객실 유형과 숫자 호수를 확인하세요.','error');return;}
+          const roomNumber=document.getElementById('developer-room-number').value.trim(),type=catalog.roomTypes.find(item=>item.id===document.getElementById('developer-room-type').value&&item.active);if(!/^\d{1,4}$/.test(roomNumber)||!type){toast('객실 유형과 1~4자리 숫자 호수를 확인하세요.','error');return;}
           showLiveConnectionReview({role:'developer',title:'객실 추가 확인',body:`<p>${esc(roomNumber)}호 · ${esc(type.displayName)}</p><p>등록 후 관리자의 기준정보 확인이 필요합니다.</p>`,path:'/v1/developer/rooms',payload:{roomNumber,roomTypeId:type.id,expectedRoomTypeVersion:type.version,reasonCode:'ROOM_CATALOG_ADD'},reload});
         }else{
           const room=catalog.rooms.find(item=>item.roomNumber===document.getElementById('developer-room-delete-number').value.trim()&&item.active);if(!room){toast('운영 중인 객실 호수를 확인하세요.','error');return;}
@@ -3494,7 +3675,7 @@
           const apiUrl=new URL(apiBaseUrl),authUrl=new URL(supabaseUrl),apiHost=/^([a-z0-9]+)\.supabase\.co$/.exec(apiUrl.hostname),authHost=/^([a-z0-9]+)\.supabase\.co$/.exec(authUrl.hostname),keyOk=isBrowserPublishableKey(supabasePublishableKey);
           if(apiUrl.protocol!=='https:'||authUrl.protocol!=='https:'||apiUrl.username||apiUrl.password||authUrl.username||authUrl.password||apiUrl.port||authUrl.port||!apiHost||!authHost||apiHost[1]!==authHost[1]||apiHost[1]!==LIVE_PROJECT_REF||apiUrl.pathname!=='/functions/v1/api'||apiUrl.search||apiUrl.hash||authUrl.pathname!=='/'||authUrl.search||authUrl.hash||!keyOk)return null;
         }catch{return null;}
-        return {apiBaseUrl,supabaseUrl,supabasePublishableKey,sessionPersistence,deploymentChannel,featureFlags:{optionalCleaningWorkflow:value.featureFlags?.optionalCleaningWorkflow===true,photoUploadBatch:value.featureFlags?.photoUploadBatch===true,photoThumbnails:value.featureFlags?.photoThumbnails===true,photoUploadSnapshot:value.featureFlags?.photoUploadSnapshot===true,assignmentPlanningDate:value.featureFlags?.assignmentPlanningDate===true,roomPinExport:value.featureFlags?.roomPinExport===true,roomPinTransfer:value.featureFlags?.roomPinTransfer===true,supplementalMemoOnly:value.featureFlags?.supplementalMemoOnly===true,assignmentInstructionMemo:value.featureFlags?.assignmentInstructionMemo===true}};
+        return {apiBaseUrl,supabaseUrl,supabasePublishableKey,sessionPersistence,deploymentChannel,featureFlags:{manualPenalties:value.featureFlags?.manualPenalties===true,optionalCleaningWorkflow:value.featureFlags?.optionalCleaningWorkflow===true,photoUploadBatch:value.featureFlags?.photoUploadBatch===true,photoThumbnails:value.featureFlags?.photoThumbnails===true,photoUploadSnapshot:value.featureFlags?.photoUploadSnapshot===true,assignmentPlanningDate:value.featureFlags?.assignmentPlanningDate===true,roomPinExport:value.featureFlags?.roomPinExport===true,roomPinTransfer:value.featureFlags?.roomPinTransfer===true,supplementalMemoOnly:value.featureFlags?.supplementalMemoOnly===true,assignmentInstructionMemo:value.featureFlags?.assignmentInstructionMemo===true}};
       }
       async function loadRuntimeConfig(){
         LIVE_RUNTIME.status='loading';
@@ -3654,6 +3835,15 @@
         if(!force&&session.expiresAt>Date.now()+90000)return session.accessToken;
         return (await refreshLiveSession({force,rejectedAccessToken})).accessToken;
       }
+      let assignmentReadEpoch=0;
+      function readAssignmentList(date){
+        const actor=state.remote.auth.user,path='/v1/assignments?serviceDate='+encodeURIComponent(date);
+        const generation=LIVE_RUNTIME.authGeneration;
+        return coalesceLiveLoad(`assignments:${actor.role}:${actor.profileId}:${date}:${assignmentReadEpoch}`,()=>{
+          if(generation!==LIVE_RUNTIME.authGeneration)throw new ApiRequestError('session changed',{status:409,code:'SESSION_CHANGED'});
+          return apiRequest(path);
+        });
+      }
       async function apiRequest(path,{method='GET',body=null,rawBody=null,contentType=null,responseType='json',auth=true,idempotencyKey=null,retryAuth=true,timeoutMs=12000,requestHeaders={},canSend=null}={}){
         if(!liveMode())throw new ApiRequestError('api disabled',{code:'RUNTIME_NOT_CONFIGURED'});
         const requestOnce=async token=>{
@@ -3662,7 +3852,7 @@
           if(rawBody!==null)headers['Content-Type']=contentType||'application/octet-stream';else if(body!==null)headers['Content-Type']='application/json';if(token)headers.Authorization=`Bearer ${token}`;if(idempotencyKey)headers['Idempotency-Key']=idempotencyKey;
           let response;
           try{response=await fetch(`${LIVE_RUNTIME.config.apiBaseUrl}${path}`,{method,cache:'no-store',credentials:'omit',headers,body:rawBody!==null?rawBody:body===null?undefined:JSON.stringify(body),signal:controller.signal});}
-          catch(error){throw new ApiRequestError('network failure',{timeout:error?.name==='AbortError'});}finally{clearTimeout(timer);}
+          catch(error){throw new ApiRequestError('network failure',{timeout:error?.name==='AbortError'});}finally{clearTimeout(timer);if(idempotencyKey)assignmentReadEpoch++;}
           const requestId=response.headers.get('x-request-id'),replayed=response.headers.get('idempotency-replayed')==='true'||response.headers.get('x-idempotency-replayed')==='true';if(response.status===204)return {data:null,requestId,replayed};
           if(response.ok&&responseType==='blob')return {data:await response.blob(),requestId,replayed};
           let payload=null;try{payload=await response.json();}catch{if(response.ok)throw new ApiRequestError('invalid json',{status:502,code:'INVALID_RESPONSE',requestId});}
@@ -3918,7 +4108,7 @@
       async function loadLiveHomeAssignments({quiet=false}={}){
         if(state.remote.auth.user?.role!=='admin')return;
         const slice=state.remote.homeAssignments,generation=LIVE_RUNTIME.authGeneration,date=addIsoDays(liveOperationalDate(),1);slice.status='loading';slice.error=null;if(!quiet)render();
-        try{const {data}=await apiRequest(`/v1/assignments?serviceDate=${encodeURIComponent(date)}`);if(!Array.isArray(data?.assignments))throw new ApiRequestError('assignments missing',{status:502,code:'INVALID_RESPONSE'});if(generation!==LIVE_RUNTIME.authGeneration||date!==addIsoDays(liveOperationalDate(),1))return;Object.assign(slice,{status:'ready',items:data.assignments.filter(item=>item.isCurrent===true),date,lastSuccessAt:new Date().toISOString()});}
+        try{const {data}=await readAssignmentList(date);if(!Array.isArray(data?.assignments))throw new ApiRequestError('assignments missing',{status:502,code:'INVALID_RESPONSE'});if(generation!==LIVE_RUNTIME.authGeneration||date!==addIsoDays(liveOperationalDate(),1))return;Object.assign(slice,{status:'ready',items:data.assignments.filter(item=>item.isCurrent===true),date,lastSuccessAt:new Date().toISOString()});}
         catch(error){if(generation!==LIVE_RUNTIME.authGeneration||date!==addIsoDays(liveOperationalDate(),1))return;Object.assign(slice,{status:'error',error});}
         if(!quiet)render();
       }
@@ -3933,26 +4123,48 @@
         }catch(error){if(generation!==LIVE_RUNTIME.authGeneration)return;state.remote.complaints={...slice,status:'error',error,requestId:error?.requestId||null,busy:false};}
         if(!quiet)render();
       }
-      async function loadLiveComplaintSources({date=null,quiet=false}={}){
+      async function loadLiveComplaintSources({date=null,more=false,quiet=false}={}){
         if(!liveRoleAllowed('admin'))return;
-        const slice=state.remote.complaintSources,selected=date??slice.date??liveKstIsoDate(),revision=++slice.revision,generation=LIVE_RUNTIME.authGeneration,isCurrent=()=>generation===LIVE_RUNTIME.authGeneration&&revision===slice.revision&&slice===state.remote.complaintSources;
+        const slice=state.remote.complaintSources,selected=date??slice.date??liveKstIsoDate();
+        const cursor=more?slice.nextCursor:null;
+        if(more&&(!cursor||slice.status==='loading'||slice.status==='paging'))return;
+        const revision=++slice.revision,generation=LIVE_RUNTIME.authGeneration;
+        const current=()=>generation===LIVE_RUNTIME.authGeneration&&revision===slice.revision&&slice===state.remote.complaintSources;
         const timestamp=/^\d{4}-\d{2}-\d{2}$/.test(selected)?Date.parse(selected+'T00:00:00Z'):NaN;
-        if(!Number.isFinite(timestamp)||new Date(timestamp).toISOString().slice(0,10)!==selected||selected>liveKstIsoDate()){Object.assign(slice,{status:'idle',date:selected,weekStart:null,items:[],error:null});if(!quiet){render();toast('오늘까지의 청소 일자를 선택해 주세요.','error');}return;}
-        const selectedWeek=weekStartIso(selected);Object.assign(slice,{status:'loading',date:selected,weekStart:selectedWeek,items:[],error:null});if(!quiet)render();
+        if(!more)Object.assign(slice,{items:[],nextCursor:null,selectedId:selected===slice.date?slice.selectedId:null});
+        Object.assign(slice,{date:selected,error:null});
+        if(!Number.isFinite(timestamp)||new Date(timestamp).toISOString().slice(0,10)!==selected||selected>liveKstIsoDate()){
+          slice.status='idle';if(!quiet)render();return;
+        }
+        slice.status=more?'paging':'loading';
+        if(!quiet)render();
         try{
-          const data=await livePageItems(`/v1/payroll?weekStart=${selectedWeek}&limit=10`,'payroll',isCurrent),items=[];
-          for(const cycle of data.payroll){
-            if(cycle.weekStart!==selectedWeek)throw new ApiRequestError('week mismatch',{status:502,code:'INVALID_RESPONSE'});
-            const entries=await livePageItems(`/v1/payroll/entries?weekStart=${selectedWeek}&maidProfileId=${encodeURIComponent(cycle.maidProfileId)}&kind=items&limit=50`,'entries',isCurrent);
-            for(const item of entries.entries)if(item.earnedOn===selected)items.push({item,name:liveAccountDisplayName(cycle.maidProfileId)});
+          const query=new URLSearchParams({workDate:selected});
+          if(cursor)query.set('afterDecisionId',cursor);
+          const {data}=await apiRequest('/v1/complaints/sources?'+query);
+          if(!current())return;
+          const ids=new Set(slice.items.map(row=>row.inspectionDecisionId));
+          if(!Array.isArray(data?.items)||!data.items.every(row=>{
+            if(!row?.inspectionDecisionId||row.workDate!==selected||ids.has(row.inspectionDecisionId))return false;
+            ids.add(row.inspectionDecisionId);return true;
+          })||(data.nextAfterDecisionId!==null&&(!data.items.length||data.nextAfterDecisionId!==data.items.at(-1).inspectionDecisionId))){
+            throw new ApiRequestError('invalid complaint sources',{status:502,code:'INVALID_RESPONSE'});
           }
-          if(isCurrent())Object.assign(slice,{status:'ready',items,lastSuccessAt:new Date().toISOString()});
-        }catch(error){if(isCurrent())Object.assign(slice,{status:'error',error});}
-        if(!quiet&&isCurrent())render();
+          slice.items.push(...data.items);
+          if(!ids.has(slice.selectedId))slice.selectedId=slice.items[0]?.inspectionDecisionId??null;
+          Object.assign(slice,{status:'ready',nextCursor:data.nextAfterDecisionId,lastSuccessAt:new Date().toISOString()});
+        }catch(error){if(current())Object.assign(slice,{status:more?'ready':'error',error});}
+        if(!quiet&&current())render();
       }
       document.addEventListener('change',event=>{
-        if(!liveMode()||event.target.id!=='live-complaint-date'||!liveRoleAllowed('admin'))return;
-        const slice=state.remote.complaintSources;slice.revision++;Object.assign(slice,{status:'idle',date:event.target.value,weekStart:null,items:[],error:null});render();focusAfterRender('#live-complaint-date');
+        if(!liveMode()||!liveRoleAllowed('admin'))return;
+        const slice=state.remote.complaintSources;
+        if(event.target.id==='live-complaint-earning')slice.selectedId=event.target.value;
+        if(event.target.id==='live-complaint-category')slice.category=event.target.value;
+        if(event.target.id==='live-complaint-date'&&event.target.value!==slice.date){
+          void loadLiveComplaintSources({date:event.target.value});
+          focusAfterRender('#live-complaint-date');
+        }
       });
       async function loadLiveCleaningHistory({date=null,quiet=false}={}){
         if(!['admin','maid'].includes(state.remote.auth.user?.role))return false;
@@ -4014,9 +4226,9 @@
             const accountsTask=liveLoaderTask('accounts',state.remote.accounts,loadLiveAccounts,{force});add(accountsTask);
             if(force||!liveSliceFresh(state.remote.availability))add(coalesceLiveLoad('availability',async()=>{if(accountsTask)await accountsTask;return loadLiveAvailability({quiet:true});}));
             add(liveLoaderTask('work-history',state.remote.workHistory,loadLiveWorkHistory,{force}));
-            if(state.adminMaidTab==='pay'||state.adminMaidTab==='complaints')add(liveLoaderTask(`payroll:${state.remote.payroll.weekStart||'current'}`,state.remote.payroll,loadLivePayroll,{force}));
+            if(state.adminMaidTab==='pay')add(liveLoaderTask(`payroll:${state.remote.payroll.weekStart||'current'}`,state.remote.payroll,loadLivePayroll,{force}));
             if(state.adminMaidTab==='complaints')add(liveLoaderTask('complaints',state.remote.complaints,loadLiveComplaints,{force}));
-            if(state.adminMaidTab==='complaints')add(coalesceLiveLoad('complaint-sources',()=>loadLiveComplaintSources({quiet:true})));
+            if(state.adminMaidTab==='complaints'&&state.remote.complaintSources.status==='idle'&&state.remote.complaintSources.date===null)add(coalesceLiveLoad('complaint-sources',()=>loadLiveComplaintSources({quiet:true})));
           }
           if(view==='more')add(liveLoaderTask('complaints',state.remote.complaints,loadLiveComplaints,{force}));
         }else if(role==='maid'){
@@ -4052,7 +4264,7 @@
       }
       function clearLivePageSecretsForHide(){
         if(!liveMode())return;clearLivePinReveal();clearActiveCleaningPhotoUrls();document.querySelectorAll('input[type="password"],#live-account-phone,#live-reservation-guest-name').forEach(input=>{input.value='';input.removeAttribute('value');});
-        const modalRoot=document.getElementById('modal-root');if(modalRoot?.querySelector('.sensitive-value,#live-account-create-form'))rawCloseModal();
+        const modalRoot=document.getElementById('modal-root');if(modalRoot?.querySelector('.sensitive-value,#live-account-create-form,#live-manual-penalty-form'))rawCloseModal();
       }
       function beginStoredSessionTransition(){
         LIVE_RUNTIME.authGeneration+=1;clearTimeout(LIVE_RUNTIME.refreshTimer);LIVE_RUNTIME.refreshTimer=null;clearLiveAuthSurface();state.remote=initialRemoteState();state.remote.auth.status='booting';state.remote.auth.remember=liveAllowsPersistentSession();state.loggedIn=false;state.authSession=null;render();
@@ -5041,13 +5253,18 @@
         const adjustmentRows=(entries.adjustments||[]).map(item=>{const versionKnown=true,controls=admin?(versionKnown?`${button('조정 정정','live-payroll-correction-review','outline',`data-source="adjustment" data-id="${esc(item.adjustmentId)}" data-version="${item.bookVersion}"`)}${button('조정 취소','live-payroll-reversal-review','outline',`data-source="adjustment" data-id="${esc(item.adjustmentId)}" data-version="${item.bookVersion}"`)}`:'<span class="live-cell-note">정정 버전 API 미제공</span>'):'';return `<div class="rail-row"><div><strong>${money(Number(item.amount)||0)} · ${esc(item.reasonCode)}</strong><span>${esc(item.availableWeekStart)} · 원본 보존 조정</span></div>${controls}</div>`;}).join('');
         return `${detailHeader(`${esc(name)} · 주급 산출 내역`,`${esc(weekRangeLabel(cycle.weekStart,true))}`)}<div class="detail-grid"><div class="detail-stack"><section class="card card-pad"><div class="section-head"><div><h3>지급 대상 ${money(Number(cycle.payableAmount)||0)}</h3></div>${statusBadge(meta.label,meta.tone)}</div><div class="pay-ledger-summary"><div><span>확정 청소비</span><strong>${money(Number(cycle.totalAmount)||0)}</strong><small>${Number(cycle.itemCount)||0}건</small></div><div><span>조정</span><strong>${money(Number(cycle.adjustmentAmount)||0)}</strong><small>${Number(cycle.adjustmentCount)||0}건</small></div><div><span>이월 반영</span><strong>${money(Number(cycle.carryInAmount)||0)}</strong></div><div><span>늦은 확정</span><strong>${money(Number(cycle.lateEarningAmount)||0)}</strong><small>${Number(cycle.lateEarningCount)||0}건</small></div></div></section><section class="pay-ledger-list">${itemRows||'<section class="inline-empty"><h3>확정 청소비가 없습니다</h3></section>'}</section>${lateRows?`<section class="card card-pad"><div class="section-head"><h3>늦게 확정된 청소비</h3>${statusBadge(`${cycle.lateEarningCount}건`,'amber')}</div><div class="rail-list">${lateRows}</div></section>`:''}${adjustmentRows?`<section class="card card-pad"><div class="section-head"><h3>정정·상계 내역</h3>${statusBadge(`${cycle.adjustmentCount}건`,'blue')}</div><div class="rail-list">${adjustmentRows}</div></section>`:''}</div><aside class="detail-stack">${livePayrollAction(cycle)?`<section class="card card-pad"><div class="job-actions">${livePayrollAction(cycle)}</div></section>`:''}</aside></div>`;
       }
+      function liveComplaintCategoryLabel(item){
+        return item.category==='manual_penalty'?'직접 부여한 벌점':LIVE_COMPLAINT_CATEGORY_LABELS[item.category]||item.category;
+      }
       function renderLiveComplaints(){
-        const slice=state.remote.complaints,stateMarkup=renderLiveRemoteState(slice,{label:'컴플레인·벌점',retryAction:'refresh-live-complaints'});if(stateMarkup)return stateMarkup;
-        const items=slice.items||[],admin=state.role==='admin',source=state.remote.complaintSources,earningOptions=source.status==='ready'?source.items:[];
+        const slice=state.remote.complaints,stateMarkup=renderLiveRemoteState(slice,{label:'컴플레인·벌점',retryAction:'refresh-live-complaints'});
+        const penaltyAction=liveRoleAllowed('admin')?'<div class="job-actions">'+button('벌점 추가','live-manual-penalty-open','primary',state.remote.manualPenaltyBusy?'disabled':'')+'</div>':'';
+        if(stateMarkup)return penaltyAction+stateMarkup;
+        const items=slice.items||[],admin=state.role==='admin',source=state.remote.complaintSources,earningOptions=source.items;
         const sourceEmptyLabel=source.status==='loading'?'담당 청소를 불러오는 중입니다.':source.status==='error'?'담당 청소를 불러오지 못했습니다.':source.status==='ready'?'선택한 날짜의 담당 청소가 없습니다.':'담당 청소를 먼저 조회해 주세요.';
-        const form=admin?`<form id="live-complaint-form" class="card complaint-form live-complaint-form"><div class="field complaint-period-field"><label for="live-complaint-date">청소 일자</label><div class="complaint-period-controls"><input id="live-complaint-date" class="input-control" type="date" value="${esc(source.date??liveKstIsoDate())}" max="${liveKstIsoDate()}">${button(source.status==='loading'?'조회 중':'담당 청소 조회','live-complaint-sources','outline',source.status==='loading'?'disabled':'')}</div>${source.error?cleaningErrorMarkup(source.error):''}</div><div class="field"><label for="live-complaint-earning">메이드·담당 청소</label><select id="live-complaint-earning" class="select-control" ${earningOptions.length?'':'disabled'}>${earningOptions.map(({item,name})=>`<option value="${esc(item.earningId)}">${esc(name)} · ${esc(payrollDateLabel(item.earnedOn))} · ${money(item.amount)}</option>`).join('')||`<option value="">${esc(sourceEmptyLabel)}</option>`}</select></div><div class="field"><label for="live-complaint-category">컴플레인 종류</label><select id="live-complaint-category" class="select-control">${Object.entries(LIVE_COMPLAINT_CATEGORY_LABELS).map(([value,label])=>`<option value="${value}">${esc(label)}</option>`).join('')}</select></div><div class="complaint-form-actions"><p class="complaint-stage-note">벌점은 접수 후 검토·판정할 때 입력합니다.</p><button class="btn btn-primary" type="submit" ${earningOptions.length&& !slice.busy?'':'disabled'}>기록 추가</button></div></form>`:'';
-        const rows=items.map(item=>{const decision=item.currentDecision,status=LIVE_COMPLAINT_STATUS_LABELS[item.status]||item.status,tone=item.status==='closed'?'green':item.status==='appealed'?'red':item.status==='under_review'?'blue':'amber';return `<div class="complaint-row"><strong>${esc(liveAccountDisplayName(item.maidProfileId))}</strong><span>${statusBadge(status,tone)}</span><span>${esc(LIVE_COMPLAINT_CATEGORY_LABELS[item.category]||item.category)}</span><span>${decision?`${Number(decision.penaltyScore)||0}점`:'—'}</span><div class="job-actions">${button('상세','live-complaint-detail','outline',`data-id="${esc(item.id)}"`)}</div></div>`;}).join('');
-        return `${form}<section class="card" aria-label="활성 컴플레인과 벌점">${rows||'<div class="state-panel"><p>최근 31일의 컴플레인 기록이 없습니다.</p></div>'}</section>`;
+        const form=admin?`<form id="live-complaint-form" class="card complaint-form live-complaint-form"><div class="field complaint-period-field"><label for="live-complaint-date">청소 일자</label><div class="complaint-period-controls"><input id="live-complaint-date" class="input-control" type="date" value="${esc(source.date??liveKstIsoDate())}" max="${liveKstIsoDate()}">${button(source.status==='loading'?'조회 중':'담당 청소 조회','live-complaint-sources','outline',source.status==='loading'?'disabled':'')}</div>${source.error?cleaningErrorMarkup(source.error):''}</div><div class="field"><label for="live-complaint-earning">메이드·담당 청소</label><select id="live-complaint-earning" class="select-control" ${earningOptions.length?'':'disabled'}>${earningOptions.map(row=>`<option value="${esc(row.inspectionDecisionId)}" ${source.selectedId===row.inspectionDecisionId?'selected':''}>${esc(row.roomNumber)}호 · ${esc(liveAccountDisplayName(row.maidProfileId))} · ${esc(({original:'원청소',inspection_reclean:'검수 재청소',complaint_reclean:'컴플레인 재청소'})[row.sourceKind]||row.sourceKind)} · ${row.inspectionOutcome==='approved'?'승인':'반려'}</option>`).join('')||`<option value="">${esc(sourceEmptyLabel)}</option>`}</select>${source.nextCursor?button('기록 더 보기','live-complaint-more','outline',source.status==='paging'?'disabled':''):''}</div><div class="field"><label for="live-complaint-category">컴플레인 종류</label><select id="live-complaint-category" class="select-control">${Object.entries(LIVE_COMPLAINT_CATEGORY_LABELS).map(([value,label])=>`<option value="${value}" ${source.category===value?'selected':''}>${esc(label)}</option>`).join('')}</select></div><div class="complaint-form-actions"><p class="complaint-stage-note">청소 컴플레인은 검수가 끝난 청소 건에 접수할 수 있습니다.</p><button class="btn btn-primary" type="submit" ${earningOptions.length&& !slice.busy?'':'disabled'}>컴플레인 접수</button></div></form>`:'';
+        const rows=items.map(item=>{const decision=item.currentDecision,status=LIVE_COMPLAINT_STATUS_LABELS[item.status]||item.status,tone=item.status==='closed'?'green':item.status==='appealed'?'red':item.status==='under_review'?'blue':'amber';return `<div class="complaint-row"><strong>${esc(liveAccountDisplayName(item.maidProfileId))}</strong><span>${statusBadge(status,tone)}</span><span>${esc(liveComplaintCategoryLabel(item))}</span><span>${decision?`${Number(decision.penaltyScore)||0}점`:'—'}</span><div class="job-actions">${button('상세','live-complaint-detail','outline',`data-id="${esc(item.id)}"`)}</div></div>`;}).join('');
+        return `${penaltyAction}${form}<section class="card" aria-label="활성 컴플레인과 벌점">${rows||'<div class="state-panel"><p>최근 31일의 컴플레인·벌점 기록이 없습니다.</p></div>'}</section>`;
       }
       function renderLiveComplaintDetail(detail){
         const item=detail.item,history=detail.history||[],admin=state.role==='admin',decision=item.currentDecision,response=item.maidResponse,status=LIVE_COMPLAINT_STATUS_LABELS[item.status]||item.status,tone=item.status==='closed'?'green':item.status==='appealed'?'red':'amber',actions=[];
@@ -5055,8 +5272,8 @@
         if(admin&&item.status==='under_review')actions.push(button('판정','live-complaint-decision-review','primary',`data-id="${esc(item.id)}"`));
         if(!admin&&item.status==='decided'){actions.push(button('내용 확인','live-complaint-response','primary',`data-id="${esc(item.id)}" data-version="${Number(item.version)}" data-response="acknowledged"`));actions.push(button('이의 제기','live-complaint-appeal-review','outline',`data-id="${esc(item.id)}"`));}
         if(admin&&['acknowledged','appealed'].includes(item.status)){actions.push(button('판정 유지·종결','live-complaint-close','primary',`data-id="${esc(item.id)}" data-version="${Number(item.version)}"`));actions.push(button('판정 정정','live-complaint-decision-review','outline',`data-id="${esc(item.id)}" data-correction="true"`));}
-        if(admin&&decision?.reworkRequired&&!item.reworkDecision)actions.push(button('재청소 배정','live-complaint-rework-review','outline',`data-id="${esc(item.id)}"`));
-        return `${detailHeader(`${esc(liveAccountDisplayName(item.maidProfileId))} 컴플레인`,`${esc(LIVE_COMPLAINT_CATEGORY_LABELS[item.category]||item.category)}`)}<div class="detail-grid"><section class="card card-pad"><div class="section-head"><h3>기록 내용</h3>${statusBadge(status,tone)}</div><div class="info-grid"><div class="info-item"><span>메이드</span><strong>${esc(liveAccountDisplayName(item.maidProfileId))}</strong></div><div class="info-item"><span>벌점</span><strong>${decision?`${Number(decision.penaltyScore)||0}점`:'판정 전'}</strong></div><div class="info-item"><span>판정</span><strong>${decision?esc(LIVE_COMPLAINT_FINDING_LABELS[decision.finding]||decision.finding):'대기'}</strong></div><div class="info-item"><span>주급 영향</span><strong>자동 차감 없음</strong></div></div>${response?`<div class="notice notice-warning" style="margin-top:14px"><div><strong>메이드 응답 · ${response.responseType==='appealed'?'이의 제기':'내용 확인'}</strong><br>${response.appealReasonCode?esc(response.appealReasonCode):'추가 사유 없음'}</div></div>`:''}<div class="job-actions" style="margin-top:14px">${actions.join('')}</div></section><aside class="card card-pad"><h3>처리 이력</h3><ol class="timeline">${history.map(event=>`<li><strong>${esc(LIVE_COMPLAINT_STATUS_LABELS[event.toStatus]||event.eventType)}</strong><span>${esc(liveKstDateTimeLabel(event.occurredAt))}</span></li>`).join('')||'<li><strong>처리 이력이 없습니다.</strong></li>'}</ol></aside></div>`;
+        if(admin&&item.originalEarningId&&decision?.reworkRequired&&!item.reworkDecision)actions.push(button('재청소 배정','live-complaint-rework-review','outline',`data-id="${esc(item.id)}"`));
+        return `${detailHeader(`${esc(liveAccountDisplayName(item.maidProfileId))} ${item.category==='manual_penalty'?'벌점':'컴플레인'}`,esc(liveComplaintCategoryLabel(item)))}<div class="detail-grid"><section class="card card-pad"><div class="section-head"><h3>기록 내용</h3>${statusBadge(status,tone)}</div><div class="info-grid"><div class="info-item"><span>메이드</span><strong>${esc(liveAccountDisplayName(item.maidProfileId))}</strong></div><div class="info-item"><span>벌점</span><strong>${decision?`${Number(decision.penaltyScore)||0}점`:'판정 전'}</strong></div><div class="info-item"><span>판정</span><strong>${decision?esc(LIVE_COMPLAINT_FINDING_LABELS[decision.finding]||decision.finding):'대기'}</strong></div><div class="info-item"><span>주급 영향</span><strong>자동 차감 없음</strong></div></div>${item.category==='manual_penalty'?`<div class="info-item manual-penalty-reason"><span>부여 사유</span><strong>${esc(item.reason||'사유 미제공')}</strong></div>`:''}${response?`<div class="notice notice-warning" style="margin-top:14px"><div><strong>메이드 응답 · ${response.responseType==='appealed'?'이의 제기':'내용 확인'}</strong><br>${response.appealReasonCode?esc(response.appealReasonCode):'추가 사유 없음'}</div></div>`:''}<div class="job-actions" style="margin-top:14px">${actions.join('')}</div></section><aside class="card card-pad"><h3>처리 이력</h3><ol class="timeline">${history.map(event=>`<li><strong>${esc(LIVE_COMPLAINT_STATUS_LABELS[event.toStatus]||event.eventType)}</strong><span>${esc(liveKstDateTimeLabel(event.occurredAt))}</span></li>`).join('')||'<li><strong>처리 이력이 없습니다.</strong></li>'}</ol></aside></div>`;
       }
       function renderLiveMaids(){
         const slice=state.remote.accounts,tab=state.adminMaidTab||'workforce',stateMarkup=renderLiveRemoteState(slice,{label:'메이드 운영 정보',retryAction:'refresh-live-accounts'}),maids=(slice.items||[]).filter(account=>account.role==='maid');
@@ -5086,7 +5303,7 @@
       }
       function renderLiveDeveloperRooms(){
         const slice=state.remote.catalog,stateMarkup=renderLiveRemoteState(slice,{label:'객실 등록 정보',retryAction:'refresh-live-catalog'});if(stateMarkup)return `<div class="live-page">${stateMarkup}</div>`;const catalog=slice.data;
-        return `<div class="live-page" data-live-developer-rooms><div class="live-page-head"><h2>객실 등록 관리</h2>${button('새로고침','refresh-live-catalog','outline')}</div><div class="live-summary"><div><span>전체</span><strong>${catalog.summary.total}실</strong></div><div><span>운영 중</span><strong>${catalog.summary.active}실</strong></div><div><span>비활성</span><strong>${catalog.summary.inactive}실</strong></div></div><section class="card card-pad live-developer-capacity-card"><h3>객실 유형별 인원 설정</h3><div class="live-developer-capacity-list">${catalog.roomTypes.map(type=>`<div class="live-developer-capacity-row"><strong>${esc(type.displayName)}</strong><div class="field"><label for="capacity-base-${esc(type.id)}">기준 인원</label><input id="capacity-base-${esc(type.id)}" class="input-control" type="number" min="1" step="1" value="${type.baseOccupancy}"></div><div class="field"><label for="capacity-max-${esc(type.id)}">최대 인원</label><input id="capacity-max-${esc(type.id)}" class="input-control" type="number" min="1" step="1" value="${type.maxOccupancy}"></div>${button('영향 확인','live-capacity-review','outline',`data-id="${esc(type.id)}" ${type.active?'':'disabled'}`)}</div>`).join('')}</div></section><div class="live-developer-room-grid"><section class="card card-pad"><h3>객실 추가</h3><div class="field"><label for="developer-room-type">객실 유형</label><select id="developer-room-type" class="select-control">${catalog.roomTypes.filter(type=>type.active).map(type=>`<option value="${esc(type.id)}">${esc(type.displayName)}</option>`).join('')}</select></div><div class="field"><label for="developer-room-number">호수</label><input id="developer-room-number" class="input-control" inputmode="numeric" maxlength="20"></div>${button('객실 추가','live-catalog-create','primary')}</section><section class="card card-pad"><h3>객실 삭제</h3><div class="field"><label for="developer-room-delete-number">객실 호수</label><input id="developer-room-delete-number" class="input-control" inputmode="numeric" maxlength="20"></div><p class="meta">기록을 보존한 채 비활성화합니다.</p>${button('삭제 영향 확인','live-catalog-deactivate','outline')}</section></div></div>`;
+        return `<div class="live-page" data-live-developer-rooms><div class="live-page-head"><h2>객실 등록 관리</h2>${button('새로고침','refresh-live-catalog','outline')}</div><div class="live-summary"><div><span>전체</span><strong>${catalog.summary.total}실</strong></div><div><span>운영 중</span><strong>${catalog.summary.active}실</strong></div><div><span>비활성</span><strong>${catalog.summary.inactive}실</strong></div></div><section class="card card-pad live-developer-capacity-card"><h3>객실 유형별 인원 설정</h3><div class="live-developer-capacity-list">${catalog.roomTypes.map(type=>`<div class="live-developer-capacity-row"><strong>${esc(type.displayName)}</strong><div class="field"><label for="capacity-base-${esc(type.id)}">기준 인원</label><input id="capacity-base-${esc(type.id)}" class="input-control" type="number" min="1" step="1" value="${type.baseOccupancy}"></div><div class="field"><label for="capacity-max-${esc(type.id)}">최대 인원</label><input id="capacity-max-${esc(type.id)}" class="input-control" type="number" min="1" step="1" value="${type.maxOccupancy}"></div>${button('영향 확인','live-capacity-review','outline',`data-id="${esc(type.id)}" ${type.active?'':'disabled'}`)}</div>`).join('')}</div></section>${renderCatalogImport()}<div class="live-developer-room-grid"><section class="card card-pad"><h3>객실 추가</h3><div class="field"><label for="developer-room-type">객실 유형</label><select id="developer-room-type" class="select-control">${catalog.roomTypes.filter(type=>type.active).map(type=>`<option value="${esc(type.id)}">${esc(type.displayName)}</option>`).join('')}</select></div><div class="field"><label for="developer-room-number">호수</label><input id="developer-room-number" class="input-control" inputmode="numeric" maxlength="4"></div>${button('객실 추가','live-catalog-create','primary')}</section><section class="card card-pad"><h3>객실 삭제</h3><div class="field"><label for="developer-room-delete-number">객실 호수</label><input id="developer-room-delete-number" class="input-control" inputmode="numeric" maxlength="20"></div><p class="meta">기록을 보존한 채 비활성화합니다.</p>${button('삭제 영향 확인','live-catalog-deactivate','outline')}</section></div></div>`;
       }
       const LIVE_PENDING_VIEW_COPY={
         quickReservation:{title:'간편 예약',icon:'calendar',summary:'예약 등록과 일정 조회 API가 준비되면 기존 예약표에 실데이터를 표시합니다.'},
@@ -5122,7 +5339,7 @@
       }
       function renderLiveMore(){
         const actor=state.remote.auth.user,sessionLabel=state.remote.auth.remember?'이 기기에서 로그인 유지':'현재 탭 세션만 유지',pushActive=state.remote.push.status==='active'&&typeof Notification!=='undefined'&&Notification.permission==='granted',maidNotice=actor?.role==='maid'&&!cleaningWorkflowEnabled()?'<div class="live-role-note"><strong>청소 업무 연결이 비활성 상태입니다.</strong><br>관리자에게 운영 설정 확인을 요청하세요.</div>':'';
-        if(actor?.role==='maid'&&state.remote.complaints.showList)return `${detailHeader('컴플레인·벌점','내 청소와 연결된 최근 31일 서버 기록')}${renderLiveComplaints()}`;
+        if(actor?.role==='maid'&&state.remote.complaints.showList)return `${detailHeader('컴플레인·벌점','최근 31일 동안 내게 등록된 기록')}${renderLiveComplaints()}`;
         const installAction=LIVE_RUNTIME.updateWaiting?button('새 버전 적용','apply-app-update','primary'):button(LIVE_RUNTIME.installed?'설치됨':'앱 설치','install-app','outline',LIVE_RUNTIME.installed?'disabled':'');
         const push=state.remote.push,previouslyRegistered=push.subscription?.status==='active',retry=push.status==='error'||push.status==='remembered';
         const pushAction=(pushActive?'':button(retry?'등록 다시 확인':'알림 연결','notification-permission','outline',push.busy?'disabled':''))+
@@ -5130,7 +5347,7 @@
         const testAction=pushActive&&actor?.role==='maid'?button(push.testReplay?'같은 테스트 결과 확인':'이 기기로 테스트 알림 보내기','live-push-test','outline',push.busy||push.testAfter>Date.now()?'disabled':''):'';
         const testResult=push.testMessage?'<p role="status">'+esc(push.testMessage)+'</p>':'';
         const pushCard=['admin','maid'].includes(actor?.role)?settingCard('bell','브라우저 알림',browserNotificationLabel(),pushAction+testAction+testResult):'';
-        return `<div class="view-stack">${maidNotice}<div class="settings-grid">${actor?.role==='admin'?`${settingCard('wallet','청소 가격표','',button('가격표 수정','rates','outline'))}${settingCard('alert','오프라인 완료 확인','',button('기록 보기','live-quarantines','outline'))}` :''}${settingCard('user','계정·로그인',`${esc(actor?.displayName||'계정')} · ${esc(LIVE_ROLE_LABELS[actor?.role]||'역할 확인')} · ${sessionLabel}`,`${button('상태 보기','account-status','outline')}${button('비밀번호 변경','open-password-change','soft')}`)}${settingCard('download','앱 설치',LIVE_RUNTIME.updateWaiting?'새 앱 버전 적용 대기':pwaInstallLabel(),installAction)}${pushCard}${['admin','maid'].includes(actor?.role)?settingCard('bell','앱 알림음','소리가 들리지 않으면 소리 테스트를 눌러 주세요. 잠금 화면 소리는 기기 알림 설정을 따릅니다.',soundSettingsActions()):''}${settingCard('alert','컴플레인·벌점','',button('기록 보기','go-complaints','outline'))}${settingCard('sync','운영 연결',`마지막 확인 ${esc(liveTimeLabel(state.remote.accounts.lastSuccessAt||state.remote.rooms.lastSuccessAt||state.remote.payroll.lastSuccessAt))}`,button('다시 연결','refresh-live-all','outline'))}</div></div>`;
+        return `<div class="view-stack">${maidNotice}<div class="settings-grid">${actor?.role==='admin'?`${cleaningActor('admin')?settingCard('briefcase','퇴실 청소 기준','',button('타입별 기준 보기','cleaning-template-edit','outline')):''}${settingCard('wallet','청소 가격표','',button('가격표 수정','rates','outline'))}${settingCard('alert','오프라인 완료 확인','',button('기록 보기','live-quarantines','outline'))}` :''}${settingCard('user','계정·로그인',`${esc(actor?.displayName||'계정')} · ${esc(LIVE_ROLE_LABELS[actor?.role]||'역할 확인')} · ${sessionLabel}`,`${button('상태 보기','account-status','outline')}${button('비밀번호 변경','open-password-change','soft')}`)}${settingCard('download','앱 설치',LIVE_RUNTIME.updateWaiting?'새 앱 버전 적용 대기':pwaInstallLabel(),installAction)}${pushCard}${['admin','maid'].includes(actor?.role)?settingCard('bell','앱 알림음','소리가 들리지 않으면 소리 테스트를 눌러 주세요. 잠금 화면 소리는 기기 알림 설정을 따릅니다.',soundSettingsActions()):''}${settingCard('alert','컴플레인·벌점','',button('기록 보기','go-complaints','outline'))}${settingCard('sync','운영 연결',`마지막 확인 ${esc(liveTimeLabel(state.remote.accounts.lastSuccessAt||state.remote.rooms.lastSuccessAt||state.remote.payroll.lastSuccessAt))}`,button('다시 연결','refresh-live-all','outline'))}</div></div>`;
       }
 
 
@@ -5712,7 +5929,8 @@
             await openLiveInspection(decisionDetail.submission.id);
           }
         };
-        command.busy=true;render();try{const result=await mutationApiRequest(command.path,{method:command.method,body:command.body,rawBody:command.rawBody??null,contentType:command.contentType||null});if(command.generation!==LIVE_RUNTIME.authGeneration)return;if(/^\/v1\/assignments\//.test(command.path)&&Object.hasOwn(command.body||{},'instructionMemo')){verifyAssignmentInstruction(result.data,command.body);const assignment=result.data?.assignment||result.data;cleaningState().instructionEdits.delete(assignment.cleaningTargetId);cleaningState().manualEdits?.delete(assignment.cleaningTargetId);if(command.path.endsWith('/drafts'))cleaningState().draftSaveResults.set(assignment.cleaningTargetId,{status:'success'});}if(/^\/v1\/(assignments|assignment-change-requests|attempts|inspections)/.test(command.path))invalidateLiveCleaningReadModels();await loadLiveViewData(currentView(),{force:true});await refreshDecision();const uploadedSlot=command.path.match(/\/photo-slots\/([^/]+)\/photos\/[^/]+\/upload/);if(uploadedSlot)cleaningState().uploadStates.delete(uploadedSlot[1]);if(cleaningActor()&&/^\/v1\/(assignments|assignment-change-requests|attempts|inspections|notifications)/.test(command.path))cleaningState().lastReceipt={label:'동일 명령 결과 확인',replayed:true,at:new Date().toISOString()};toast('동일한 요청 키와 내용으로 서버 결과를 확인했습니다.');}catch(error){if(command.generation!==LIVE_RUNTIME.authGeneration)return;if(error.status===409||error.code==='ASSIGNMENT_INSTRUCTION_UNCONFIRMED')await loadLiveViewData(currentView(),{force:true});if(error.code==='STALE_VERSION')await refreshDecision();toast(`${apiErrorCopy(error)}${error.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');}finally{command.busy=false;render();}
+        const validateResult=command.path===MANUAL_PENALTY_PATH?data=>manualPenaltyReceipt(command.body,data):null;
+        command.busy=true;render();try{const result=await mutationApiRequest(command.path,{method:command.method,body:command.body,rawBody:command.rawBody??null,contentType:command.contentType||null,validateResult});if(command.generation!==LIVE_RUNTIME.authGeneration)return;if(/^\/v1\/assignments\//.test(command.path)&&Object.hasOwn(command.body||{},'instructionMemo')){verifyAssignmentInstruction(result.data,command.body);const assignment=result.data?.assignment||result.data;cleaningState().instructionEdits.delete(assignment.cleaningTargetId);cleaningState().manualEdits?.delete(assignment.cleaningTargetId);if(command.path.endsWith('/drafts'))cleaningState().draftSaveResults.set(assignment.cleaningTargetId,{status:'success'});}if(/^\/v1\/(assignments|assignment-change-requests|attempts|inspections)/.test(command.path))invalidateLiveCleaningReadModels();await loadLiveViewData(currentView(),{force:true});await refreshDecision();const uploadedSlot=command.path.match(/\/photo-slots\/([^/]+)\/photos\/[^/]+\/upload/);if(uploadedSlot)cleaningState().uploadStates.delete(uploadedSlot[1]);if(cleaningActor()&&/^\/v1\/(assignments|assignment-change-requests|attempts|inspections|notifications)/.test(command.path))cleaningState().lastReceipt={label:'동일 명령 결과 확인',replayed:true,at:new Date().toISOString()};toast('동일한 요청 키와 내용으로 서버 결과를 확인했습니다.');}catch(error){if(command.generation!==LIVE_RUNTIME.authGeneration)return;if(error.status===409||error.code==='ASSIGNMENT_INSTRUCTION_UNCONFIRMED')await loadLiveViewData(currentView(),{force:true});if(error.code==='STALE_VERSION')await refreshDecision();toast(`${apiErrorCopy(error)}${error.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');}finally{command.busy=false;render();}
       }
       function renderMain(){return `${liveMode()&&uncertainLiveMutation?`<div class="notice notice-warning"><div><strong>앞선 요청 결과 확인이 필요합니다.</strong><br>내용을 변경하기 전에 같은 요청으로 서버 결과를 확인하세요.${button('같은 요청 결과 확인','confirm-uncertain-live-mutation','outline',uncertainLiveMutation.busy?'disabled':'')}</div></div>`:''}${renderMainContent()}`;}
 
@@ -10760,26 +10978,28 @@
               queueAssignmentRefresh(sync);return;
             }
             const hint=frame.payload?.payload;
-            if(sync.connected&&frame.event==='broadcast'&&frame.payload?.event==='changed'&&hint?.version===1&&PUSH_NOTICE_UUID.test(hint.eventId||'')&&Array.isArray(hint.changed)&&hint.changed.some(kind=>kind==='assignments'||kind==='notifications'))queueAssignmentRefresh(sync);
+            if(sync.connected&&frame.event==='broadcast'&&frame.payload?.event==='changed'&&hint?.version===1&&PUSH_NOTICE_UUID.test(hint.eventId||'')&&Array.isArray(hint.changed)&&hint.changed.some(kind=>kind==='assignments'||kind==='notifications'))queueAssignmentRefresh(sync,{assignments:hint.changed.includes('assignments')});
           };
         }catch{fail();}
       }
-      function queueAssignmentRefresh(sync=assignmentUpdates){
+      function queueAssignmentRefresh(sync=assignmentUpdates,{assignments=true}={}){
         if(!sync||!assignmentSyncVisible(sync))return;
         sync.dirty=true;
+        if(assignments)sync.needsAssignments=true;
         if(sync.running||sync.batch)return;
         sync.batch=setTimeout(async()=>{
           sync.batch=null;
           if(!assignmentSyncVisible(sync))return;
           sync.running=true;sync.dirty=false;
+          const needsAssignments=sync.needsAssignments;sync.needsAssignments=false;
           try{
             const [notice,work]=await Promise.allSettled([
-              coalesceLiveLoad('notifications',()=>loadLiveNotifications({quiet:true})),refreshVisibleAssignmentData(sync)
+              coalesceLiveLoad('notifications',()=>loadLiveNotifications({quiet:true})),needsAssignments?refreshVisibleAssignmentData(sync):true
             ]);
             sync.readFailures=notice.status==='fulfilled'&&notice.value!==false&&work.status==='fulfilled'&&work.value!==false?0:Math.min(2,sync.readFailures+1);
           }finally{
             sync.running=false;
-            if(assignmentUpdates===sync){if(sync.dirty)queueAssignmentRefresh(sync);else planAssignmentPoll(sync);}
+            if(assignmentUpdates===sync){if(sync.dirty)queueAssignmentRefresh(sync,{assignments:false});else planAssignmentPoll(sync);}
           }
         },120);
       }
@@ -10891,7 +11111,7 @@
         const current=()=>assignmentSyncVisible(sync)&&cleaningState()===slice&&date===slice.serviceDate&&version===slice.loadRevision;
         if(state.role==='admin'&&!['today','cleaning'].includes(view))return true;
         const fetchRows=async day=>{
-          const {data}=await apiRequest('/v1/assignments?serviceDate='+encodeURIComponent(day));
+          const {data}=await readAssignmentList(day);
           if(!Array.isArray(data?.assignments))throw new Error('Missing assignment list');
           return data.assignments;
         };
@@ -11280,7 +11500,7 @@
         return {expectedExecutionVersion:attempt.executionVersion,expectedAssignmentId:assignment.assignmentId,expectedAssignmentRevision:assignment.revision};
       }
       Object.assign(API_ERROR_COPY,{
-        PREVIOUS_REQUEST_UNCONFIRMED:'앞선 요청 결과를 먼저 확인해 주세요.',CLEANING_TEMPLATE_NOT_CONFIGURED:'해당 객실 유형의 게시된 퇴실 청소 템플릿이 없습니다. 사진 슬롯을 설정하고 게시해 주세요.',
+        PREVIOUS_REQUEST_UNCONFIRMED:'앞선 요청 결과를 먼저 확인해 주세요.',CLEANING_TEMPLATE_NOT_CONFIGURED:'퇴실 청소 기준 미게시 · 더보기에서 해당 타입의 청소 기준을 게시해 주세요.',
         INVALID_CLEANING_TEMPLATE_DURATION:'예상 청소시간은 비워 두거나 1~10080분의 정수로 입력하세요.',
         INVALID_CLEANING_TEMPLATE_SLOTS:'객실 유형별 필수 사진 슬롯과 촬영 이름을 확인하세요.',
         CLEANING_TEMPLATE_VERSION_CONFLICT:'템플릿이 먼저 변경됐습니다. 최신 템플릿을 확인한 뒤 다시 편집하세요.',
@@ -11312,16 +11532,25 @@
         if(!cleaningActor('admin')||cleaningState().busy)return;const generation=LIVE_RUNTIME.authGeneration;
         try{const {data}=await apiRequest('/v1/cleaning-templates?cleaningKind=checkout');if(generation!==LIVE_RUNTIME.authGeneration)return;const templates=data.templates?.roomTypes;if(!Array.isArray(templates))throw new ApiRequestError('templates missing',{status:502,code:'INVALID_RESPONSE'});cleaningState().templates=templates;
           const item=templates.find(t=>t.roomTypeCode===type);
-          if(!item){showModal({title:'청소 템플릿',body:`<div class="rail-list">${templates.map(t=>`<div class="rail-row"><strong>${esc(t.roomTypeName)}</strong>${button(t.currentPublished?'수정':'설정','cleaning-template-edit','outline',`data-id="${esc(t.roomTypeCode)}"`)}</div>`).join('')}</div>`});return;}
+          if(!item){showModal({title:'퇴실 청소 기준',body:`<div class="rail-list">${templates.map(t=>`<div class="rail-row"><div><strong>${esc(t.roomTypeName)}</strong><span>${t.currentPublished?'게시됨':'청소 기준 미게시'}</span></div>${LIVE_ROOM_TYPE_ORDER.includes(t.roomTypeCode)?'':button(t.currentPublished?'수정':'설정','cleaning-template-edit','outline',`data-id="${esc(t.roomTypeCode)}"`)}</div>`).join('')}</div>`});return;}
           const slots=[{slotKey:'cleaning-proof',label:'청소 사진',required:true,displayOrder:0,maxPhotos:20},{slotKey:'bomb-proof',label:'폭탄방 증빙',required:false,displayOrder:1,maxPhotos:10},{slotKey:'issue-proof',label:'특이사항 증빙',required:false,displayOrder:2,maxPhotos:10}];
-          cleaningState().templateEdit={type,expectedVersion:item.expectedVersion,slots};
-          showModal({title:`${item.roomTypeName} 청소 템플릿`,body:`<form id="cleaning-template-form"><div class="field"><label for="cleaning-template-duration">예상시간 · 선택</label><input id="cleaning-template-duration" class="input-control" type="number" min="1" max="10080" value="${item.currentPublished?.durationMinutes??''}"></div></form><p>청소 사진 1~20장 · 폭탄방·특이사항 증빙 별도</p><p class="meta">새 청소 대상부터 적용하며 기존 제출은 바꾸지 않습니다.</p>`,confirmLabel:'게시 확인',confirmAction:'cleaning-template-publish'});
+          if(LIVE_ROOM_TYPE_ORDER.includes(type))return;
+          const published=item.currentPublished?.slots;
+          const selectedSlots=Array.isArray(published)&&published.length?published.map(slot=>{
+            const fields=['slotKey','label','required','displayOrder','maxPhotos','description','section','instanceKey'];
+            return Object.fromEntries(fields.filter(k=>slot[k]!=null).map(k=>[k,slot[k]]));
+          }):slots;
+          cleaningState().templateEdit={type,expectedVersion:item.expectedVersion,slots:selectedSlots};
+          showModal({title:`${esc(item.roomTypeName)} 청소 기준`,body:`<form id="cleaning-template-form">${'<div class="field"><label for="catalog-cleaning-guide">일반 청소 지침</label><textarea id="catalog-cleaning-guide" class="input-control" maxlength="200" required>'+esc(selectedSlots.find(slot=>slot.slotKey==='cleaning-proof')?.description||'')+'</textarea></div>'}<div class="field"><label for="cleaning-template-duration">예상시간 · 선택</label><input id="cleaning-template-duration" class="input-control" type="number" min="1" max="10080" value="${item.currentPublished?.durationMinutes??''}"></div></form><p>청소 사진 1~20장 · 폭탄방·특이사항 증빙 별도</p><p class="meta">새 청소 대상부터 적용하며 기존 제출은 바꾸지 않습니다.</p>`,confirmLabel:'게시 확인',confirmAction:'cleaning-template-publish'});
         }catch(error){toast(apiErrorCopy(error),'error');}
       }
       async function publishCleaningTemplate(){
         if(!cleaningActor('admin'))return;const edit=cleaningState().templateEdit,form=document.getElementById('cleaning-template-form');if(!edit||!form?.reportValidity())return;
         const raw=document.getElementById('cleaning-template-duration').value,durationMinutes=raw===''?null:Number(raw);if(durationMinutes!==null&&(!Number.isInteger(durationMinutes)||durationMinutes<1||durationMinutes>10080)){toast('예상시간을 확인하세요.','error');return;}
-        showLiveConnectionReview({role:'admin',title:'청소 템플릿 게시',body:'<p>청소 사진 1~20장, 폭탄방·특이사항 별도 기준을 게시합니다.</p>',path:'/v1/cleaning-templates',payload:normalizeCleaningTemplateRequest({roomTypeCode:edit.type,cleaningKind:'checkout',expectedVersion:edit.expectedVersion,durationMinutes,slots:edit.slots}),reload:()=>loadLiveCleaning({quiet:true})});
+        const instruction=form.querySelector('#catalog-cleaning-guide')?.value.trim();
+        if(!instruction){toast('이 타입의 청소 지침을 작성해 주세요.','error');return;}
+        const slots=edit.slots.map(slot=>slot.slotKey==='cleaning-proof'?{...slot,description:instruction}:slot);
+        showLiveConnectionReview({role:'admin',title:'청소 템플릿 게시',body:'<p>청소 사진 1~20장, 폭탄방·특이사항 별도 기준을 게시합니다.</p>',path:'/v1/cleaning-templates',payload:normalizeCleaningTemplateRequest({roomTypeCode:edit.type,cleaningKind:'checkout',expectedVersion:edit.expectedVersion,durationMinutes,slots}),reload:()=>Promise.all([loadLiveRoomTypes({quiet:true}),loadLiveCleaning({quiet:true})])});
       }
       async function performCleaningExecution(id,operation){
         if(!cleaningActor('maid')||cleaningState().busy||cleaningState().pending)return;
@@ -11424,7 +11653,7 @@
         PHOTO_ITEM_VERSION_CONFLICT:'사진 항목이 바뀌었습니다. 최신 사진을 조회하고 변경 내용을 확인해 주세요.'
       });
       Object.assign(API_ERROR_COPY,{ASSIGNMENT_ACCESS_REQUIRED:'청소 배정 관리 권한이 없습니다.',ATTEMPT_ACCESS_REQUIRED:'본인에게 통보된 작업만 확인할 수 있습니다.',MAID_REQUIRED:'메이드 계정으로만 수행할 수 있습니다.',ASSIGNMENT_NOT_NOTIFIED:'아직 통보되지 않은 배정은 시작할 수 없습니다.',ATTEMPT_INVALID_TRANSITION:'현재 작업 상태에서는 이 동작을 수행할 수 없습니다.',ATTEMPT_ACTIVATION_NOT_ALLOWED:'현재 작업은 시작할 수 없습니다.',CLEANING_SERVICE_DATE_NOT_DUE:'아직 이 작업의 청소일이 아닙니다.',CLEANING_SERVICE_DATE_EXPIRED:'작업 가능 날짜가 지났습니다. 관리자에게 일정을 확인해 주세요.',CLEANING_WINDOW_NOT_OPEN:'아직 청소 시작 가능 시각이 아닙니다.',CLEANING_WINDOW_EXPIRED:'업무 마감이 지나 새 상태 확인이 필요합니다.',CHECKOUT_NOT_MATERIALIZED:'체크아웃 상태가 확정되지 않아 작업을 시작할 수 없습니다.',ASSIGNMENT_IMPACT_CHANGED:'배정 확정 영향이 바뀌었습니다. 최신 영향을 다시 확인해 주세요.',ASSIGNMENT_DRAFT_STALE_SCHEDULE:'청소 일정이 바뀌었습니다. Preview부터 다시 확인해 주세요.',ASSIGNMENT_AVAILABILITY_STALE:'근무 가능일 version이 바뀌었습니다. 최신 상태를 다시 확인해 주세요.',ASSIGNMENT_MAID_UNAVAILABLE:'선택한 메이드는 해당 날짜에 근무할 수 없습니다.',ASSIGNMENT_COMMIT_NOT_ALLOWED:'현재 배정은 통보 확정할 수 없습니다.',ASSIGNMENT_PREVIEW_DURATION_POLICY_UNCONFIRMED:'예상시간 정책이 확정되지 않아 배정을 결정할 수 없습니다.',NOTIFICATION_ACCESS_REQUIRED:'이 알림을 확인할 권한이 없습니다.',NOTIFICATION_NOT_FOUND:'알림이 없거나 더 이상 접근할 수 없습니다.'});
-      Object.assign(API_ERROR_COPY,{ASSIGNMENT_ROOM_CONFLICT:'같은 객실의 다른 청소 건과 겹칩니다. 청소 대상과 기존 배정을 확인해 주세요.',ASSIGNMENT_VERSION_CONFLICT:'배정 version이 바뀌었습니다. 최신 배정을 확인해 주세요.',ATTEMPT_VERSION_CONFLICT:'작업 수행 version이 바뀌었습니다. 최신 수행 상태를 확인해 주세요.',MAID_ALREADY_IN_PROGRESS:'이미 진행 중인 다른 작업이 있어 이 작업을 시작할 수 없습니다.',PREVIOUS_ROOM_WORKFLOW_ACTIVE:'같은 객실의 이전 작업이 아직 끝나지 않았습니다.',CLEANING_TARGET_NOT_FOUND:'청소 대상을 찾을 수 없습니다. 최신 계획을 확인해 주세요.',ASSIGNMENT_NOT_FOUND:'배정을 찾을 수 없습니다. 최신 목록을 확인해 주세요.',ASSIGNMENT_TARGET_STATE_INVALID:'현재 청소 대상 상태에서는 배정을 변경할 수 없습니다.',ASSIGNMENT_SEQUENCE_CONFLICT:'배정 정보가 변경되었습니다. 새로고침 후 다시 저장해 주세요.',ASSIGNMENT_AVAILABILITY_REQUIRED:'담당자의 근무 가능일 제출이 필요합니다.',ASSIGNMENT_WINDOW_EXPIRED:'배정 작업 시간이 지나 최신 계획이 필요합니다.',PENDING_CHANGE_REQUEST_EXISTS:'이미 확인 대기 중인 담당 변경 요청이 있습니다.',CHANGE_REQUEST_NOT_FOUND:'담당 변경 요청이 없거나 더 이상 처리할 수 없습니다.',STALE_VERSION:'조회 뒤 서버 상태가 바뀌었습니다. 최신 내용을 다시 확인해 주세요.',CAPABILITY_ACCESS_REQUIRED:'현재 계정에 이 작업을 계속할 수행 권한이 없습니다.',ACCOUNT_EXECUTION_LIFECYCLE_REQUIRED:'계정 상태 변경 전에 진행 중 작업의 처리 방법을 결정해 주세요.',RECLEAN_MAID_IMMUTABLE:'재청소 담당자는 이 단계에서 변경할 수 없습니다.',INVALID_ATTEMPT_COMMAND:'현재 작업과 맞지 않는 수행 명령입니다.',ASSIGNMENT_PREVIEW_DATE_NOT_ALLOWED:'선택한 날짜는 배정 Preview를 만들 수 없습니다.',ASSIGNMENT_PREVIEW_LIMIT_EXCEEDED:'한 번에 계산할 수 있는 배정 대상을 초과했습니다.',CLEANING_TEMPLATE_NOT_CONFIGURED:'이 객실 유형의 청소 사진 슬롯이 아직 설정되지 않았습니다.',PIN_ENTITLEMENT_REQUIRED:'현재 통보된 본인 업무에서만 객실 PIN을 볼 수 있습니다.',PIN_ACCESS_REQUIRED:'현재 업무의 객실 PIN 조회 권한이 없습니다.',PIN_REVEAL_AUTHORIZATION_CHANGED:'PIN 조회 권한이 바뀌었습니다. 최신 업무를 다시 확인해 주세요.',ROOM_PIN_UNCONFIGURED:'이 객실에는 조회할 PIN이 아직 설정되지 않았습니다.',ROOM_PIN_MISMATCH_UNRESOLVED:'물리 도어락 PIN 확인이 끝난 뒤 조회할 수 있습니다.',ROOM_PIN_DECRYPT_FAILED:'객실 PIN을 안전하게 불러오지 못했습니다.'});
+      Object.assign(API_ERROR_COPY,{ASSIGNMENT_ROOM_CONFLICT:'같은 객실의 다른 청소 건과 겹칩니다. 청소 대상과 기존 배정을 확인해 주세요.',ASSIGNMENT_VERSION_CONFLICT:'배정 version이 바뀌었습니다. 최신 배정을 확인해 주세요.',ATTEMPT_VERSION_CONFLICT:'작업 수행 version이 바뀌었습니다. 최신 수행 상태를 확인해 주세요.',MAID_ALREADY_IN_PROGRESS:'이미 진행 중인 다른 작업이 있어 이 작업을 시작할 수 없습니다.',PREVIOUS_ROOM_WORKFLOW_ACTIVE:'같은 객실의 이전 작업이 아직 끝나지 않았습니다.',CLEANING_TARGET_NOT_FOUND:'청소 대상을 찾을 수 없습니다. 최신 계획을 확인해 주세요.',ASSIGNMENT_NOT_FOUND:'배정을 찾을 수 없습니다. 최신 목록을 확인해 주세요.',ASSIGNMENT_TARGET_STATE_INVALID:'현재 청소 대상 상태에서는 배정을 변경할 수 없습니다.',ASSIGNMENT_SEQUENCE_CONFLICT:'배정 정보가 변경되었습니다. 새로고침 후 다시 저장해 주세요.',ASSIGNMENT_AVAILABILITY_REQUIRED:'담당자의 근무 가능일 제출이 필요합니다.',ASSIGNMENT_WINDOW_EXPIRED:'배정 작업 시간이 지나 최신 계획이 필요합니다.',PENDING_CHANGE_REQUEST_EXISTS:'이미 확인 대기 중인 담당 변경 요청이 있습니다.',CHANGE_REQUEST_NOT_FOUND:'담당 변경 요청이 없거나 더 이상 처리할 수 없습니다.',STALE_VERSION:'조회 뒤 서버 상태가 바뀌었습니다. 최신 내용을 다시 확인해 주세요.',CAPABILITY_ACCESS_REQUIRED:'현재 계정에 이 작업을 계속할 수행 권한이 없습니다.',ACCOUNT_EXECUTION_LIFECYCLE_REQUIRED:'계정 상태 변경 전에 진행 중 작업의 처리 방법을 결정해 주세요.',RECLEAN_MAID_IMMUTABLE:'재청소 담당자는 이 단계에서 변경할 수 없습니다.',INVALID_ATTEMPT_COMMAND:'현재 작업과 맞지 않는 수행 명령입니다.',ASSIGNMENT_PREVIEW_DATE_NOT_ALLOWED:'선택한 날짜는 배정 Preview를 만들 수 없습니다.',ASSIGNMENT_PREVIEW_LIMIT_EXCEEDED:'한 번에 계산할 수 있는 배정 대상을 초과했습니다.',PIN_ENTITLEMENT_REQUIRED:'현재 통보된 본인 업무에서만 객실 PIN을 볼 수 있습니다.',PIN_ACCESS_REQUIRED:'현재 업무의 객실 PIN 조회 권한이 없습니다.',PIN_REVEAL_AUTHORIZATION_CHANGED:'PIN 조회 권한이 바뀌었습니다. 최신 업무를 다시 확인해 주세요.',ROOM_PIN_UNCONFIGURED:'이 객실에는 조회할 PIN이 아직 설정되지 않았습니다.',ROOM_PIN_MISMATCH_UNRESOLVED:'물리 도어락 PIN 확인이 끝난 뒤 조회할 수 있습니다.',ROOM_PIN_DECRYPT_FAILED:'객실 PIN을 안전하게 불러오지 못했습니다.'});
       const LIVE_CLEANING_PHOTO_URLS=new Set(),LIVE_CLEANING_ACTIVE_PHOTO_URLS=new Map(),LIVE_CLEANING_ACTIVE_PHOTO_ERRORS=new Map(),LIVE_CLEANING_ACTIVE_PHOTO_LOADING=new Set();
       const LIVE_PHOTO_READ_QUEUE=[];let livePhotoReadsActive=0,livePhotoVisibilityObserver=null;
       let liveViewerObjectUrl=null;
@@ -11593,7 +11822,7 @@
         };
         if(needsImpact){slice.commitImpactStatus='loading';slice.commitImpactError=null;}if(!quiet){slice.status='loading';slice.error=null;render();}
         try{
-          const [assignmentResponse,impactResult,planningAvailability,changeResponse,inspections]=await Promise.all([apiRequest(`/v1/assignments?serviceDate=${encodeURIComponent(date)}`),needsImpact?apiRequest(`/v1/assignments/commit-impact?serviceDate=${encodeURIComponent(date)}`).then(response=>({response,error:null})).catch(error=>({response:null,error})):Promise.resolve({response:null,error:null}),needsImpact?loadLiveAssignmentAvailability(date):Promise.resolve(null),livePageItems('/v1/assignment-change-requests?limit=100','requests',current),readInspections()]);if(!current())return false;
+          const [assignmentResponse,impactResult,planningAvailability,changeResponse,inspections]=await Promise.all([readAssignmentList(date),needsImpact?apiRequest(`/v1/assignments/commit-impact?serviceDate=${encodeURIComponent(date)}`).then(response=>({response,error:null})).catch(error=>({response:null,error})):Promise.resolve({response:null,error:null}),needsImpact?loadLiveAssignmentAvailability(date):Promise.resolve(null),livePageItems('/v1/assignment-change-requests?limit=100','requests',current),readInspections()]);if(!current())return false;
           const assignments=Array.isArray(assignmentResponse.data?.assignments)?assignmentResponse.data.assignments:[],changeRequests=changeResponse.requests,attempts=new Map(),photoSlots=new Map(),submissions=new Map();
           {
             const focused=assignments.find(item=>item.roomId===(focusRoomId||slice.focusRoomId||liveRoomDetail?.id)&&item.isCurrent&&item.notifiedAt);
@@ -11703,7 +11932,7 @@
         const slice=cleaningState(),generation=LIVE_RUNTIME.authGeneration,date=slice.serviceDate,revision=++slice.loadRevision,current=()=>generation===LIVE_RUNTIME.authGeneration&&cleaningState()===slice&&date===slice.serviceDate&&revision===slice.loadRevision;
         if(!slice.assignments.length)slice.status='loading';slice.error=null;if(!quiet)render();
         try{
-          const response=await apiRequest('/v1/assignments?serviceDate='+encodeURIComponent(date));if(!current())return false;
+          const response=await readAssignmentList(date);if(!current())return false;
           if(!Array.isArray(response.data?.assignments))throw new ApiRequestError('assignments missing',{status:502,code:'INVALID_RESPONSE'});
           const assignments=response.data.assignments.filter(item=>item.isCurrent===true&&!!item.notifiedAt),ids=new Set(assignments.map(item=>item.assignmentId));
           for(const row of slice.assignments)if(!ids.has(row.assignmentId))revokeMaidAssignment(row,slice);
@@ -11998,13 +12227,13 @@
       }
       function liveCleaningTabButton(id,label,count){return `<button type="button" role="tab" data-action="cleaning-tab" data-tab="${id}" aria-selected="${state.cleaningTab===id}">${esc(label)} ${count}</button>`;}
       function renderLiveAdminAssignmentDashboard(){
-        const slice=cleaningState(),targets=liveAssignmentRows(),visibleTargets=targets.filter(item=>state.assignmentTypeFilter==='all'||!state.assignmentTypeFilter||item.roomTypeCode===state.assignmentTypeFilter),activeType=state.assignmentTypeFilter==='all'?null:{name:LIVE_ROOM_TYPE_LABELS[state.assignmentTypeFilter]},maids=(state.remote.accounts.items||[]).filter(item=>item.role==='maid'&&item.status==='active'),planning=slice.planningAvailability||{status:'idle',items:[]},assigned=targets.filter(item=>item.maidProfileId),dayWord=state.cleaningTab==='assignment-tomorrow'?'내일':'오늘',weekStart=weekStartIso(slice.serviceDate);
+        const slice=cleaningState(),targets=liveAssignmentRows(),visibleTargets=targets.filter(item=>state.assignmentTypeFilter==='all'||!state.assignmentTypeFilter||item.roomTypeCode===state.assignmentTypeFilter),activeType=state.assignmentTypeFilter==='all'?null:{name:LIVE_ROOM_TYPE_LABELS[state.assignmentTypeFilter]||targets.find(row=>row.roomTypeCode===state.assignmentTypeFilter)?.roomTypeName||state.assignmentTypeFilter},maids=(state.remote.accounts.items||[]).filter(item=>item.role==='maid'&&item.status==='active'),planning=slice.planningAvailability||{status:'idle',items:[]},assigned=targets.filter(item=>item.maidProfileId),dayWord=state.cleaningTab==='assignment-tomorrow'?'내일':'오늘',weekStart=weekStartIso(slice.serviceDate);
         const knownKinds=targets.every(item=>item.cleaningKind),knownCarry=targets.every(item=>Number.isInteger(item.rolloverCount)),counts={submitted:planning.status==='ready'?new Set((planning.items||[]).filter(item=>item.current!==false&&item.status!=='superseded').map(item=>item.maidProfileId)).size:'—',total:targets.length,assigned:assigned.length,notified:assigned.filter(item=>item.notifiedAt).length,unassigned:targets.length-assigned.length,carryover:knownCarry?targets.filter(item=>item.rolloverCount>0).length:null,checkout:knownKinds?targets.filter(item=>item.cleaningKind==='checkout').length:'API 미제공',stayover:knownKinds?targets.filter(item=>item.cleaningKind==='stayover').length:'API 미제공',manual:knownKinds?targets.filter(item=>item.cleaningKind==='additional').length:'API 미제공'};
         const history=slice.assignments.filter(item=>item.notifiedAt).map(item=>'<div class="assignment-history-row"><strong>'+esc(liveKstDateTimeLabel(item.notifiedAt))+'</strong><span>'+esc(item.roomNumber)+'호</span><span>'+esc(item.maidDisplayName)+'</span>'+button('배정 이력','cleaning-history','outline','data-id="'+esc(item.cleaningTargetId)+'"')+'</div>').join('');
         return renderAssignmentDashboardView({counts,targets,visibleTargets,activeType,rows:visibleTargets.map(renderLiveAssignmentTableRow).join(''),history,emptyRows:'<tr><td colspan="5"><div class="inline-empty"><h3>이 타입의 청소대상이 없습니다</h3></div></td></tr>',dayWord,weekStart,weekEnd:addIsoDays(weekStart,6),assignmentDate:slice.serviceDate,maidCount:maids.length,addAction:'cleaning-add-review',availability:renderLiveMaidAvailability(maids,planning,true),random:renderLiveRandomAssignmentCard(maids,assigned),typeFilters:renderLiveAssignmentTypeFilters(targets),summary:renderLiveMaidOrderBoard(targets)})+(slice.changeRequests.some(item=>item.status==='pending')?renderAdminChangeRequests():'');
       }
       function renderLiveAssignmentTypeFilters(assignments){
-        const types=['all',...LIVE_ROOM_TYPE_ORDER];return `<div class="assignment-type-filters" role="group" aria-label="청소대상 객실 타입 필터">${types.map(type=>{const items=assignments.filter(item=>type==='all'||item.roomTypeCode===type);return `<button type="button" class="assignment-type-filter" data-action="assignment-type-filter" data-type="${type}" aria-pressed="${(state.assignmentTypeFilter||'all')===type}"><strong>${type==='all'?'전체 객실 타입':esc(LIVE_ROOM_TYPE_LABELS[type])}</strong><span>${items.length}건</span><small>${type==='all'?'랜덤 배정 대상':Number.isSafeInteger((state.remote.roomTypes.items||[]).find(item=>item.code===type)?.baseCleaningFee)?'객실당 '+money(state.remote.roomTypes.items.find(item=>item.code===type).baseCleaningFee):'요금 API 미제공'}</small></button>`;}).join('')}</div>`;
+        const types=['all',...new Set([...LIVE_ROOM_TYPE_ORDER,...assignments.map(row=>row.roomTypeCode).filter(Boolean)])];return `<div class="assignment-type-filters" role="group" aria-label="청소대상 객실 타입 필터">${types.map(type=>{const items=assignments.filter(item=>type==='all'||item.roomTypeCode===type);return `<button type="button" class="assignment-type-filter" data-action="assignment-type-filter" data-type="${esc(type)}" aria-pressed="${(state.assignmentTypeFilter||'all')===type}"><strong>${type==='all'?'전체 객실 타입':esc(LIVE_ROOM_TYPE_LABELS[type]||items[0]?.roomTypeName||type)}</strong><span>${items.length}건</span><small>${type==='all'?'랜덤 배정 대상':Number.isSafeInteger((state.remote.roomTypes.items||[]).find(item=>item.code===type)?.baseCleaningFee)?'객실당 '+money(state.remote.roomTypes.items.find(item=>item.code===type).baseCleaningFee):'요금 API 미제공'}</small></button>`;}).join('')}</div>`;
       }
       function canDecideLiveInspection(id,approve=false){const detail=cleaningState().inspectionDetail,submission=detail?.submission;return cleaningActor('admin')&&detail?.status==='ready'&&!detail.readOnly&&!cleaningState().busy&&!uncertainLiveMutation&&submission?.current!==false&&submission?.id===id&&submission.status==='submitted'&&!((submission.bombReport||submission.bombReportId)&&!submission.bombDecision)&&(!approve||((detail.photos||[]).filter(photo=>!photo.evidenceOnly&&!['bomb-proof','issue-proof'].includes(photo.slotKey)).length>=1&&(detail.photos||[]).filter(photo=>!photo.evidenceOnly&&!['bomb-proof','issue-proof'].includes(photo.slotKey)).length<=20&&(detail.photos||[]).filter(photo=>!photo.evidenceOnly&&!['bomb-proof','issue-proof'].includes(photo.slotKey)).every(photo=>photo.url)));}
       function renderLiveRoomCleaningDetailPage(room){
@@ -12878,7 +13107,61 @@
       async function reviewLivePayrollCorrection(source,id,version,trigger=document.activeElement){const generation=LIVE_RUNTIME.authGeneration,detail=state.remote.payroll.detail;try{version=await latestLiveAdjustmentVersion();if(generation!==LIVE_RUNTIME.authGeneration||state.remote.payroll.detail!==detail||!liveRoleAllowed('admin'))return;}catch(error){toast(apiErrorCopy(error),'error');return;}showModal({title:'주급 금액 정정을 추가할까요?',subtitle:'원본은 보존하고 새 조정 원장을 추가합니다.',trigger,body:'<div class="field"><label for="live-payroll-correction-amount">정정 금액 · 원 단위, 0 제외</label><input id="live-payroll-correction-amount" class="input-control" type="number" step="1" inputmode="numeric" placeholder="예: 10000 또는 -10000"></div>',confirmLabel:'정정 추가',confirmAction:'live-payroll-correction',confirmExtra:`data-source="${esc(source)}" data-id="${esc(id)}" data-version="${Number(version)||0}"`});}
       async function reviewLivePayrollReversal(source,id,version,trigger=document.activeElement){const generation=LIVE_RUNTIME.authGeneration,detail=state.remote.payroll.detail;try{version=await latestLiveAdjustmentVersion();if(generation!==LIVE_RUNTIME.authGeneration||state.remote.payroll.detail!==detail||!liveRoleAllowed('admin'))return;}catch(error){toast(apiErrorCopy(error),'error');return;}showModal({title:'이 원장 항목을 취소할까요?',subtitle:'삭제하지 않고 반대 부호 조정을 추가합니다.',trigger,body:'<div class="notice notice-warning">이미 잠긴 지급 기록은 수정하지 않습니다. 서버가 현재 조정 원장 버전을 다시 확인합니다.</div>',confirmLabel:'취소 조정 추가',confirmAction:'live-payroll-reversal',confirmVariant:'danger',confirmExtra:`data-source="${esc(source)}" data-id="${esc(id)}" data-version="${Number(version)||0}"`});}
       function reviewLivePayrollLateCarry(earningId,version,trigger=document.activeElement){showModal({title:'늦게 확정된 청소비를 다음 주에 반영할까요?',subtitle:'잠긴 지급액은 바꾸지 않고 다음 주 수익으로 이월합니다.',trigger,body:'<div class="notice notice-info">담당 청소비 내역과 이월 기록은 그대로 유지됩니다.</div>',confirmLabel:'다음 주 반영',confirmAction:'live-payroll-late-carry',confirmExtra:`data-id="${esc(earningId)}" data-version="${Number(version)||0}"`});}
-      async function createLiveComplaint(){const slice=state.remote.complaints;if(slice.busy||state.role!=='admin')return;const originalEarningId=document.getElementById('live-complaint-earning')?.value,category=document.getElementById('live-complaint-category')?.value;if(!originalEarningId||!LIVE_COMPLAINT_CATEGORY_LABELS[category]){toast('담당 청소와 컴플레인 종류를 선택해 주세요.','error');return;}const source=state.remote.complaintSources,selected=document.getElementById('live-complaint-date')?.value;if(source.status!=='ready'||selected!==source.date||!source.items.some(({item})=>item.earningId===originalEarningId&&item.earnedOn===selected)){toast('선택한 청소 일자의 담당 청소를 다시 조회해 주세요.','error');return;}await runLiveComplaintMutation({path:'/v1/complaints',body:{originalEarningId,category,expectedVersion:0},label:'컴플레인 기록을 추가했습니다.',openReturned:true});}
+      const MANUAL_PENALTY_PATH='/v1/complaints/manual-penalties';
+      function manualPenaltyReceipt(body,data){
+        const record=data?.complaint;
+        if(!record?.id||record.category!=='manual_penalty'||record.maidProfileId!==body.maidProfileId||!record.currentDecision){
+          throw new ApiRequestError('invalid penalty receipt',{status:502,code:'INVALID_RESPONSE'});
+        }
+      }
+      function openLiveManualPenalty(trigger){
+        if(!liveRoleAllowed('admin')||state.remote.manualPenaltyBusy)return;
+        const accounts=state.remote.accounts;
+        const maids=accounts.status==='ready'?accounts.items.filter(account=>account.role==='maid'):[];
+        const enabled=LIVE_RUNTIME.config?.featureFlags?.manualPenalties===true;
+        const notice=!enabled?'서버 연결 준비 중으로, 아직 벌점을 저장할 수 없습니다.':
+          accounts.status!=='ready'?'메이드 목록을 다시 불러와 주세요.':!maids.length?'등록된 메이드가 없습니다.':'';
+        const options=maids.map(maid=>{
+          const status=maid.status&&maid.status!=='active'?' · '+(LIVE_ACCOUNT_STATUS_LABELS[maid.status]||maid.status):'';
+          return `<option value="${esc(maid.profileId||maid.id)}">${esc(maid.displayName+status)}</option>`;
+        }).join('');
+        showModal({title:'벌점 추가',trigger,body:`<form id="live-manual-penalty-form" class="detail-stack">
+          <div class="field"><label for="manual-penalty-maid">메이드</label><select id="manual-penalty-maid" name="maid" class="select-control" required><option value="">메이드 선택</option>${options}</select></div>
+          <div class="field"><label for="manual-penalty-score">벌점 (1~10점)</label><input id="manual-penalty-score" name="score" class="input-control" type="number" min="1" max="10" step="1" required></div>
+          <div class="field"><label for="manual-penalty-reason">부여 사유</label><textarea id="manual-penalty-reason" name="reason" class="input-control" rows="3" maxlength="500" required></textarea></div>
+          ${notice?`<p class="complaint-stage-note" role="status">${esc(notice)}</p>`:''}</form>`,
+          confirmLabel:'벌점 저장',confirmAction:'live-manual-penalty-save',confirmExtra:notice?'disabled':'',closeLabel:'닫기'});
+      }
+      async function saveLiveManualPenalty(form){
+        const remote=state.remote;
+        if(!liveRoleAllowed('admin')||!LIVE_RUNTIME.config?.featureFlags?.manualPenalties||remote.manualPenaltyBusy||uncertainLiveMutation||!form.isConnected)return;
+        const {maid,score,reason}=form.elements;
+        const maidProfileId=maid.value,penaltyScore=score.valueAsNumber;
+        const knownMaid=remote.accounts.status==='ready'&&remote.accounts.items.some(account=>account.role==='maid'&&(account.profileId||account.id)===maidProfileId);
+        if(!form.reportValidity())return;
+        if(!knownMaid||!Number.isInteger(penaltyScore)||penaltyScore<1||penaltyScore>10){toast('메이드와 1~10점 사이의 벌점을 확인해 주세요.','error');return;}
+        if(!reason.value.trim()||reason.value.trim().length>500){reason.focus();toast('부여 사유를 500자 이내로 입력해 주세요.','error');return;}
+        const body={maidProfileId,penaltyScore,reason:reason.value.trim(),expectedVersion:0};
+        const generation=LIVE_RUNTIME.authGeneration,button=form.closest('.modal').querySelector('[data-action="live-manual-penalty-save"]');
+        remote.manualPenaltyBusy=true;button.disabled=true;
+        for(const field of [maid,score,reason])field.disabled=true;
+        try{
+          await mutationApiRequest(MANUAL_PENALTY_PATH,{body,validateResult:data=>manualPenaltyReceipt(body,data)});
+          if(generation!==LIVE_RUNTIME.authGeneration)return;
+          if(form.isConnected)closeModal();
+          toast('벌점을 추가했습니다.');
+          await loadLiveComplaints({quiet:true});
+        }catch(error){
+          if(generation===LIVE_RUNTIME.authGeneration)toast(apiErrorCopy(error,'벌점을 저장하지 못했습니다.'),'error');
+        }finally{
+          remote.manualPenaltyBusy=false;
+          if(generation===LIVE_RUNTIME.authGeneration){
+            for(const field of [maid,score,reason])field.disabled=false;
+            button.disabled=false;render();
+          }
+        }
+      }
+      async function createLiveComplaint(){const slice=state.remote.complaints;if(slice.busy||state.role!=='admin')return;const inspectionDecisionId=document.getElementById('live-complaint-earning')?.value,category=document.getElementById('live-complaint-category')?.value;if(!inspectionDecisionId||!LIVE_COMPLAINT_CATEGORY_LABELS[category]){toast('담당 청소와 컴플레인 종류를 선택해 주세요.','error');return;}const source=state.remote.complaintSources,selected=document.getElementById('live-complaint-date')?.value;if(!['ready','paging'].includes(source.status)||selected!==source.date||!source.items.some(row=>row.inspectionDecisionId===inspectionDecisionId&&row.workDate===selected)){toast('선택한 청소 일자의 담당 청소를 다시 조회해 주세요.','error');return;}await runLiveComplaintMutation({path:'/v1/complaints',body:{inspectionDecisionId,category,expectedVersion:0},label:'컴플레인 기록을 추가했습니다.',openReturned:true});}
       async function openLiveComplaintDetail(complaintId){
         const slice=state.remote.complaints;if(slice.busy)return;slice.busy=true;slice.error=null;render();
         try{const {data}=await apiRequest(`/v1/complaints/${encodeURIComponent(complaintId)}`),item=data?.complaint||data?.case||data;if(!item?.id)throw new ApiRequestError('complaint missing',{status:502,code:'INVALID_RESPONSE'});const history=[];let cursor=null,pageCount=0;do{const suffix=cursor?`?limit=100&cursor=${encodeURIComponent(cursor)}`:'?limit=100',{data:historyData}=await apiRequest(`/v1/complaints/${encodeURIComponent(complaintId)}/history${suffix}`);history.push(...(historyData?.events||historyData?.history||[]));cursor=historyData?.nextCursor||null;pageCount+=1;}while(cursor&&pageCount<20);slice.detail={item,history};slice.history=history;render();requestAnimationFrame(()=>{window.scrollTo(0,0);document.getElementById('main-content')?.focus({preventScroll:true});});}
@@ -12892,9 +13175,9 @@
         finally{slice.busy=false;}
       }
       function currentLiveComplaint(id){const detail=state.remote.complaints.detail?.item;return detail?.id===id?detail:(state.remote.complaints.items||[]).find(item=>item.id===id)||null;}
-      function reviewLiveComplaintDecision(id,correction=false,trigger=document.activeElement){const item=currentLiveComplaint(id);if(!item)return;showModal({title:correction?'컴플레인 판정을 정정할까요?':'컴플레인 판정을 기록할까요?',subtitle:'벌점은 평가 참고이며 주급에서 자동 차감되지 않습니다.',trigger,body:`<div class="field"><label for="live-complaint-finding">판정</label><select id="live-complaint-finding" class="select-control"><option value="confirmed">확인됨</option><option value="unverifiable">확인 불가</option><option value="false">사실 아님</option></select></div><div class="field"><label for="live-complaint-penalty">벌점 · 0–10점</label><input id="live-complaint-penalty" class="input-control" type="number" min="0" max="10" step="1" value="${Number(item.currentDecision?.penaltyScore)||0}"></div><label class="choice"><input id="live-complaint-rework" type="checkbox" ${item.currentDecision?.reworkRequired?'checked':''}><span><strong>재청소 필요</strong><span>판정 뒤 별도 배정 단계에서 담당·보상액 확정</span></span></label>`,confirmLabel:correction?'판정 정정':'판정 기록',confirmAction:'live-complaint-decision',confirmExtra:`data-id="${esc(id)}" data-version="${Number(item.version)||0}" data-correction="${correction?'true':'false'}"`});}
+      function reviewLiveComplaintDecision(id,correction=false,trigger=document.activeElement){const item=currentLiveComplaint(id);if(!item)return;showModal({title:correction?'컴플레인 판정을 정정할까요?':'컴플레인 판정을 기록할까요?',subtitle:'벌점은 평가 참고이며 주급에서 자동 차감되지 않습니다.',trigger,body:`<div class="field"><label for="live-complaint-finding">판정</label><select id="live-complaint-finding" class="select-control"><option value="confirmed">확인됨</option><option value="unverifiable">확인 불가</option><option value="false">사실 아님</option></select></div><div class="field"><label for="live-complaint-penalty">벌점 · 0–10점</label><input id="live-complaint-penalty" class="input-control" type="number" min="0" max="10" step="1" value="${Number(item.currentDecision?.penaltyScore)||0}"></div>${item.category==='manual_penalty'?'':`<label class="choice"><input id="live-complaint-rework" type="checkbox" ${item.currentDecision?.reworkRequired?'checked':''}><span><strong>재청소 필요</strong><span>판정 뒤 별도 배정 단계에서 담당·보상액 확정</span></span></label>`}`,confirmLabel:correction?'판정 정정':'판정 기록',confirmAction:'live-complaint-decision',confirmExtra:`data-id="${esc(id)}" data-version="${Number(item.version)||0}" data-correction="${correction?'true':'false'}"`});}
       function reviewLiveComplaintAppeal(id,trigger=document.activeElement){const item=currentLiveComplaint(id);if(!item)return;showModal({title:'판정에 이의를 제기할까요?',subtitle:'판정과 벌점을 직접 바꾸지 않고 관리자 재검토를 요청합니다.',trigger,body:'<div class="field"><label for="live-complaint-appeal">이의 사유</label><select id="live-complaint-appeal" class="select-control"><option value="work_completed_as_required">요구된 작업을 완료함</option><option value="evidence_misinterpreted">증빙 해석이 다름</option><option value="not_responsible">담당 범위가 아님</option><option value="timeline_mismatch">시간대가 일치하지 않음</option></select></div>',confirmLabel:'이의 제출',confirmAction:'live-complaint-appeal',confirmExtra:`data-id="${esc(id)}" data-version="${Number(item.version)||0}"`});}
-      function reviewLiveComplaintRework(id,trigger=document.activeElement){const item=currentLiveComplaint(id),maids=(state.remote.accounts.items||[]).filter(account=>account.role==='maid'&&account.status==='active');if(!item?.currentDecision||!maids.length){toast('활성 메이드와 최신 판정을 다시 확인해 주세요.','error');return;}showModal({title:'재청소를 배정할까요?',subtitle:'담당자와 보상액을 서버 결정 기록에 추가합니다.',trigger,body:`<div class="field"><label for="live-complaint-rework-maid">담당 메이드</label><select id="live-complaint-rework-maid" class="select-control">${maids.map(maid=>`<option value="${esc(maid.profileId||maid.id)}">${esc(maid.displayName)}</option>`).join('')}</select></div><div class="field"><label for="live-complaint-rework-amount">보상액</label><input id="live-complaint-rework-amount" class="input-control" type="number" min="0" step="1" value="0"></div>`,confirmLabel:'재청소 배정',confirmAction:'live-complaint-rework',confirmExtra:`data-id="${esc(id)}" data-version="${Number(item.version)||0}" data-decision="${esc(item.currentDecision.id||item.currentDecision.decisionId||'')}"`});}
+      function reviewLiveComplaintRework(id,trigger=document.activeElement){const item=currentLiveComplaint(id),maids=(state.remote.accounts.items||[]).filter(account=>account.role==='maid'&&account.status==='active');if(!item?.originalEarningId||!item.currentDecision||!maids.length){toast('활성 메이드와 최신 판정을 다시 확인해 주세요.','error');return;}showModal({title:'재청소를 배정할까요?',subtitle:'담당자와 보상액을 서버 결정 기록에 추가합니다.',trigger,body:`<div class="field"><label for="live-complaint-rework-maid">담당 메이드</label><select id="live-complaint-rework-maid" class="select-control">${maids.map(maid=>`<option value="${esc(maid.profileId||maid.id)}">${esc(maid.displayName)}</option>`).join('')}</select></div><div class="field"><label for="live-complaint-rework-amount">보상액</label><input id="live-complaint-rework-amount" class="input-control" type="number" min="0" step="1" value="0"></div>`,confirmLabel:'재청소 배정',confirmAction:'live-complaint-rework',confirmExtra:`data-id="${esc(id)}" data-version="${Number(item.version)||0}" data-decision="${esc(item.currentDecision.id||item.currentDecision.decisionId||'')}"`});}
       async function markLiveNotificationRead(notificationId){const slice=state.remote.notifications;if(slice.busy)return null;slice.busy=true;try{const result=await mutationApiRequest(`/v1/notifications/${encodeURIComponent(notificationId)}/read`);await loadLiveNotifications({quiet:true});render();return result.data?.notification||null;}catch(error){slice.error=error;toast(`${apiErrorCopy(error)}${error.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');return null;}finally{slice.busy=false;}}
       function renderLiveNotificationListMarkup(){const slice=state.remote.notifications,filter=state.notificationFilter||'all',items=(slice.items||[]).filter(item=>filter==='unread'?!item.readAt:filter==='action'?item.requiresAction&&!item.resolvedAt:true),buttons=[['all','전체'],['unread','안 읽음'],['action','처리 필요']].map(([value,label])=>`<button class="btn btn-ghost" type="button" data-action="notification-filter" data-filter="${value}" aria-pressed="${filter===value}">${label}</button>`).join('');return `${slice.error?cleaningErrorMarkup(slice.error):''}<div class="notification-toolbar"><div class="notification-filter-group" role="group" aria-label="알림 필터">${buttons}</div><div class="notification-toolbar-actions"><button class="btn btn-outline" type="button" data-action="notification-mark-all-read" ${(slice.items||[]).some(item=>!item.readAt)&&!slice.busy?'':'disabled'}>모두 읽음</button></div></div><div class="notification-list">${items.map(item=>`<button class="notification-card ${item.readAt?'':'unread'}" type="button" data-action="notification-open" data-notification-id="${esc(item.id)}"><span class="notification-dot"></span><span class="notification-copy"><strong>${esc(item.title)}</strong><p>${esc(item.body)}</p><span class="notification-meta"><span>${esc(liveKstDateTimeLabel(item.occurredAt))}</span><span>${esc(['availability_change_requested','availability_change_approved','availability_change_rejected'].includes(item.category)?'근무 가능일':item.category)}</span><span class="notification-chip ${item.resolvedAt?'handled':item.requiresAction?'action':''}">${item.resolvedAt?'처리 완료':item.requiresAction?'확인 필요':'안내'}</span></span></span><span class="notification-cta">관련 화면 ${icon('chevronRight','icon-sm')}</span></button>`).join('')||'<section class="notification-empty"><h3>알림이 없습니다</h3><p>선택한 조건의 운영 알림이 없습니다.</p></section>'}</div>`;}
       async function openPendingPushNotice(){
@@ -13020,6 +13303,8 @@
         const id=el.dataset.id,maidProfileId=el.dataset.maid,cycle=maidProfileId?livePayrollCycleForAction(maidProfileId):null;
         if(action==='refresh-live-payroll'){void loadLivePayroll();return;}
         if(action==='live-payroll-marker-retry'){void retryLiveRemittanceMarker(el.dataset.maid);return;}
+        if(action==='live-manual-penalty-open'){openLiveManualPenalty(el);return;}
+        if(action==='live-manual-penalty-save'){document.getElementById('live-manual-penalty-form')?.requestSubmit();return;}
         if(action==='refresh-live-complaints'){void loadLiveComplaints();return;}
         if(action==='live-payroll-week-shift'){const offset=Number(el.dataset.offset),weekStart=offset===0?weekStartIso(liveKstIsoDate()):addIsoDays(state.remote.payroll.weekStart||weekStartIso(liveKstIsoDate()),offset);if([-7,0,7].includes(offset)&&weekStart<=weekStartIso(liveKstIsoDate()))void loadLivePayroll({weekStart});return;}
         if(action==='live-payroll-detail'){void openLivePayrollDetail(maidProfileId);return;}
@@ -13079,17 +13364,18 @@
       ['submit-live-account-create','confirm-live-account-role','confirm-live-account-status','confirm-live-account-unlock','confirm-live-account-reset-password'].forEach(action=>mutationActions.add(action));
       ['submit-live-reservation-create','submit-live-reservation-update','confirm-live-reservation-room-move','confirm-live-reservation-cancel','confirm-live-reservation-checkout','submit-live-room-master-data','submit-live-cleaning-request','confirm-live-cleaning-cancel','live-candle-change','submit-live-room-candle','submit-live-room-block','submit-live-room-issue','submit-live-room-pin-sync','resolve-live-room-operation','submit-live-availability','live-availability-decision'].forEach(action=>mutationActions.add(action));
       ['live-pin-prepare','live-pin-confirm','live-pin-rollback'].forEach(action=>mutationActions.add(action));
-      const livePayrollComplaintActions=new Set(['refresh-live-payroll','refresh-live-complaints','live-payroll-week-shift','live-payroll-detail','live-payroll-start-review','live-payroll-start','live-payroll-carry-review','live-payroll-carry','live-payroll-result-review','live-payroll-result','live-payroll-correction-review','live-payroll-correction','live-payroll-reversal-review','live-payroll-reversal','live-payroll-late-carry-review','live-payroll-late-carry','live-complaint-detail','live-complaint-review','live-complaint-decision-review','live-complaint-decision','live-complaint-response','live-complaint-appeal-review','live-complaint-appeal','live-complaint-close','live-complaint-rework-review','live-complaint-rework']);
+      const livePayrollComplaintActions=new Set(['live-manual-penalty-open','live-manual-penalty-save','refresh-live-payroll','refresh-live-complaints','live-payroll-week-shift','live-payroll-detail','live-payroll-start-review','live-payroll-start','live-payroll-carry-review','live-payroll-carry','live-payroll-result-review','live-payroll-result','live-payroll-correction-review','live-payroll-correction','live-payroll-reversal-review','live-payroll-reversal','live-payroll-late-carry-review','live-payroll-late-carry','live-complaint-detail','live-complaint-review','live-complaint-decision-review','live-complaint-decision','live-complaint-response','live-complaint-appeal-review','live-complaint-appeal','live-complaint-close','live-complaint-rework-review','live-complaint-rework']);
       livePayrollComplaintActions.forEach(action=>rebuiltActions.add(action));
       ['live-payroll-toggle','live-payroll-reconfirm','live-payroll-toggle-save','live-payroll-reset-pending','live-payroll-marker-retry'].forEach(action=>{livePayrollComplaintActions.add(action);rebuiltActions.add(action);});
-      ['live-payroll-start','live-payroll-carry','live-payroll-result','live-payroll-correction','live-payroll-reversal','live-payroll-late-carry','live-complaint-review','live-complaint-decision','live-complaint-response','live-complaint-appeal','live-complaint-close','live-complaint-rework','retire-live-push'].forEach(action=>mutationActions.add(action));
+      ['live-manual-penalty-save','live-payroll-start','live-payroll-carry','live-payroll-result','live-payroll-correction','live-payroll-reversal','live-payroll-late-carry','live-complaint-review','live-complaint-decision','live-complaint-response','live-complaint-appeal','live-complaint-close','live-complaint-rework','retire-live-push'].forEach(action=>mutationActions.add(action));
       for(const action of ['live-push-test','retire-live-push','live-sound-toggle','live-sound-test'])rebuiltActions.add(action);
       rebuiltActions.add('live-inspection-photo');
       rebuiltActions.add('live-registered-photo');
       ['cleaning-submit-confirm','live-cleaning-history-detail','live-inspection-photo-retry','live-cleaning-photo','live-maid-detail','live-maid-work-history'].forEach(action=>rebuiltActions.add(action));
       liveConnectionActions.forEach(action=>rebuiltActions.add(action));
       ['room-operations-review','room-operations-save','room-operations-cancel','room-operations-retry'].forEach(action=>rebuiltActions.add(action));
-      rebuiltActions.add('live-complaint-sources');
+      rebuiltActions.add('live-complaint-sources');rebuiltActions.add('live-complaint-more');
+      for(const action of ['catalog-import-template','catalog-import-preview','catalog-import-apply'])rebuiltActions.add(action);
       rebuiltActions.add('live-photo-retry');rebuiltActions.add('live-photo-discard');rebuiltActions.add('live-offline-sync');
       ['cleaning-save-notify','cleaning-preview-clear','cleaning-add-review','cleaning-add-room'].forEach(action=>rebuiltActions.add(action));
       ['live-post-reset','live-post-refresh','live-post-new','live-post-remove','live-post-save','live-post-candle','live-post-candle-save','live-post-photo','live-post-close'].forEach(action=>rebuiltActions.add(action));
@@ -13148,7 +13434,7 @@
           if(a==='live-post-close')void closeLivePostReport(id,el.dataset.report);
           return;
         }
-        if(a==='template'||a.startsWith('template-')||a==='publish-template'||a.startsWith('cleaning-template-'))return;
+        if(a==='template'||a.startsWith('template-')||a==='publish-template'||(!liveRoleAllowed('admin')&&a.startsWith('cleaning-template-')))return;
         if(a==='cleaning-save-notify'){void saveAndNotifyLiveAssignments();return;}
         if(a==='cleaning-preview-clear'){if(cleaningActor('admin')&&!cleaningState().busy){cleaningState().preview=null;render();}return;}
         if(a==='cleaning-add-review'){
@@ -13163,6 +13449,10 @@
           return;
         }
         if(a==='live-photo-discard'){void discardLivePhotoQueue(id);return;}if(a==='live-photo-retry'){retryLivePhotoQueue(id);return;}if(a==='live-offline-sync'){void syncLiveOfflineCompletions();return;}
+        if(a==='catalog-import-template'){void downloadCatalogTemplate();return;}
+        if(a==='catalog-import-preview'){void previewCatalogFile();return;}
+        if(a==='catalog-import-apply'){void applyCatalogFile();return;}
+        if(a==='live-complaint-more'){void loadLiveComplaintSources({more:true});return;}
         if(a==='live-complaint-sources'){const value=document.getElementById('live-complaint-date')?.value;if(value)void loadLiveComplaintSources({date:value});return;}
         if(liveMode()&&liveConnectionActions.has(a)){void handleLiveConnectionAction(a,el);return;}
         const mutationKey=mutationActions.has(a)?[a,id||'',el.dataset.room||'',el.dataset.reservation||'',el.dataset.submission||'',el.dataset.week||'',el.dataset.maid||''].join(':'):'';if(mutationKey&&mutationActionLocks.has(mutationKey))return;if(mutationKey){mutationActionLocks.add(mutationKey);queueMicrotask(()=>mutationActionLocks.delete(mutationKey));}
@@ -13722,8 +14012,8 @@
         }
         if(a==='assignment-type-filter'){
           const type=el.dataset.type;
-          if(state.role!=='admin'||!['all',...Object.keys(ROOM_TYPES)].includes(type))return;
-          state.assignmentTypeFilter=type;render();requestAnimationFrame(()=>document.querySelector(`[data-action="assignment-type-filter"][data-type="${type}"]`)?.focus());return;
+          if(state.role!=='admin'||!(type==='all'||Object.hasOwn(ROOM_TYPES,type)||liveMode()&&liveAssignmentRows().some(row=>row.roomTypeCode===type)))return;
+          state.assignmentTypeFilter=type;render();requestAnimationFrame(()=>document.querySelector(`[data-action="assignment-type-filter"][data-type="${CSS.escape(type)}"]`)?.focus());return;
         }
         if(a==='admin-maid-tab'){const tab=el.dataset.tab;if(!['workforce','history','pay','complaints'].includes(tab))return;state.adminMaidTab=tab;render();requestAnimationFrame(()=>document.querySelector(`[data-action="admin-maid-tab"][data-tab="${tab}"]`)?.focus());if(liveMode())void loadLiveViewData('maids');return;}
         if(a==='admin-pay-week'){
@@ -14339,6 +14629,9 @@
         if(e.target.id==='live-account-create-form'){
           e.preventDefault();e.stopImmediatePropagation();if(liveMode())void createLiveAccountFromForm();
           return;
+        }
+        if(e.target.id==='live-manual-penalty-form'){
+          e.preventDefault();e.stopImmediatePropagation();void saveLiveManualPenalty(e.target);return;
         }
         if(e.target.id==='live-complaint-form'){
           e.preventDefault();e.stopImmediatePropagation();if(liveMode())void createLiveComplaint();

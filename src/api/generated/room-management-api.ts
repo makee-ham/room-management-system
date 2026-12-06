@@ -980,6 +980,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/developer/room-catalog/import/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 객실 타입·호실 Excel 빈 양식 다운로드
+         * @description 개발자 세션으로 양식을 내려받아 호실 열에 숫자 1~4자리를 텍스트로 입력합니다. 두 시트를 작성한 뒤 일괄 등록 미리보기를 요청하세요.
+         */
+        get: operations["downloadDeveloperRoomCatalogImportTemplate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/developer/room-catalog/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 객실 타입과 호실의 행별 일괄 등록 미리보기
+         * @description 개발자 전용. 신규·동일·충돌을 분류하고 오류가 없으면 현재 세션에서 확정 가능한 5분 유효 확인값을 발급합니다.
+         */
+        post: operations["previewDeveloperRoomCatalogImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/developer/room-catalog/import/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 검토한 객실 타입과 호실을 한 번에 등록
+         * @description 미리보기에 사용한 두 시트의 행과 확인값을 다시 보냅니다. 서버는 원본 행 지문과 현재 카탈로그를 검증한 뒤 신규 항목을 함께 반영합니다. 응답 유실 시 같은 본문·키로 재시도합니다.
+         */
+        post: operations["applyDeveloperRoomCatalogImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/developer/room-catalog": {
         parameters: {
             query?: never;
@@ -1210,8 +1270,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * PIN Sheet 121실 전체 복구 요청
-         * @description Supabase 121실 정본 snapshot으로 삭제·정렬·변조된 Sheet 행을 deterministic A2:H122 범위에 복구하는 server-owned command입니다. source-approved exact target identity와 singleton fence를 검증하고 Sheet 값을 DB로 읽어들이지 않습니다.
+         * 등록된 전체 객실의 PIN 시트 재동기화 요청
+         * @description 요청 시점에 등록된 전체 객실 목록을 고정해 전용 시트에 반영합니다. 응답의 roomCount는 이번 작업의 실제 객실 수입니다. 목록이 비어 있거나 쓰기 전에 달라졌으면 처리를 중단합니다. 시트의 값으로 객실 PIN을 변경하지 않습니다.
          */
         post: operations["requestRoomPinSheetFullResync"];
         delete?: never;
@@ -2007,13 +2067,13 @@ export interface paths {
         };
         /**
          * 객실 유형별 현재 퇴실 청소 템플릿 조회
-         * @description 비밀번호 변경을 완료한 active business admin의 live session 전용입니다. 네 객실 유형을 항상 반환하고 미설정 유형은 configured=false/currentPublished=null입니다. 예약 차단을 숨기는 fallback이나 운영 seed를 만들지 않습니다.
+         * @description 비밀번호 변경을 완료한 active business admin의 live session 전용입니다. 기존 네 유형과 활성 신규 타입을 반환하고 미설정 유형은 configured=false/currentPublished=null입니다. 예약 차단을 숨기는 fallback이나 운영 seed를 만들지 않습니다.
          */
         get: operations["listCleaningTemplates"];
         put?: never;
         /**
          * 퇴실 청소 템플릿의 불변 새 버전 게시
-         * @description active business admin/live session 전용 command입니다. 한 객실 유형의 current published version을 expectedVersion(최초 0)으로 CAS 검증하고, 기존 published를 retired로 보존한 뒤 immutable version과 normalized slot rows를 원자 게시합니다. 기본 v9 요청은 cleaning-proof/bomb-proof/issue-proof의 정규 3개 사진 모음이며 사진 3장이나 업로드 순서를 뜻하지 않습니다. 기존 v8 A-contract 게시도 호환되고, maxPhotos 없는 pre-A 요청은 완료 receipt 재생만 허용하며 과거 snapshot은 재작성하지 않습니다. 같은 actor/command/Idempotency-Key와 canonical request hash는 replay되고 다른 payload 재사용은 409입니다. #382에 따라 역할별 정규 객체의 배열 위치만 다른 6개 순서를 모두 허용합니다. 서버는 displayOrder로 정렬해 canonical request hash·저장·응답을 유지하고 역할별 key/order/label/필수 여부/최대 수 및 중복·누락 검증은 바꾸지 않습니다. 게시 자체는 수신자의 행동을 요구하지 않아 notification/outbox를 만들지 않습니다.
+         * @description active business admin/live session 전용 command입니다. 한 객실 유형의 current published version을 expectedVersion(최초 0)으로 CAS 검증하고, 기존 published를 retired로 보존한 뒤 immutable version과 normalized slot rows를 원자 게시합니다. 기본 v9 요청은 cleaning-proof/bomb-proof/issue-proof의 정규 3개 사진 모음이며 사진 3장이나 업로드 순서를 뜻하지 않습니다. 기존 v8 A-contract 게시도 호환되고, maxPhotos 없는 pre-A 요청은 완료 receipt 재생만 허용하며 과거 snapshot은 재작성하지 않습니다. 같은 actor/command/Idempotency-Key와 canonical request hash는 replay되고 다른 payload 재사용은 409입니다. #382에 따라 역할별 정규 객체의 배열 위치만 다른 6개 순서를 모두 허용합니다. 서버는 displayOrder로 정렬해 canonical request hash·저장·응답을 유지하고 역할별 key/order/label/필수 여부/최대 수 및 중복·누락 검증은 바꾸지 않습니다. 신규 타입의 일반 청소 기준은 cleaning-proof의 description에 직접 작성합니다. 게시 전에는 해당 타입을 배정할 수 없습니다. 게시 자체는 수신자의 행동을 요구하지 않아 notification/outbox를 만들지 않습니다.
          */
         post: operations["publishCleaningTemplate"];
         delete?: never;
@@ -2256,10 +2316,30 @@ export interface paths {
         get: operations["listComplaints"];
         put?: never;
         /**
-         * 승인된 원 청소 컴플레인 접수
-         * @description active business admin이 원 수익 ID만 전달하면 서버가 room/target/attempt/submission/approved inspection/maid를 실제 FK로 확정합니다. 승인 후 경과 시간은 접수를 차단하지 않으며 자유문·고객정보·PIN·사진 locator는 입력할 수 없습니다.
+         * 검수를 마친 원청소 또는 재청소의 컴플레인 접수
+         * @description 관리자는 조회한 inspectionDecisionId로 해당 검수 건을 지정합니다. 승인·반려 및 수익 유무와 관계없이 접수하며 기한 제한은 없습니다. 기존 originalEarningId 방식도 지원합니다. 두 ID 중 하나만 전달합니다. 접수는 새 재청소 배정이나 금전 기록을 생성하지 않습니다.
          */
         post: operations["createComplaint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/complaints/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 청소일·객실별 컴플레인 접수 대상 조회
+         * @description 한국 시간의 현장 완료일을 기준으로 검수 결과가 있는 업무를 조회합니다. 원청소와 재청소에는 각각 고유한 inspectionDecisionId가 있습니다. 과거 일자도 조회할 수 있습니다. 다음 페이지는 같은 날짜·객실 조건에 nextAfterDecisionId를 전달합니다.
+         */
+        get: operations["listComplaintInspectionSources"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3411,6 +3491,61 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description 객실 타입·객실 시트의 원래 행 번호와 셀만 전달합니다. 두 시트 중 하나에 최소 한 행이 필요합니다. JSON 본문 최대 256 KiB. */
+        DeveloperRoomCatalogWorkbook: {
+            roomTypes: {
+                rowNumber: number;
+                /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                code?: string | number | boolean | null;
+                /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                name?: string | number | boolean | null;
+                /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                baseOccupancy?: string | number | boolean | null;
+                /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                maxOccupancy?: string | number | boolean | null;
+                /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                defaultDurationMinutes?: string | number | boolean | null;
+                /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                baseCleaningFee?: string | number | boolean | null;
+            }[];
+            rooms: {
+                rowNumber: number;
+                /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                roomNumber?: string | number | boolean | null;
+                /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                roomTypeCode?: string | number | boolean | null;
+            }[];
+        } | {
+            roomTypes?: unknown;
+        } | {
+            rooms?: unknown;
+        };
+        DeveloperRoomCatalogImportPreview: {
+            impactFingerprint: string | null;
+            /** Format: date-time */
+            expiresAt: string | null;
+            canApply: boolean;
+            rows: {
+                /** @enum {unknown} */
+                sheet: "roomTypes" | "rooms";
+                rowNumber: number;
+                /** @enum {unknown} */
+                status: "new" | "unchanged" | "error";
+                /** @enum {unknown} */
+                reasonCode: null | "INVALID_ROW" | "DUPLICATE_ROW" | "DUPLICATE_TYPE_CODE" | "DUPLICATE_ROOM_NUMBER" | "TYPE_INACTIVE" | "TYPE_MISMATCH" | "TYPE_NOT_FOUND" | "TYPE_INVALID" | "ROOM_INACTIVE" | "ROOM_TYPE_MISMATCH";
+            }[];
+            counts: {
+                newTypes: number;
+                newRooms: number;
+                unchanged: number;
+                errors: number;
+            };
+        };
+        DeveloperRoomCatalogImportResult: {
+            createdTypes: number;
+            createdRooms: number;
+            skippedRows: number;
+        };
         RoomReadyPreviewRequest: {
             /** @constant */
             targetStatus: "READY";
@@ -4249,6 +4384,7 @@ export interface components {
                 currentPublished: components["schemas"]["PublishedRecleanTemplate"] | null;
             }[];
         };
+        CatalogRoomTypeCode: string;
         /** @enum {string} */
         CleaningTemplateRoomTypeCode: "standard" | "premium" | "oceanPremium" | "oceanFamily";
         CleaningTemplateSlot: {
@@ -4300,20 +4436,60 @@ export interface components {
         };
         /** @description 새 v9 일반 사진 계약. 역할별 정규 객체를 정확히 하나씩 보내며 배열 위치만 다른 6개 순서를 모두 허용합니다. 서버는 displayOrder로 정렬하며 역할/order 값, label, 필수 여부, 수량과 추가 필드 금지 계약은 바꾸지 않습니다. 중복/누락 역할은 contains의 정확히 한 번 조건으로 거부합니다. */
         CheckoutCleaningTemplateV9Slots: components["schemas"]["CheckoutCleaningTemplateV9Slot"][] & (unknown & unknown & unknown);
+        /** @description 신규 타입의 v9 고정 사진 역할. 일반 청소 사진의 description에는 관리자가 작성한 해당 타입의 청소 기준이 필요합니다. */
+        CatalogCheckoutCriteriaSlot: {
+            /** @constant */
+            slotKey: "cleaning-proof";
+            /** @constant */
+            displayOrder: 0;
+            /** @constant */
+            required: true;
+            /** @constant */
+            label: "청소 사진";
+            /** @constant */
+            maxPhotos: 20;
+            description: string;
+        } | {
+            /** @constant */
+            slotKey: "bomb-proof";
+            /** @constant */
+            displayOrder: 1;
+            /** @constant */
+            required: false;
+            /** @constant */
+            label: "폭탄방 증빙";
+            /** @constant */
+            maxPhotos: 10;
+            description?: string;
+        } | {
+            /** @constant */
+            slotKey: "issue-proof";
+            /** @constant */
+            displayOrder: 2;
+            /** @constant */
+            required: false;
+            /** @constant */
+            label: "특이사항 증빙";
+            /** @constant */
+            maxPhotos: 10;
+            description?: string;
+        };
+        /** @description 같은 세 역할의 개수·순서값·표시는 유지되며, 역할별 작성한 설명을 보존합니다. */
+        CatalogCheckoutCriteriaSlots: components["schemas"]["CatalogCheckoutCriteriaSlot"][] & (unknown & unknown & unknown);
         /** @description 기존 v8 A-contract 호환 형식. 현재 RPC는 새 게시와 완료 receipt 재생 모두 허용합니다. 서버가 타입별 개수, slotKey/displayOrder 유일성, 필수 tv-on·entry-storage, entry-number 금지, 마지막 선택 extra-proof(10), 나머지 필수 슬롯(1)을 재검증합니다. 새 UI의 기본 형식은 v9입니다. */
         CheckoutCleaningTemplateV8Slots: components["schemas"]["CheckoutCleaningTemplateV8Slot"][];
         /** @description maxPhotos 없는 pre-A v7+ 요청의 완료 receipt 재생 전용. 원 actor·Idempotency-Key·정규 요청 hash가 일치해야 합니다. JSON Schema 통과는 새 게시 허용이 아니며 receipt가 없으면 DB가 INVALID_CLEANING_TEMPLATE_SLOTS로 거부합니다. 과거 version은 7보다 클 수 있습니다. */
         CheckoutCleaningTemplateLegacyReplaySlots: (components["schemas"]["CleaningTemplateSlot"] & unknown)[];
         PublishCleaningTemplateRequest: {
-            roomTypeCode: components["schemas"]["CleaningTemplateRoomTypeCode"];
+            roomTypeCode: components["schemas"]["CatalogRoomTypeCode"];
             /** @constant */
             cleaningKind: "checkout";
             expectedVersion: number;
             /** @description 선택적인 과거 호환 메타데이터입니다. 미입력/null이어도 예약을 차단하지 않으며 실제 청소시간은 attempt.startedAt부터 fieldCompletedAt까지 계산합니다. 배정 Preview는 이 값을 사용하지 않습니다. */
             durationMinutes?: number | null;
             /** @description v9 신규 게시, v8 호환 게시, pre-A 완료 receipt 재생을 구별합니다. expectedVersion=0은 미설정 타입의 최초 게시이며, 기존 타입은 조회한 current version을 사용합니다. stale version과 key/hash 충돌은 409입니다. */
-            slots: components["schemas"]["CheckoutCleaningTemplateV9Slots"] | components["schemas"]["CheckoutCleaningTemplateV8Slots"] | components["schemas"]["CheckoutCleaningTemplateLegacyReplaySlots"];
-        } & (unknown & unknown & unknown & unknown);
+            slots: components["schemas"]["CheckoutCleaningTemplateV9Slots"] | components["schemas"]["CatalogCheckoutCriteriaSlots"] | components["schemas"]["CheckoutCleaningTemplateV8Slots"] | components["schemas"]["CheckoutCleaningTemplateLegacyReplaySlots"];
+        } & (unknown & unknown & unknown & unknown & unknown);
         PublishedCleaningTemplate: {
             /** Format: uuid */
             id: string;
@@ -4330,7 +4506,7 @@ export interface components {
             createdAt: string;
         };
         CleaningTemplateRoomTypeState: {
-            roomTypeCode: components["schemas"]["CleaningTemplateRoomTypeCode"];
+            roomTypeCode: components["schemas"]["CatalogRoomTypeCode"];
             roomTypeName: string;
             /** @constant */
             cleaningKind: "checkout";
@@ -4361,8 +4537,7 @@ export interface components {
             sourceKind: string | null;
             /** @description 생성 당시 타입·구역 정본입니다. 현재 catalog로 누락을 채우지 않습니다. 과거 receipt에 metadata가 없으면 null입니다. */
             roomTypeSnapshot: components["schemas"]["AssignmentRoomTypeSnapshot"] | null;
-            /** @enum {string} */
-            roomTypeCode: "standard" | "premium" | "oceanPremium" | "oceanFamily" | "unknown";
+            roomTypeCode: string;
             roomTypeName: string | null;
             elevatorZone: string;
             feeSnapshot: number;
@@ -4575,7 +4750,7 @@ export interface components {
          * @description 프론트 분기용 안정적 코드입니다. 사용자 표시 문구는 message가 아니라 이 코드 기준으로 관리합니다.
          * @enum {string}
          */
-        ErrorCode: "VALIDATION_ERROR" | "INVALID_ROOM_ISSUE_REPORT" | "ROOM_ISSUE_EVIDENCE_INVALID" | "ROOM_ISSUE_REPORT_ACCESS_REQUIRED" | "INVALID_PHONE" | "REQUEST_TOO_LARGE" | "MISSING_ACCESS_TOKEN" | "INVALID_ACCESS_TOKEN" | "PROFILE_NOT_FOUND" | "ACCOUNT_INACTIVE" | "ACCOUNT_EXECUTION_LIFECYCLE_REQUIRED" | "ATTEMPT_ACCESS_REQUIRED" | "ATTEMPT_NOT_FOUND" | "ATTEMPT_VERSION_CONFLICT" | "ASSIGNMENT_NOT_NOTIFIED" | "ATTEMPT_INVALID_TRANSITION" | "MAID_ALREADY_IN_PROGRESS" | "ATTEMPT_COMMAND_FAILED" | "CAPABILITY_ACCESS_REQUIRED" | "LIMITED_DISCOVERY_LIMIT_EXCEEDED" | "LIMITED_SESSION_LIMIT_EXCEEDED" | "PHOTO_RETENTION_DELETE_PREPARED" | "ACCOUNT_VERSION_CONFLICT" | "CLEANING_WINDOW_NOT_EXPIRED" | "ASSIGNMENT_SCHEDULE_INVALID" | "ROLLOVER_NOT_ALLOWED" | "INVALID_ATTEMPT_COMMAND" | "ATTEMPT_ACTIVATION_NOT_ALLOWED" | "CLEANING_SERVICE_DATE_NOT_DUE" | "CLEANING_SERVICE_DATE_EXPIRED" | "CLEANING_WINDOW_NOT_OPEN" | "CLEANING_WINDOW_EXPIRED" | "CHECKOUT_NOT_MATERIALIZED" | "RECLEAN_MAID_IMMUTABLE" | "PREVIOUS_ROOM_WORKFLOW_ACTIVE" | "SESSION_REVOKED" | "AUTH_CONTEXT_UNAVAILABLE" | "INVALID_CREDENTIALS" | "ACCOUNT_LOCKED" | "LOGIN_RATE_LIMITED" | "LOGIN_CLIENT_ID_UNAVAILABLE" | "LOGIN_RATE_LIMIT_UNAVAILABLE" | "ACTIVITY_LOG_UNAVAILABLE" | "AUTH_LOOKUP_FAILED" | "LOGIN_STATE_UPDATE_FAILED" | "INVALID_CURRENT_PASSWORD" | "AUTH_PASSWORD_CHANGE_FAILED" | "PASSWORD_STATE_INCONSISTENT" | "PASSWORD_STATE_UPDATE_FAILED" | "PASSWORD_CHANGE_RECEIPT_FAILED" | "PASSWORD_CHANGE_IN_PROGRESS" | "PASSWORD_CHANGE_SESSION_MISMATCH" | "PASSWORD_VERIFICATION_RATE_LIMITED" | "PASSWORD_VERIFICATION_RATE_LIMIT_UNAVAILABLE" | "PASSWORD_VERIFICATION_SESSION_REVOKE_FAILED" | "PASSWORD_RESET_STATE_UPDATE_FAILED" | "PASSWORD_CHANGE_REQUIRED" | "ACCOUNT_MANAGER_REQUIRED" | "ADMIN_REQUIRED" | "ASSIGNMENT_ACCESS_REQUIRED" | "ASSIGNMENT_INSTRUCTION_INVALID" | "DEVELOPER_REQUIRED" | "DEVELOPER_PROJECTION_FAILED" | "DATABASE_UNREACHABLE" | "MIGRATION_DRIFT" | "RLS_CONFIGURATION_INVALID" | "SCHEDULER_NOT_CONFIGURED" | "SCHEDULER_ACTOR_INVALID" | "SCHEDULER_DEGRADED" | "SCHEDULER_HEARTBEAT_FAILED" | "DIAGNOSTIC_TIMEOUT" | "DIAGNOSTICS_RATE_LIMITED" | "ACCOUNT_NOT_FOUND" | "DEVELOPER_ACCOUNT_PROTECTED" | "LAST_ACTIVE_ADMIN_REQUIRED" | "ACCOUNT_MUST_BE_INACTIVE" | "DEPARTED_ACCOUNT_IMMUTABLE" | "IDEMPOTENCY_KEY_REUSED" | "RESERVED_IDEMPOTENCY_KEY" | "DEACTIVATION_MUST_BE_FINISHED" | "PHONE_ALREADY_REGISTERED" | "LOGIN_ID_CONFLICT" | "PHONE_REQUIRED_FOR_RESET" | "AUTH_USER_CREATE_FAILED" | "AUTH_USER_UPDATE_FAILED" | "AUTH_PASSWORD_RESET_FAILED" | "ACCOUNT_AUTH_STATE_INCONSISTENT" | "ACCOUNT_COMMAND_FAILED" | "FORBIDDEN" | "MAID_REQUIRED" | "AVAILABILITY_ACCESS_REQUIRED" | "ACTIVE_MAID_REQUIRED" | "CLEANING_TARGET_NOT_FOUND" | "ASSIGNMENT_VERSION_CONFLICT" | "ASSIGNMENT_TARGET_STATE_INVALID" | "ASSIGNMENT_SEQUENCE_CONFLICT" | "ASSIGNMENT_NOT_FOUND" | "ASSIGNMENT_IMPACT_CHANGED" | "ASSIGNMENT_DRAFT_STALE_SCHEDULE" | "ASSIGNMENT_AVAILABILITY_REQUIRED" | "ASSIGNMENT_AVAILABILITY_STALE" | "ASSIGNMENT_MAID_UNAVAILABLE" | "ASSIGNMENT_WINDOW_EXPIRED" | "ASSIGNMENT_COMMIT_NOT_ALLOWED" | "ASSIGNMENT_COMMAND_FAILED" | "ASSIGNMENT_PREVIEW_DATE_NOT_ALLOWED" | "ASSIGNMENT_DURATION_POLICY_RETIRED" | "ASSIGNMENT_PREVIEW_LIMIT_EXCEEDED" | "ASSIGNMENT_PREVIEW_FAILED" | "INVALID_ASSIGNMENT_DURATION_POLICY" | "ASSIGNMENT_DURATION_POLICY_VERSION_CONFLICT" | "ACTIVE_ADMIN_REQUIRED" | "AVAILABILITY_APPROVAL_REQUIRED" | "AVAILABILITY_WEEK_OUT_OF_RANGE" | "PAST_AVAILABILITY_DATE_NOT_ALLOWED" | "CHANGE_REQUEST_BEFORE_DEADLINE" | "STALE_VERSION" | "PENDING_CHANGE_REQUEST_EXISTS" | "INVALID_TRANSITION" | "AVAILABILITY_NOT_FOUND" | "CHANGE_REQUEST_NOT_FOUND" | "WEEK_START_MUST_BE_MONDAY" | "AVAILABILITY_DATES_MUST_BE_UNIQUE" | "AVAILABILITY_DATE_OUTSIDE_WEEK" | "AVAILABILITY_COMMAND_FAILED" | "INVALID_GUEST_NAME" | "INVALID_GUEST_COUNT" | "INVALID_RESERVATION_SCHEDULE" | "STANDARD_RESERVATION_REQUIRES_END" | "RESERVATION_TYPE_IMMUTABLE" | "RESERVATION_END_IMMUTABLE" | "BOOKABILITY_RANGE_TOO_LARGE" | "INVALID_ROOM_TYPE_FILTER" | "EXCLUDE_RESERVATION_NOT_FOUND" | "EXCLUDE_RESERVATION_NOT_ELIGIBLE" | "INVALID_RESERVATION_RANGE" | "RESERVATION_RANGE_TOO_LARGE" | "INVALID_RESERVATION_CURSOR" | "RESERVATION_CURSOR_NOT_CONFIGURED" | "INVALID_MOVE_EFFECTIVE_AT" | "RESERVATION_OVERLAP" | "TARGET_ROOM_OVERLAP" | "TARGET_ROOM_BLOCKED" | "TARGET_ROOM_NOT_READY" | "PIN_LEASE_ACTIVE" | "OPEN_ENDED_STAY_REQUIRES_END" | "ROOM_ALLOCATION_BLOCKED" | "RESERVATION_NOT_FOUND" | "CLEANING_REQUEST_NOT_FOUND" | "CLEANING_TEMPLATE_NOT_CONFIGURED" | "INVALID_CLEANING_TEMPLATE" | "INVALID_CLEANING_TEMPLATE_SLOTS" | "CLEANING_TEMPLATE_VERSION_CONFLICT" | "ACTIVE_ACCOUNT_REQUIRED" | "UNSUPPORTED_MEDIA_TYPE" | "IDEMPOTENCY_CONFLICT" | "IDEMPOTENCY_KEY_CONFLICT" | "CLEANING_TEMPLATE_VERSION_EXHAUSTED" | "CLEANING_TEMPLATE_COMMAND_FAILED" | "INVALID_MANUAL_CLEANING_REQUEST" | "ACTIVE_STAY_RESERVATION_REQUIRED" | "STAYOVER_ACCESS_WINDOW_INVALID" | "VACANT_ROOM_REQUIRED" | "RESERVATION_ROOM_MISMATCH" | "NOT_MANUAL_CLEANING_REQUEST" | "REPLAN_REQUIRED" | "SCHEDULE_LOCKED" | "CONFLICT" | "RESERVATION_COMMAND_FAILED" | "RESERVATION_PII_KEY_INVALID" | "RESERVATION_PII_KEYRING_INVALID" | "RESERVATION_PII_DECRYPT_FAILED" | "COMPLAINT_ACCESS_REQUIRED" | "COMPLAINT_MAID_MISMATCH" | "COMPLAINT_NOT_FOUND" | "INVALID_COMPLAINT_CATEGORY" | "INVALID_COMPLAINT_FINDING" | "INVALID_COMPLAINT_PENALTY" | "INVALID_REWORK_DECISION" | "INVALID_COMPLAINT_RESPONSE" | "COMPLAINT_APPEAL_REASON_REQUIRED" | "COMPLAINT_APPEAL_REASON_FORBIDDEN" | "COMPLAINT_PERIOD_INVALID" | "COMPLAINT_PAGE_LIMIT_INVALID" | "INVALID_COMPLAINT_CURSOR" | "INVALID_COMPLAINT_REWORK" | "COMPLAINT_COMPENSATION_AMOUNT_INVALID" | "COMPLAINT_SOURCE_NOT_APPROVED" | "COMPLAINT_RESPONSE_REQUIRED" | "COMPLAINT_APPEAL_UNRESOLVED" | "COMPLAINT_RESPONSE_ALREADY_RECORDED" | "COMPLAINT_DECISION_REQUIRED" | "COMPLAINT_REWORK_MAID_UNAVAILABLE" | "COMPLAINT_REWORK_WINDOW_UNAVAILABLE" | "COMPLAINT_REWORK_NOT_CONFIRMED" | "COMPLAINT_REWORK_ALREADY_MATERIALIZED" | "COMPLAINT_REWORK_DECISION_STALE" | "COMPLAINT_REWORK_PRESTART_FROZEN" | "RECLEAN_TEMPLATE_NOT_CONFIGURED" | "COMPLAINT_INVALID_TRANSITION" | "COMPLAINT_COMMAND_FAILED" | "INVALID_INSPECTION_CURSOR" | "INSPECTION_CURSOR_NOT_CONFIGURED" | "INSPECTION_PAGE_LIMIT_INVALID" | "INSPECTION_RESPONSE_TOO_LARGE" | "INVALID_WORK_HISTORY_QUERY" | "INVALID_WORK_HISTORY_CURSOR" | "WORK_HISTORY_ACCESS_REQUIRED" | "WORK_HISTORY_MAID_SCOPE_REQUIRED" | "WORK_HISTORY_MAID_NOT_FOUND" | "WORK_HISTORY_QUERY_FAILED" | "INVALID_ROOM_OPERATION_QUERY" | "INVALID_ROOM_OPERATION_CURSOR" | "ROOM_OPERATION_CURSOR_NOT_CONFIGURED" | "ROOM_OPERATION_PAGE_LIMIT_INVALID" | "ROOM_OPERATION_RESPONSE_TOO_LARGE" | "NOTIFICATION_ACCESS_REQUIRED" | "NOTIFICATION_NOT_FOUND" | "INVALID_NOTIFICATION_CURSOR" | "NOTIFICATION_CURSOR_NOT_CONFIGURED" | "NOTIFICATION_RESPONSE_TOO_LARGE" | "NOTIFICATION_QUERY_FAILED" | "PAYROLL_ACCESS_REQUIRED" | "PAYROLL_MAID_NOT_FOUND" | "PAYROLL_WEEK_MUST_START_MONDAY" | "PAYROLL_PAGE_LIMIT_INVALID" | "PAYROLL_PAGE_KIND_INVALID" | "PAYROLL_CURSOR_INVALID" | "PAYROLL_CURSOR_NOT_CONFIGURED" | "PAYROLL_RESPONSE_TOO_LARGE" | "INVALID_EXPECTED_VERSION" | "PAYROLL_WEEK_NOT_CLOSED" | "PAYROLL_CYCLE_NOT_OPEN" | "NO_PAYROLL_AMOUNT" | "PAYROLL_NONPOSITIVE_REQUIRES_CARRY" | "PAYROLL_POSITIVE_REQUIRES_START" | "PAYROLL_CYCLE_ECONOMICALLY_FROZEN" | "PAYROLL_SOURCE_PAYMENT_UNCERTAIN" | "PAYROLL_SOURCE_ALREADY_REVERSED" | "PAYROLL_ROOT_ENTITLEMENT_NEGATIVE" | "STALE_ADJUSTMENT_VERSION" | "PAYROLL_LATE_EARNING_ALREADY_CARRIED" | "PAYROLL_EARNING_NOT_LATE" | "PAYROLL_LATE_CARRY_TARGET_FROZEN" | "PAYROLL_EARLIER_CARRY_PENDING" | "PAYROLL_PRIOR_LATE_EARNING_PENDING" | "PAYROLL_SOURCE_NOT_FOUND" | "PAYROLL_ADJUSTMENT_INVALID" | "PAYROLL_PAYMENT_ATTEMPT_NOT_FOUND" | "PAYROLL_PAYMENT_ATTEMPT_TERMINAL" | "PAYROLL_PAYMENT_TRANSITION_INVALID" | "PAYROLL_PAYMENT_REFERENCE_ALREADY_USED" | "PAYROLL_PAYMENT_REFERENCE_INVALID" | "PAYROLL_PAYMENT_METHOD_INVALID" | "PAYROLL_PAYMENT_REASON_INVALID" | "PAYROLL_PAYMENT_REOPEN_REASON_INVALID" | "PAYROLL_PAYMENT_RESULT_AMOUNT_MISMATCH" | "PAYROLL_COMMAND_FAILED" | "ROOM_NOT_FOUND" | "ROOM_TYPE_NOT_FOUND" | "ROOM_TYPE_CAPACITY_INVALID" | "ROOM_TYPE_CAPACITY_ACTIVE_RESERVATION_CONFLICT" | "ROOM_TYPE_CAPACITY_PREVIEW_STALE" | "ROOM_TYPE_VERSION_CONFLICT" | "ROOM_NUMBER_ALREADY_EXISTS" | "ROOM_TYPE_INACTIVE" | "ROOM_INACTIVE" | "ROOM_ALREADY_INACTIVE" | "ROOM_DEACTIVATION_BLOCKED" | "ROOM_DEACTIVATION_PREVIEW_STALE" | "ROOM_VERSION_CONFLICT" | "GUEST_COUNT_EXCEEDS_ROOM_TYPE_CAPACITY" | "ROOM_OPERATION_NOT_FOUND" | "INVALID_ROOM_PIN" | "INVALID_PIN_TRANSFER_REQUEST" | "ROOM_PIN_TRANSFER_NOT_CONFIGURED" | "ROOM_PIN_TRANSFER_STALE" | "ROOM_PIN_TRANSFER_BUSY" | "ROOM_PIN_IMPORT_SOURCE_UNAVAILABLE" | "ROOM_PIN_TRANSFER_FAILED" | "INVALID_PIN_BOOTSTRAP_LIMIT" | "INVALID_PIN_BOOTSTRAP" | "ROOM_PIN_BOOTSTRAP_CONFIG_INVALID" | "ROOM_PIN_BOOTSTRAP_FAILED" | "ROOM_PIN_KEY_UNAVAILABLE" | "ROOM_PIN_CRYPTO_CONFIG_INVALID" | "ROOM_PIN_DECRYPT_FAILED" | "ROOM_PIN_COMMAND_FAILED" | "STALE_PIN_VERSION" | "ROOM_NUMBER_CHANGED" | "ROOM_PIN_REISSUE_REQUIRED" | "ROOM_PIN_MISMATCH_UNRESOLVED" | "SHEET_PIN_CONFIRMATION_NOT_ALLOWED" | "SHEET_PIN_CONFIRMATION_RATE_LIMITED" | "SHEET_PIN_NOT_MATCHED" | "ROOM_PIN_RECOVERY_NOT_CONFIGURED" | "ROOM_PIN_RECOVERY_FAILED" | "WEB_PUSH_TEST_RATE_LIMITED" | "WEB_PUSH_TEST_RESULT_EXPIRED" | "WEB_PUSH_SUBSCRIPTION_NOT_FOUND" | "WEB_PUSH_ACCESS_REQUIRED" | "WEB_PUSH_STALE_VERSION" | "WEB_PUSH_REGISTRATION_EXPIRED" | "INVALID_PIN_CHANGE_REASON" | "PIN_CHANGE_IN_PROGRESS_REQUIRED" | "PIN_CHANGE_IN_PROGRESS" | "PIN_CHANGE_LEASE_EXPIRED" | "PIN_CHANGE_LEASE_NOT_RESOLVABLE" | "PIN_REVEAL_AUTHORIZATION_CHANGED" | "GENERATED_PIN_REVEAL_NOT_ALLOWED" | "GENERATED_PIN_CONFIRMATION_NOT_ALLOWED" | "ROOM_PIN_UNCONFIGURED" | "ROOM_PIN_SHEET_OPERATOR_REQUIRED" | "ROOM_PIN_SHEET_NOT_CONFIGURED" | "ROOM_PIN_SHEET_OPERATION_FAILED" | "ROOM_PIN_SHEET_RESPONSE_TOO_LARGE" | "ROOM_PIN_SHEET_FULL_RESYNC_STALE" | "ROOM_PIN_SHEET_WORKER_BUSY" | "ROOM_PIN_SHEET_FULL_RESYNC_PENDING" | "ROOM_PIN_SHEET_ROOM_MASTER_INVALID" | "PIN_ACCESS_LEASE_REQUIRED" | "PIN_ENTITLEMENT_REQUIRED" | "PIN_ACCESS_REQUIRED" | "SENSITIVE_TEXT_NOT_ALLOWED" | "PIN_MATERIAL_NOT_ALLOWED" | "ROOM_TYPE_CLEANING_FEE_INVALID" | "ROOM_TYPE_CLEANING_FEE_RESPONSE_INVALID" | "ROOM_COMMAND_FAILED" | "ORIGIN_NOT_ALLOWED" | "ROUTE_NOT_FOUND" | "RUNTIME_NOT_CONFIGURED" | "INTERNAL_SERVER_ERROR" | "INVALID_PHOTO_BINARY" | "INVALID_POST_APPROVAL_ROOM_ISSUE" | "PHOTO_BODY_TIMEOUT" | "PHOTO_DECODER_UNAVAILABLE" | "PHOTO_DECODE_LIMIT_EXCEEDED" | "PHOTO_MEDIA_TYPE_UNSUPPORTED" | "PHOTO_PROVIDER_IDENTITY_CONFLICT" | "PHOTO_STORAGE_QUOTA_EXCEEDED" | "PHOTO_STORAGE_QUOTA_UNAVAILABLE" | "PHOTO_TOO_LARGE" | "PHOTO_UPLOAD_ADMISSION_EXPIRED" | "PHOTO_UPLOAD_FENCE_CONFLICT" | "PHOTO_UPLOAD_LIMIT_EXCEEDED" | "PHOTO_UPLOAD_RATE_LIMITED" | "PHOTO_UPLOAD_TIME_INVALID" | "POST_APPROVAL_ROOM_ISSUE_ACCESS_REQUIRED" | "POST_APPROVAL_ROOM_ISSUE_BODY_TOO_LARGE" | "POST_APPROVAL_ROOM_ISSUE_COMMAND_FAILED" | "POST_APPROVAL_ROOM_ISSUE_DRAFT_CONFLICT" | "POST_APPROVAL_ROOM_ISSUE_EVIDENCE_COMMAND_FAILED" | "POST_APPROVAL_ROOM_ISSUE_EVIDENCE_CONFLICT" | "POST_APPROVAL_ROOM_ISSUE_EVIDENCE_INVALID" | "POST_APPROVAL_ROOM_ISSUE_EVIDENCE_PROJECTION_INVALID" | "POST_APPROVAL_ROOM_ISSUE_EVIDENCE_RETRY_REQUIRED" | "POST_APPROVAL_ROOM_ISSUE_MEDIA_PURGED" | "POST_APPROVAL_ROOM_ISSUE_MEDIA_TYPE_INVALID" | "POST_APPROVAL_ROOM_ISSUE_PROJECTION_INVALID" | "POST_APPROVAL_ROOM_ISSUE_REPORT_SEALED" | "POST_APPROVAL_ROOM_ISSUE_SOURCE_UNAVAILABLE" | "POST_APPROVAL_ROOM_ISSUE_UPLOAD_NOT_ACCEPTED" | "ROOM_READY_CORRECTION_INVALID_INPUT" | "ROOM_READY_CONFIRMATION_REQUIRED" | "ROOM_READY_EARNING_ACKNOWLEDGEMENT_REQUIRED" | "ROOM_READY_CANDLE_CONFIRMATION_REQUIRED" | "ROOM_READY_PREVIEW_STALE" | "ROOM_READY_CORRECTION_BLOCKED" | "ROOM_READY_CORRECTION_LIMIT_EXCEEDED" | "ROOM_READY_CORRECTION_REQUIRED" | "ROOM_READY_CORRECTION_RESPONSE_INVALID" | "CLEANING_DUE_REPLAN_REQUIRED";
+        ErrorCode: "VALIDATION_ERROR" | "INVALID_ROOM_ISSUE_REPORT" | "INVALID_ROOM_IMPORT" | "DEVELOPER_ROOM_CATALOG_FAILED" | "ROOM_ISSUE_EVIDENCE_INVALID" | "ROOM_ISSUE_REPORT_ACCESS_REQUIRED" | "INVALID_PHONE" | "REQUEST_TOO_LARGE" | "MISSING_ACCESS_TOKEN" | "INVALID_ACCESS_TOKEN" | "PROFILE_NOT_FOUND" | "ACCOUNT_INACTIVE" | "ACCOUNT_EXECUTION_LIFECYCLE_REQUIRED" | "ATTEMPT_ACCESS_REQUIRED" | "ATTEMPT_NOT_FOUND" | "ATTEMPT_VERSION_CONFLICT" | "ASSIGNMENT_NOT_NOTIFIED" | "ATTEMPT_INVALID_TRANSITION" | "MAID_ALREADY_IN_PROGRESS" | "ATTEMPT_COMMAND_FAILED" | "CAPABILITY_ACCESS_REQUIRED" | "LIMITED_DISCOVERY_LIMIT_EXCEEDED" | "LIMITED_SESSION_LIMIT_EXCEEDED" | "PHOTO_RETENTION_DELETE_PREPARED" | "ACCOUNT_VERSION_CONFLICT" | "CLEANING_WINDOW_NOT_EXPIRED" | "ASSIGNMENT_SCHEDULE_INVALID" | "ROLLOVER_NOT_ALLOWED" | "INVALID_ATTEMPT_COMMAND" | "ATTEMPT_ACTIVATION_NOT_ALLOWED" | "CLEANING_SERVICE_DATE_NOT_DUE" | "CLEANING_SERVICE_DATE_EXPIRED" | "CLEANING_WINDOW_NOT_OPEN" | "CLEANING_WINDOW_EXPIRED" | "CHECKOUT_NOT_MATERIALIZED" | "RECLEAN_MAID_IMMUTABLE" | "PREVIOUS_ROOM_WORKFLOW_ACTIVE" | "SESSION_REVOKED" | "AUTH_CONTEXT_UNAVAILABLE" | "INVALID_CREDENTIALS" | "ACCOUNT_LOCKED" | "LOGIN_RATE_LIMITED" | "LOGIN_CLIENT_ID_UNAVAILABLE" | "LOGIN_RATE_LIMIT_UNAVAILABLE" | "ACTIVITY_LOG_UNAVAILABLE" | "AUTH_LOOKUP_FAILED" | "LOGIN_STATE_UPDATE_FAILED" | "INVALID_CURRENT_PASSWORD" | "AUTH_PASSWORD_CHANGE_FAILED" | "PASSWORD_STATE_INCONSISTENT" | "PASSWORD_STATE_UPDATE_FAILED" | "PASSWORD_CHANGE_RECEIPT_FAILED" | "PASSWORD_CHANGE_IN_PROGRESS" | "PASSWORD_CHANGE_SESSION_MISMATCH" | "PASSWORD_VERIFICATION_RATE_LIMITED" | "PASSWORD_VERIFICATION_RATE_LIMIT_UNAVAILABLE" | "PASSWORD_VERIFICATION_SESSION_REVOKE_FAILED" | "PASSWORD_RESET_STATE_UPDATE_FAILED" | "PASSWORD_CHANGE_REQUIRED" | "ACCOUNT_MANAGER_REQUIRED" | "ADMIN_REQUIRED" | "ASSIGNMENT_ACCESS_REQUIRED" | "ASSIGNMENT_INSTRUCTION_INVALID" | "DEVELOPER_REQUIRED" | "DEVELOPER_PROJECTION_FAILED" | "DATABASE_UNREACHABLE" | "MIGRATION_DRIFT" | "RLS_CONFIGURATION_INVALID" | "SCHEDULER_NOT_CONFIGURED" | "SCHEDULER_ACTOR_INVALID" | "SCHEDULER_DEGRADED" | "SCHEDULER_HEARTBEAT_FAILED" | "DIAGNOSTIC_TIMEOUT" | "DIAGNOSTICS_RATE_LIMITED" | "ACCOUNT_NOT_FOUND" | "DEVELOPER_ACCOUNT_PROTECTED" | "LAST_ACTIVE_ADMIN_REQUIRED" | "ACCOUNT_MUST_BE_INACTIVE" | "DEPARTED_ACCOUNT_IMMUTABLE" | "IDEMPOTENCY_KEY_REUSED" | "RESERVED_IDEMPOTENCY_KEY" | "DEACTIVATION_MUST_BE_FINISHED" | "PHONE_ALREADY_REGISTERED" | "LOGIN_ID_CONFLICT" | "PHONE_REQUIRED_FOR_RESET" | "AUTH_USER_CREATE_FAILED" | "AUTH_USER_UPDATE_FAILED" | "AUTH_PASSWORD_RESET_FAILED" | "ACCOUNT_AUTH_STATE_INCONSISTENT" | "ACCOUNT_COMMAND_FAILED" | "FORBIDDEN" | "MAID_REQUIRED" | "AVAILABILITY_ACCESS_REQUIRED" | "ACTIVE_MAID_REQUIRED" | "CLEANING_TARGET_NOT_FOUND" | "ASSIGNMENT_VERSION_CONFLICT" | "ASSIGNMENT_TARGET_STATE_INVALID" | "ASSIGNMENT_SEQUENCE_CONFLICT" | "ASSIGNMENT_NOT_FOUND" | "ASSIGNMENT_IMPACT_CHANGED" | "ASSIGNMENT_DRAFT_STALE_SCHEDULE" | "ASSIGNMENT_AVAILABILITY_REQUIRED" | "ASSIGNMENT_AVAILABILITY_STALE" | "ASSIGNMENT_MAID_UNAVAILABLE" | "ASSIGNMENT_WINDOW_EXPIRED" | "ASSIGNMENT_COMMIT_NOT_ALLOWED" | "ASSIGNMENT_COMMAND_FAILED" | "ASSIGNMENT_PREVIEW_DATE_NOT_ALLOWED" | "ASSIGNMENT_DURATION_POLICY_RETIRED" | "ASSIGNMENT_PREVIEW_LIMIT_EXCEEDED" | "ASSIGNMENT_PREVIEW_FAILED" | "INVALID_ASSIGNMENT_DURATION_POLICY" | "ASSIGNMENT_DURATION_POLICY_VERSION_CONFLICT" | "ACTIVE_ADMIN_REQUIRED" | "AVAILABILITY_APPROVAL_REQUIRED" | "AVAILABILITY_WEEK_OUT_OF_RANGE" | "PAST_AVAILABILITY_DATE_NOT_ALLOWED" | "CHANGE_REQUEST_BEFORE_DEADLINE" | "STALE_VERSION" | "PENDING_CHANGE_REQUEST_EXISTS" | "INVALID_TRANSITION" | "AVAILABILITY_NOT_FOUND" | "CHANGE_REQUEST_NOT_FOUND" | "WEEK_START_MUST_BE_MONDAY" | "AVAILABILITY_DATES_MUST_BE_UNIQUE" | "AVAILABILITY_DATE_OUTSIDE_WEEK" | "AVAILABILITY_COMMAND_FAILED" | "INVALID_GUEST_NAME" | "INVALID_GUEST_COUNT" | "INVALID_RESERVATION_SCHEDULE" | "STANDARD_RESERVATION_REQUIRES_END" | "RESERVATION_TYPE_IMMUTABLE" | "RESERVATION_END_IMMUTABLE" | "BOOKABILITY_RANGE_TOO_LARGE" | "INVALID_ROOM_TYPE_FILTER" | "EXCLUDE_RESERVATION_NOT_FOUND" | "EXCLUDE_RESERVATION_NOT_ELIGIBLE" | "INVALID_RESERVATION_RANGE" | "RESERVATION_RANGE_TOO_LARGE" | "INVALID_RESERVATION_CURSOR" | "RESERVATION_CURSOR_NOT_CONFIGURED" | "INVALID_MOVE_EFFECTIVE_AT" | "RESERVATION_OVERLAP" | "TARGET_ROOM_OVERLAP" | "TARGET_ROOM_BLOCKED" | "TARGET_ROOM_NOT_READY" | "PIN_LEASE_ACTIVE" | "OPEN_ENDED_STAY_REQUIRES_END" | "ROOM_ALLOCATION_BLOCKED" | "RESERVATION_NOT_FOUND" | "CLEANING_REQUEST_NOT_FOUND" | "CLEANING_TEMPLATE_NOT_CONFIGURED" | "INVALID_CLEANING_TEMPLATE" | "INVALID_CLEANING_TEMPLATE_SLOTS" | "CLEANING_TEMPLATE_VERSION_CONFLICT" | "ACTIVE_ACCOUNT_REQUIRED" | "UNSUPPORTED_MEDIA_TYPE" | "IDEMPOTENCY_CONFLICT" | "IDEMPOTENCY_KEY_CONFLICT" | "CLEANING_TEMPLATE_VERSION_EXHAUSTED" | "CLEANING_TEMPLATE_COMMAND_FAILED" | "INVALID_MANUAL_CLEANING_REQUEST" | "ACTIVE_STAY_RESERVATION_REQUIRED" | "STAYOVER_ACCESS_WINDOW_INVALID" | "VACANT_ROOM_REQUIRED" | "RESERVATION_ROOM_MISMATCH" | "NOT_MANUAL_CLEANING_REQUEST" | "REPLAN_REQUIRED" | "SCHEDULE_LOCKED" | "CONFLICT" | "RESERVATION_COMMAND_FAILED" | "RESERVATION_PII_KEY_INVALID" | "RESERVATION_PII_KEYRING_INVALID" | "RESERVATION_PII_DECRYPT_FAILED" | "COMPLAINT_ACCESS_REQUIRED" | "COMPLAINT_MAID_MISMATCH" | "COMPLAINT_NOT_FOUND" | "INVALID_COMPLAINT_CATEGORY" | "INVALID_COMPLAINT_SOURCE_QUERY" | "INVALID_COMPLAINT_FINDING" | "INVALID_COMPLAINT_PENALTY" | "INVALID_REWORK_DECISION" | "INVALID_COMPLAINT_RESPONSE" | "COMPLAINT_APPEAL_REASON_REQUIRED" | "COMPLAINT_APPEAL_REASON_FORBIDDEN" | "COMPLAINT_PERIOD_INVALID" | "COMPLAINT_PAGE_LIMIT_INVALID" | "INVALID_COMPLAINT_CURSOR" | "INVALID_COMPLAINT_REWORK" | "COMPLAINT_COMPENSATION_AMOUNT_INVALID" | "COMPLAINT_SOURCE_NOT_APPROVED" | "COMPLAINT_SOURCE_NOT_INSPECTED" | "COMPLAINT_RESPONSE_REQUIRED" | "COMPLAINT_APPEAL_UNRESOLVED" | "COMPLAINT_RESPONSE_ALREADY_RECORDED" | "COMPLAINT_DECISION_REQUIRED" | "COMPLAINT_REWORK_MAID_UNAVAILABLE" | "COMPLAINT_REWORK_WINDOW_UNAVAILABLE" | "COMPLAINT_REWORK_NOT_CONFIRMED" | "COMPLAINT_REWORK_ALREADY_MATERIALIZED" | "COMPLAINT_REWORK_DECISION_STALE" | "COMPLAINT_REWORK_PRESTART_FROZEN" | "RECLEAN_TEMPLATE_NOT_CONFIGURED" | "COMPLAINT_INVALID_TRANSITION" | "COMPLAINT_COMMAND_FAILED" | "INVALID_INSPECTION_CURSOR" | "INSPECTION_CURSOR_NOT_CONFIGURED" | "INSPECTION_PAGE_LIMIT_INVALID" | "INSPECTION_RESPONSE_TOO_LARGE" | "INVALID_WORK_HISTORY_QUERY" | "INVALID_WORK_HISTORY_CURSOR" | "WORK_HISTORY_ACCESS_REQUIRED" | "WORK_HISTORY_MAID_SCOPE_REQUIRED" | "WORK_HISTORY_MAID_NOT_FOUND" | "WORK_HISTORY_QUERY_FAILED" | "INVALID_ROOM_OPERATION_QUERY" | "INVALID_ROOM_OPERATION_CURSOR" | "ROOM_OPERATION_CURSOR_NOT_CONFIGURED" | "ROOM_OPERATION_PAGE_LIMIT_INVALID" | "ROOM_OPERATION_RESPONSE_TOO_LARGE" | "NOTIFICATION_ACCESS_REQUIRED" | "NOTIFICATION_NOT_FOUND" | "INVALID_NOTIFICATION_CURSOR" | "NOTIFICATION_CURSOR_NOT_CONFIGURED" | "NOTIFICATION_RESPONSE_TOO_LARGE" | "NOTIFICATION_QUERY_FAILED" | "PAYROLL_ACCESS_REQUIRED" | "PAYROLL_MAID_NOT_FOUND" | "PAYROLL_WEEK_MUST_START_MONDAY" | "PAYROLL_PAGE_LIMIT_INVALID" | "PAYROLL_PAGE_KIND_INVALID" | "PAYROLL_CURSOR_INVALID" | "PAYROLL_CURSOR_NOT_CONFIGURED" | "PAYROLL_RESPONSE_TOO_LARGE" | "INVALID_EXPECTED_VERSION" | "PAYROLL_WEEK_NOT_CLOSED" | "PAYROLL_CYCLE_NOT_OPEN" | "NO_PAYROLL_AMOUNT" | "PAYROLL_NONPOSITIVE_REQUIRES_CARRY" | "PAYROLL_POSITIVE_REQUIRES_START" | "PAYROLL_CYCLE_ECONOMICALLY_FROZEN" | "PAYROLL_SOURCE_PAYMENT_UNCERTAIN" | "PAYROLL_SOURCE_ALREADY_REVERSED" | "PAYROLL_ROOT_ENTITLEMENT_NEGATIVE" | "STALE_ADJUSTMENT_VERSION" | "PAYROLL_LATE_EARNING_ALREADY_CARRIED" | "PAYROLL_EARNING_NOT_LATE" | "PAYROLL_LATE_CARRY_TARGET_FROZEN" | "PAYROLL_EARLIER_CARRY_PENDING" | "PAYROLL_PRIOR_LATE_EARNING_PENDING" | "PAYROLL_SOURCE_NOT_FOUND" | "PAYROLL_ADJUSTMENT_INVALID" | "PAYROLL_PAYMENT_ATTEMPT_NOT_FOUND" | "PAYROLL_PAYMENT_ATTEMPT_TERMINAL" | "PAYROLL_PAYMENT_TRANSITION_INVALID" | "PAYROLL_PAYMENT_REFERENCE_ALREADY_USED" | "PAYROLL_PAYMENT_REFERENCE_INVALID" | "PAYROLL_PAYMENT_METHOD_INVALID" | "PAYROLL_PAYMENT_REASON_INVALID" | "PAYROLL_PAYMENT_REOPEN_REASON_INVALID" | "PAYROLL_PAYMENT_RESULT_AMOUNT_MISMATCH" | "PAYROLL_COMMAND_FAILED" | "ROOM_NOT_FOUND" | "ROOM_TYPE_NOT_FOUND" | "ROOM_TYPE_CAPACITY_INVALID" | "ROOM_TYPE_CAPACITY_ACTIVE_RESERVATION_CONFLICT" | "ROOM_TYPE_CAPACITY_PREVIEW_STALE" | "ROOM_TYPE_VERSION_CONFLICT" | "ROOM_NUMBER_ALREADY_EXISTS" | "ROOM_TYPE_INACTIVE" | "ROOM_INACTIVE" | "ROOM_ALREADY_INACTIVE" | "ROOM_DEACTIVATION_BLOCKED" | "ROOM_DEACTIVATION_PREVIEW_STALE" | "ROOM_VERSION_CONFLICT" | "GUEST_COUNT_EXCEEDS_ROOM_TYPE_CAPACITY" | "ROOM_OPERATION_NOT_FOUND" | "INVALID_ROOM_PIN" | "INVALID_PIN_TRANSFER_REQUEST" | "ROOM_PIN_TRANSFER_NOT_CONFIGURED" | "ROOM_PIN_TRANSFER_STALE" | "ROOM_PIN_TRANSFER_BUSY" | "ROOM_PIN_IMPORT_SOURCE_UNAVAILABLE" | "ROOM_PIN_TRANSFER_FAILED" | "INVALID_PIN_BOOTSTRAP_LIMIT" | "INVALID_PIN_BOOTSTRAP" | "ROOM_PIN_BOOTSTRAP_CONFIG_INVALID" | "ROOM_PIN_BOOTSTRAP_FAILED" | "ROOM_PIN_KEY_UNAVAILABLE" | "ROOM_PIN_CRYPTO_CONFIG_INVALID" | "ROOM_PIN_DECRYPT_FAILED" | "ROOM_PIN_COMMAND_FAILED" | "STALE_PIN_VERSION" | "ROOM_NUMBER_CHANGED" | "ROOM_PIN_REISSUE_REQUIRED" | "ROOM_PIN_MISMATCH_UNRESOLVED" | "SHEET_PIN_CONFIRMATION_NOT_ALLOWED" | "SHEET_PIN_CONFIRMATION_RATE_LIMITED" | "SHEET_PIN_NOT_MATCHED" | "ROOM_PIN_RECOVERY_NOT_CONFIGURED" | "ROOM_PIN_RECOVERY_FAILED" | "WEB_PUSH_TEST_RATE_LIMITED" | "WEB_PUSH_TEST_RESULT_EXPIRED" | "WEB_PUSH_SUBSCRIPTION_NOT_FOUND" | "WEB_PUSH_ACCESS_REQUIRED" | "WEB_PUSH_STALE_VERSION" | "WEB_PUSH_REGISTRATION_EXPIRED" | "INVALID_PIN_CHANGE_REASON" | "PIN_CHANGE_IN_PROGRESS_REQUIRED" | "PIN_CHANGE_IN_PROGRESS" | "PIN_CHANGE_LEASE_EXPIRED" | "PIN_CHANGE_LEASE_NOT_RESOLVABLE" | "PIN_REVEAL_AUTHORIZATION_CHANGED" | "GENERATED_PIN_REVEAL_NOT_ALLOWED" | "GENERATED_PIN_CONFIRMATION_NOT_ALLOWED" | "ROOM_PIN_UNCONFIGURED" | "ROOM_PIN_SHEET_OPERATOR_REQUIRED" | "ROOM_PIN_SHEET_NOT_CONFIGURED" | "ROOM_PIN_SHEET_OPERATION_FAILED" | "ROOM_PIN_SHEET_RESPONSE_TOO_LARGE" | "ROOM_PIN_SHEET_FULL_RESYNC_STALE" | "ROOM_PIN_SHEET_WORKER_BUSY" | "ROOM_PIN_SHEET_FULL_RESYNC_PENDING" | "ROOM_PIN_SHEET_ROOM_MASTER_INVALID" | "PIN_ACCESS_LEASE_REQUIRED" | "PIN_ENTITLEMENT_REQUIRED" | "PIN_ACCESS_REQUIRED" | "SENSITIVE_TEXT_NOT_ALLOWED" | "PIN_MATERIAL_NOT_ALLOWED" | "ROOM_TYPE_CLEANING_FEE_INVALID" | "ROOM_TYPE_CLEANING_FEE_RESPONSE_INVALID" | "ROOM_COMMAND_FAILED" | "ORIGIN_NOT_ALLOWED" | "ROUTE_NOT_FOUND" | "RUNTIME_NOT_CONFIGURED" | "INTERNAL_SERVER_ERROR" | "INVALID_PHOTO_BINARY" | "INVALID_POST_APPROVAL_ROOM_ISSUE" | "PHOTO_BODY_TIMEOUT" | "PHOTO_DECODER_UNAVAILABLE" | "PHOTO_DECODE_LIMIT_EXCEEDED" | "PHOTO_MEDIA_TYPE_UNSUPPORTED" | "PHOTO_PROVIDER_IDENTITY_CONFLICT" | "PHOTO_STORAGE_QUOTA_EXCEEDED" | "PHOTO_STORAGE_QUOTA_UNAVAILABLE" | "PHOTO_TOO_LARGE" | "PHOTO_UPLOAD_ADMISSION_EXPIRED" | "PHOTO_UPLOAD_FENCE_CONFLICT" | "PHOTO_UPLOAD_LIMIT_EXCEEDED" | "PHOTO_UPLOAD_RATE_LIMITED" | "PHOTO_UPLOAD_TIME_INVALID" | "POST_APPROVAL_ROOM_ISSUE_ACCESS_REQUIRED" | "POST_APPROVAL_ROOM_ISSUE_BODY_TOO_LARGE" | "POST_APPROVAL_ROOM_ISSUE_COMMAND_FAILED" | "POST_APPROVAL_ROOM_ISSUE_DRAFT_CONFLICT" | "POST_APPROVAL_ROOM_ISSUE_EVIDENCE_COMMAND_FAILED" | "POST_APPROVAL_ROOM_ISSUE_EVIDENCE_CONFLICT" | "POST_APPROVAL_ROOM_ISSUE_EVIDENCE_INVALID" | "POST_APPROVAL_ROOM_ISSUE_EVIDENCE_PROJECTION_INVALID" | "POST_APPROVAL_ROOM_ISSUE_EVIDENCE_RETRY_REQUIRED" | "POST_APPROVAL_ROOM_ISSUE_MEDIA_PURGED" | "POST_APPROVAL_ROOM_ISSUE_MEDIA_TYPE_INVALID" | "POST_APPROVAL_ROOM_ISSUE_PROJECTION_INVALID" | "POST_APPROVAL_ROOM_ISSUE_REPORT_SEALED" | "POST_APPROVAL_ROOM_ISSUE_SOURCE_UNAVAILABLE" | "POST_APPROVAL_ROOM_ISSUE_UPLOAD_NOT_ACCEPTED" | "ROOM_READY_CORRECTION_INVALID_INPUT" | "ROOM_READY_CONFIRMATION_REQUIRED" | "ROOM_READY_EARNING_ACKNOWLEDGEMENT_REQUIRED" | "ROOM_READY_CANDLE_CONFIRMATION_REQUIRED" | "ROOM_READY_PREVIEW_STALE" | "ROOM_READY_CORRECTION_BLOCKED" | "ROOM_READY_CORRECTION_LIMIT_EXCEEDED" | "ROOM_READY_CORRECTION_REQUIRED" | "ROOM_READY_CORRECTION_RESPONSE_INVALID" | "CLEANING_DUE_REPLAN_REQUIRED";
         RoomChangeConflict: {
             reloadResources: ("reservation" | "sourceRoom" | "targetRoom" | "roomMovePreview")[];
             latestVersions: {
@@ -4876,8 +5051,7 @@ export interface components {
         RoomPinSheetFullResyncAccepted: {
             /** @constant */
             status: "pending";
-            /** @constant */
-            roomCount: 121;
+            roomCount: number;
             version: number;
         };
         RoomPinSheetSyncStatus: {
@@ -5870,6 +6044,12 @@ export interface components {
              * @enum {string|null}
              */
             cancelReasonCode: "NOT_MANUAL_CLEANING_REQUEST" | "CLEANING_REQUEST_CANCEL_CONFLICT" | "ASSIGNMENT_NOT_CURRENT" | "ADMIN_REQUIRED" | "CAPABILITY_UNAVAILABLE" | null;
+            /** @description 배정의 퇴실 청소 기준에 저장된 사진 역할별 지침입니다. 작성된 역할만 displayOrder 순으로 반환합니다. 지침이 없는 과거 작업과 다른 청소 종류에서는 생략합니다. */
+            checkoutInstructions?: {
+                /** @enum {unknown} */
+                slotKey: "cleaning-proof" | "bomb-proof" | "issue-proof";
+                description: string;
+            }[];
             /** @description 재청소 배정 생성 당시의 지시문. 일반 청소 및 지시문이 없는 과거 배정에서는 생략합니다. */
             recleanInstructions?: string;
             /** @description #534 미배포 후보. 해당 assignment revision에 저장된 작업 요청사항. 메모 없음·legacy receipt 부재는 null이며 현재 다른 배정으로 보충하지 않습니다. 사진 보존기한과 분리해 작업 이력으로 남습니다. 메모가 청소 종류·사진 필수조건·수당을 변경하지 않습니다. */
@@ -7700,7 +7880,7 @@ export interface components {
             /** Format: uuid */
             inspectionDecisionId: string;
             /** Format: uuid */
-            originalEarningId: string;
+            originalEarningId: string | null;
             /** Format: uuid */
             maidProfileId: string;
             category: components["schemas"]["ComplaintCategory"];
@@ -7770,9 +7950,39 @@ export interface components {
             /** Format: date-time */
             decidedAt: string;
         };
+        ComplaintSourcePage: {
+            items: {
+                /** Format: uuid */
+                inspectionDecisionId: string;
+                /** Format: uuid */
+                submissionId: string;
+                /** Format: uuid */
+                roomId: string;
+                roomNumber: string;
+                /** Format: uuid */
+                maidProfileId: string;
+                /** Format: date */
+                workDate: string;
+                /** @enum {string} */
+                inspectionOutcome: "approved" | "rejected";
+                /** @enum {string} */
+                sourceKind: "original" | "inspection_reclean" | "complaint_reclean";
+                /** Format: date-time */
+                decidedAt: string;
+            }[];
+            /** Format: uuid */
+            nextAfterDecisionId: string | null;
+        };
         ComplaintCreateRequest: {
             /** Format: uuid */
             originalEarningId: string;
+            category: components["schemas"]["ComplaintCategory"];
+            /** @constant */
+            expectedVersion: 0;
+        };
+        InspectedComplaintCreateRequest: {
+            /** Format: uuid */
+            inspectionDecisionId: string;
             category: components["schemas"]["ComplaintCategory"];
             /** @constant */
             expectedVersion: 0;
@@ -13526,6 +13736,311 @@ export interface operations {
             };
         };
     };
+    downloadDeveloperRoomCatalogImportTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 객실 타입과 객실 두 시트. 호실 열은 텍스트 서식입니다. */
+            200: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            503: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    previewDeveloperRoomCatalogImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeveloperRoomCatalogWorkbook"];
+            };
+        };
+        responses: {
+            /** @description 행별 결과 */
+            200: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        preview: components["schemas"]["DeveloperRoomCatalogImportPreview"];
+                    };
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            503: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    applyDeveloperRoomCatalogImport: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 사용자 동작 한 번마다 생성합니다. 네트워크 오류로 **같은 요청 본문을 재시도할 때만 같은 값**을 재사용하고, 다른 본문에는 새 값을 사용합니다. `crypto.randomUUID()`를 권장합니다. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    roomTypes: {
+                        rowNumber: number;
+                        /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                        code?: string | number | boolean | null;
+                        /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                        name?: string | number | boolean | null;
+                        /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                        baseOccupancy?: string | number | boolean | null;
+                        /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                        maxOccupancy?: string | number | boolean | null;
+                        /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                        defaultDurationMinutes?: string | number | boolean | null;
+                        /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                        baseCleaningFee?: string | number | boolean | null;
+                    }[];
+                    rooms: {
+                        rowNumber: number;
+                        /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                        roomNumber?: string | number | boolean | null;
+                        /** @description Excel 셀 값. 빈 셀이나 잘못된 유형은 행 오류로 표시합니다. 호실 번호는 앞자리 0을 보존하는 숫자 1~4자리 문자열이어야 합니다. */
+                        roomTypeCode?: string | number | boolean | null;
+                    }[];
+                    impactFingerprint: string;
+                } | {
+                    roomTypes?: unknown;
+                } | {
+                    rooms?: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description 일괄 등록 결과 */
+            200: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        result: components["schemas"]["DeveloperRoomCatalogImportResult"];
+                    };
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            503: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     getDeveloperRoomCatalog: {
         parameters: {
             query?: never;
@@ -18051,7 +18566,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 네 객실 유형의 현재 게시 상태 */
+            /** @description 객실 유형별 현재 게시 상태 */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18154,6 +18669,15 @@ export interface operations {
             };
             /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19246,7 +19770,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ComplaintCreateRequest"];
+                "application/json": components["schemas"]["ComplaintCreateRequest"] | components["schemas"]["InspectedComplaintCreateRequest"];
             };
         };
         responses: {
@@ -19328,6 +19852,88 @@ export interface operations {
                 };
             };
             /** @description 공통 인증 조회 불가 시 AUTH_CONTEXT_UNAVAILABLE. 401과 구분하며 자동 로그아웃하지 않고 재시도합니다. */
+            503: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    listComplaintInspectionSources: {
+        parameters: {
+            query: {
+                workDate: string;
+                roomId?: string;
+                afterDecisionId?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 검수 결정별 접수 대상과 다음 페이지 위치 */
+            200: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintSourcePage"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            400: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            401: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            403: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            500: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
             503: {
                 headers: {
                     /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
