@@ -2424,6 +2424,7 @@
     room-fixed-memo { display:block; min-width:0; }
     room-fixed-memo:empty { display:none; }
     .admin-fixed-memo, .maid-fixed-memo { background:var(--surface, white); border:1px solid var(--line); border-radius:14px; padding:16px; }
+    .inspection-reason-copy { white-space:pre-wrap; overflow-wrap:anywhere; }
     .fixed-memo-text { white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 0; }
   </style>
 </head>
@@ -12271,14 +12272,13 @@
         if(!slice.expandedMaidAssignments.has(assignment.assignmentId))return renderLiveMaidTaskShell(assignment,group,statusLabel,'');
         if(read?.summaryStatus==='error'||read?.detailStatus==='error')return renderLiveMaidTaskShell(assignment,group,statusLabel,cleaningErrorMarkup(read.summaryError||read.detailError)+button('다시 불러오기','cleaning-maid-detail-retry','outline','data-id="'+esc(assignment.assignmentId)+'"'));
         if(attempt&&group.length>1&&rejectedMaidWork(assignment,attempt)){
-          const submission=cleaningCurrentSubmission(attempt.attemptId),code=submission?.inspectionReasonCode;
-          const reason=({QUALITY_REWORK:'품질 재작업',EVIDENCE_INCOMPLETE:'증빙 불충분',CLEANING_INCOMPLETE:'청소 미완료'})[code]||code;
-          const details=read?.detailStatus!=='ready'?'<p role="status">반려 기록 조회 중</p>':`<div class="notice notice-warning"><div><strong>검수 반려</strong>${reason?`<p>반려 사유 · ${esc(reason)}</p>`:''}</div></div>${submission?button('제출 내역 보기','live-cleaning-history-detail','outline','data-id="'+esc(submission.id)+'"'):''}`;
+          const submission=cleaningCurrentSubmission(attempt.attemptId);
+          const details=read?.detailStatus!=='ready'?'<p role="status">반려 기록 조회 중</p>':`<div class="notice notice-warning"><div><strong>검수 반려</strong>${inspectionReasonMarkup(submission)}</div></div>${submission?button('제출 내역 보기','live-cleaning-history-detail','outline','data-id="'+esc(submission.id)+'"'):''}`;
           return renderLiveMaidTaskShell(assignment,group,'검수 반려',details);
         }
         if(attempt&&liveMaidAssignmentReadOnly(assignment,attempt)){
           const historicalWork=slice.serviceDate<liveKstIsoDate()&&unfinishedMaidAttempt(attempt.status);
-          const details=`<div class="notice notice-info"><div><strong>${esc(statusLabel)} · 읽기 전용</strong><p>${historicalWork?'담당 중인 청소는 오늘 날짜의 내 업무에서 이어갈 수 있습니다.':'완료 내역과 제출 사진은 청소 이력에서 확인합니다.'}</p></div></div>${read?.historyItem?renderLiveCleaningHistoryCard(read.historyItem):read?.detailStatus==='ready'?'<p>이 작업에 연결된 완료 이력이 없습니다.</p>':'<p role="status">완료 이력 조회 중</p>'}`;
+          const details=`<div class="notice notice-info"><div><strong>${esc(statusLabel)} · 읽기 전용</strong>${inspectionReasonMarkup(cleaningCurrentSubmission(attempt.attemptId))}<p>${historicalWork?'담당 중인 청소는 오늘 날짜의 내 업무에서 이어갈 수 있습니다.':'완료 내역과 제출 사진은 청소 이력에서 확인합니다.'}</p></div></div>${read?.historyItem?renderLiveCleaningHistoryCard(read.historyItem):read?.detailStatus==='ready'?'<p>이 작업에 연결된 완료 이력이 없습니다.</p>':'<p role="status">완료 이력 조회 중</p>'}`;
           return renderLiveMaidTaskShell(assignment,group,statusLabel,details);
         }
         if(!attempt||read&&read.detailStatus!=='ready')return renderLiveMaidTaskShell(assignment,group,statusLabel,'<p role="status">'+(read?.summaryStatus==='ready'&&!attempt?(liveAssignmentCleaningDate(assignment)>liveKstIsoDate()?'청소일이 되면 시작할 수 있습니다.':'통보된 배정의 현재 수행 작업이 없습니다.'):'업무 상세 불러오는 중')+'</p>');
@@ -12497,7 +12497,7 @@
         const actions='<div class="sticky-command inspection-decision"><div class="job-actions">'+button('전체 반려','cleaning-inspection-reject-review','danger','data-id="'+esc(submission.id)+'" '+(decisionLocked?'disabled':''))+button('전체 승인','cleaning-inspection-approve','success','data-id="'+esc(submission.id)+'" '+(decisionLocked||!photosReady?'disabled':''))+'</div></div>';
         const issuePhotos=(detail.photos||[]).filter(photo=>photo.slotKey==='issue-proof');
         const issue=issuePhotos.length?'<section><div class="section-head"><h3>특이사항</h3></div>'+(submission.roomIssues||[]).map(item=>'<p>'+esc(item.memo)+'</p>').join('')+renderLiveInspectionGallery(issuePhotos)+'</section>':'';
-        return '<div class="view-stack">'+(detail.readOnly?summary.replace('전체 제출 검수','청소 이력'):summary)+(cleaningActor('admin')?button('담당자·주급 정정','cleaning-performer-open','outline',`data-id="${esc(submission.id)}"`):'')+gallery+evidence+issue+renderLiveHistoryOperations(submission)+'</div>'+(detail.readOnly?'':actions);
+        return '<div class="view-stack">'+(detail.readOnly?summary.replace('전체 제출 검수','청소 이력'):summary)+inspectionReasonMarkup(submission)+(cleaningActor('admin')?button('담당자·주급 정정','cleaning-performer-open','outline',`data-id="${esc(submission.id)}"`):'')+gallery+evidence+issue+renderLiveHistoryOperations(submission)+'</div>'+(detail.readOnly?'':actions);
       }
       function renderLiveHistoryOperations(submission){
         const record=livePostRecords().get(submission.id),candle=record?.candle,busy=record?.busy,canReport=record?.source&&['submitted','approved'].includes(record.source.sourceStatus),id=esc(submission.id);
@@ -13372,18 +13372,64 @@
           }
         }));
       }
-      async function decideLiveInspection(submissionId,decision,reasonCode){
+      async function decideLiveInspection(submissionId,decision,reasonCode,reasonText){
         if(!canDecideLiveInspection(submissionId,decision==='approve'))return;
         const slice=cleaningState(),detail=slice.inspectionDetail;
         const result=await runLiveCleaningMutation({
           path:`/v1/inspections/${encodeURIComponent(submissionId)}/${decision}`,
-          body:{reasonCode},label:decision==='approve'?'검수 승인':'검수 반려·재청소'
+          body:reasonText?{reasonCode,reasonText}:{reasonCode},label:decision==='approve'?'검수 승인':'검수 반려·재청소'
         });
         if(slice!==cleaningState()||slice.inspectionDetail!==detail)return;
         if(slice.error?.code==='STALE_VERSION'||(result&&decision==='reject'))await openLiveInspection(submissionId);
         else if(result){clearCleaningPhotoUrls();slice.inspectionDetail=null;render();}
       }
-      function reviewLiveInspectionReject(submissionId,trigger=document.activeElement){showModal({title:'전체 제출을 반려할까요?',subtitle:'서버가 current 제출 여부를 다시 확인하고 재청소 결과를 반환합니다.',trigger,body:'<div class="field"><label for="cleaning-inspection-reason">반려 사유</label><select id="cleaning-inspection-reason" class="select-control"><option value="QUALITY_REWORK">품질 재작업</option><option value="EVIDENCE_INCOMPLETE">증빙 불충분</option><option value="CLEANING_INCOMPLETE">청소 미완료</option></select></div>',confirmLabel:'반려·재청소 결정',confirmAction:'cleaning-inspection-reject',confirmVariant:'danger',confirmExtra:`data-id="${esc(submissionId)}"`});}
+      const INSPECTION_REJECT_LABELS={QUALITY_REWORK:'품질 재작업',EVIDENCE_INCOMPLETE:'증빙 불충분',CLEANING_INCOMPLETE:'청소 미완료'};
+      function inspectionReasonMarkup(submission){
+        if(submission?.status!=='rejected'&&submission?.inspectionDecision!=='rejected')return '';
+        const reason=submission.inspectionReasonText?.trim()||INSPECTION_REJECT_LABELS[submission.inspectionReasonCode]||submission.inspectionReasonCode;
+        return reason?`<p class="inspection-reason-copy">반려 사유 · ${esc(reason)}</p>`:'';
+      }
+      let inspectionReasonSupport=null;
+      function supportsWrittenInspectionReason(){
+        const api=LIVE_RUNTIME.config.apiBaseUrl;
+        if(inspectionReasonSupport?.api===api&&inspectionReasonSupport.until>Date.now())return inspectionReasonSupport.result;
+        const result=apiRequest('/openapi.json',{auth:false,timeoutMs:3000}).then(({data})=>{
+          const request=data?.paths?.['/v1/inspections/{submissionId}/reject']?.post?.requestBody?.content?.['application/json']?.schema;
+          const schema=request?.$ref?data.components?.schemas?.[request.$ref.split('/').pop()]:request;
+          if(!schema?.properties)throw new Error('Inspection request schema unavailable');
+          return schema.properties.reasonText?.type==='string';
+        }).catch(()=>{if(inspectionReasonSupport?.result===result)inspectionReasonSupport=null;return null;});
+        inspectionReasonSupport={api,until:Date.now()+300000,result};
+        return result;
+      }
+      async function reviewLiveInspectionReject(submissionId,trigger=document.activeElement){
+        if(!canDecideLiveInspection(submissionId))return;
+        showModal({title:'전체 제출을 반려할까요?',trigger,body:'<div class="field" id="inspection-reason-field" role="status">반려 사유 입력 방식을 확인하고 있어요.</div>',confirmLabel:'반려·재청소 결정',confirmAction:'cleaning-inspection-reject',confirmVariant:'danger',confirmExtra:`data-id="${esc(submissionId)}" disabled`});
+        const field=document.getElementById('inspection-reason-field');
+        const written=await supportsWrittenInspectionReason();
+        if(!field.isConnected||!canDecideLiveInspection(submissionId))return;
+        const options=Object.entries(INSPECTION_REJECT_LABELS).map(([code,label])=>`<option value="${code}">${label}</option>`).join('');
+        field.removeAttribute('role');
+        field.innerHTML='<label for="cleaning-inspection-reason">반려 사유</label>'+(written
+          ? '<textarea id="cleaning-inspection-reason" class="input-control" rows="4" maxlength="500" required aria-describedby="inspection-reason-help" placeholder="예: 욕실 거울 아래쪽의 물자국을 닦아 주세요."></textarea><p class="meta" id="inspection-reason-help">메이드에게 전달할 내용을 500자 이내로 입력해 주세요.</p>'
+          : `<select id="cleaning-inspection-reason" class="select-control" aria-describedby="inspection-reason-help">${options}</select><p class="meta" id="inspection-reason-help">${written===false?'서술형 입력은 서버 반영 후 사용할 수 있어요.':'서술형 입력 지원 여부를 확인하지 못했어요.'} 지금은 기존 사유 중 하나를 선택해 주세요.</p>`);
+        const input=field.querySelector('textarea,select');
+        if(written)input.addEventListener('input',()=>input.setCustomValidity(''));
+        field.closest('[role="dialog"]').querySelector('[data-action="cleaning-inspection-reject"]').disabled=false;
+        if(document.activeElement===document.body||document.activeElement?.matches('[data-action="close-modal"]'))input.focus();
+      }
+      function submitLiveInspectionRejection(id){
+        const field=document.getElementById('cleaning-inspection-reason');
+        if(!field||!canDecideLiveInspection(id))return;
+        if(field instanceof HTMLSelectElement){
+          if(Object.hasOwn(INSPECTION_REJECT_LABELS,field.value))void decideLiveInspection(id,'reject',field.value);
+          return;
+        }
+        const text=field.value.trim();
+        field.setCustomValidity(!text?'반려 사유를 입력해 주세요.':text.length>500?'500자 이내로 입력해 주세요.':'');
+        if(!field.reportValidity())return;
+        void decideLiveInspection(id,'reject','QUALITY_REWORK',text);
+      }
       async function decideLiveBombInspection(submissionId,approved){const detail=cleaningState().inspectionDetail,proof=(detail?.photos||[]).filter(photo=>photo.slotKey==='bomb-proof'||(detail?.submission?.bombReport?.evidencePhotoIds||[]).includes(photo.photoId));if(!cleaningActor('admin')||detail?.readOnly||detail?.submission?.id!==submissionId||!proof.length||proof.some(photo=>!photo.url))return;const result=await runLiveCleaningMutation({path:`/v1/inspections/${encodeURIComponent(submissionId)}/bomb-room-decision`,body:{decision:approved?'approved':'rejected',reasonCode:approved?'BOMB_CONFIRMED':'BOMB_NOT_CONFIRMED'},label:approved?'특이 객실 인정':'특이 객실 불인정'});if(result){clearCleaningPhotoUrls();cleaningState().inspectionDetail=null;await openLiveInspection(submissionId);}}
       async function openLivePayrollDetail(maidProfileId){
         const slice=state.remote.payroll,cycle=livePayrollCycleByMaid(maidProfileId),actor=state.remote.auth.user,navigation=liveHistoryRestoreSequence,generation=LIVE_RUNTIME.authGeneration;
@@ -13676,7 +13722,7 @@
         else if(action==='cleaning-inspection-open')void openLiveInspection(id,el);
         else if(action==='cleaning-inspection-approve')void decideLiveInspection(id,'approve','QUALITY_OK');
         else if(action==='cleaning-inspection-reject-review')reviewLiveInspectionReject(id,el);
-        else if(action==='cleaning-inspection-reject')void decideLiveInspection(id,'reject',document.getElementById('cleaning-inspection-reason')?.value||'QUALITY_REWORK');
+        else if(action==='cleaning-inspection-reject')submitLiveInspectionRejection(id);
         else if(action==='cleaning-inspection-bomb-approve')void decideLiveBombInspection(id,true);
         else if(action==='cleaning-inspection-bomb-reject')void decideLiveBombInspection(id,false);
       }
