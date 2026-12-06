@@ -3862,7 +3862,8 @@
       function readAssignmentList(date){
         const actor=state.remote.auth.user,path='/v1/assignments?serviceDate='+encodeURIComponent(date);
         const generation=LIVE_RUNTIME.authGeneration;
-        return coalesceLiveLoad(`assignments:${actor.role}:${actor.profileId}:${date}:${assignmentReadEpoch}`,()=>{
+        const dateRevision=actor.role==='maid'?cleaningState().serviceDateRevision||0:0;
+        return coalesceLiveLoad(`assignments:${actor.role}:${actor.profileId}:${date}:${dateRevision}:${assignmentReadEpoch}`,()=>{
           if(generation!==LIVE_RUNTIME.authGeneration)throw new ApiRequestError('session changed',{status:409,code:'SESSION_CHANGED'});
           return apiRequest(path);
         });
@@ -4377,7 +4378,13 @@
       async function refreshLiveActor(){
         if(!liveMode()||state.remote.auth.status!=='authenticated')return;
         const generation=LIVE_RUNTIME.authGeneration;
-        try{await ensureLiveAccessToken();const {data}=await apiRequest('/v1/auth/me');if(generation!==LIVE_RUNTIME.authGeneration)return;const actor=safeLiveActor(data?.user);if(!actor)throw new ApiRequestError('actor invalid',{status:502,code:'INVALID_RESPONSE'});const previousActor=state.remote.auth.user;state.remote.auth.user=actor;state.remote.auth.session={...state.remote.auth.session,user:actor};persistLiveSession(state.remote.auth.session,state.remote.auth.remember);syncAuthState(state);if(!sameLiveActorIdentity(previousActor,actor)||previousActor?.mustChangePassword!==actor.mustChangePassword||previousActor?.displayName!==actor.displayName)render();scheduleLiveRefresh();}
+        try{await ensureLiveAccessToken();const {data}=await apiRequest('/v1/auth/me');if(generation!==LIVE_RUNTIME.authGeneration)return;const actor=safeLiveActor(data?.user);if(!actor)throw new ApiRequestError('actor invalid',{status:502,code:'INVALID_RESPONSE'});const previousActor=state.remote.auth.user;
+          if(!sameLiveActorIdentity(previousActor,actor)){
+            const {session,remember}=state.remote.auth;
+            LIVE_RUNTIME.authGeneration++;clearLiveAuthSurface();state.remote=initialRemoteState();
+            establishLiveActor(actor,session,remember);render();if(!actor.mustChangePassword)await loadLiveRoleData();return;
+          }
+          state.remote.auth.user=actor;state.remote.auth.session={...state.remote.auth.session,user:actor};persistLiveSession(state.remote.auth.session,state.remote.auth.remember);syncAuthState(state);if(!sameLiveActorIdentity(previousActor,actor)||previousActor?.mustChangePassword!==actor.mustChangePassword||previousActor?.displayName!==actor.displayName)render();scheduleLiveRefresh();}
         catch(error){if(generation!==LIVE_RUNTIME.authGeneration)return;if(enterLimitedSession(error))return;if([400,401,403].includes(error?.status)||['SESSION_REVOKED','INVALID_ACCESS_TOKEN','ACCOUNT_INACTIVE'].includes(error?.code)){endLiveSession({error});render();}else{state.remote.auth.error=error;scheduleLiveRefresh();}}
       }
       async function logoutLiveSession(){
