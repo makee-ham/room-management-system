@@ -26,8 +26,8 @@ for (const [path, pathItem] of Object.entries(document.paths)) {
 
 assert(document.openapi === '3.1.1', `Unexpected OpenAPI version: ${document.openapi}`);
 assert(document.info.version === '0.6.0', `Unexpected API version: ${document.info.version}`);
-assert(Object.keys(document.paths).length === 167, 'Backend path inventory changed; refresh and review the snapshot.');
-assert(operations.length === 182, 'Backend operation inventory changed; refresh and review the snapshot.');
+assert(Object.keys(document.paths).length === 171, 'Backend path inventory changed; refresh and review the snapshot.');
+assert(operations.length === 186, 'Backend operation inventory changed; refresh and review the snapshot.');
 assert(document.servers?.length === 1 && document.servers[0].url === '.', 'Snapshot must contain only the non-secret example server.');
 assert(!snapshotBytes.toString('utf8').includes('aodikrxcczbogjpsjwjt'), 'Production project ref must not be committed in the generated contract snapshot.');
 
@@ -110,6 +110,7 @@ const allowedWithoutIdempotency = new Set([
   "login",
   "markNotificationRead",
   "previewAssignments",
+  "previewDeveloperRoomCatalogImport",
   "previewDeveloperRoomDeactivation",
   "previewDeveloperRoomTypeCapacity",
   "previewReservationBookability",
@@ -230,7 +231,7 @@ const visitProperties = (value, location = '#') => {
 };
 visitProperties(document.components?.schemas);
 
-assert(manifest.backendSourceCommit === '7b65588c395fe00cadf856d2678fbd87ef540057', 'Backend source commit identity changed without regeneration review.');
+assert(manifest.backendSourceCommit === '566028caf59884896ac8612453836001643fe43a', 'Backend source commit identity changed without regeneration review.');
 assert(manifest.snapshotSha256 === sha256(snapshotBytes), 'OpenAPI snapshot hash does not match the manifest.');
 assert(manifest.generatedSha256 === sha256(generated), 'Generated TypeScript hash does not match the manifest.');
 assert(manifest.pathCount === Object.keys(document.paths).length && manifest.operationCount === operations.length, 'Manifest inventory is stale.');
