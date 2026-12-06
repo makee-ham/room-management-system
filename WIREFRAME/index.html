@@ -12410,7 +12410,7 @@
         const record=livePostRecords().get(submission.id),candle=record?.candle,busy=record?.busy,canReport=record?.source&&['submitted','approved'].includes(record.source.sourceStatus),id=esc(submission.id);
         const step=delta=>button(delta<0?'−':'+','live-post-candle','outline',`data-id="${id}" data-delta="${delta}" aria-label="촛불 1개 ${delta<0?'줄이기':'늘리기'}" ${!candle||busy||delta<0&&candle.count===0?'disabled':''}`);
         const reports=(record?.reports||[]).map(report=>'<div class="rail-row"><div class="post-issue-record"><strong>'+esc(report.memo)+'</strong><span>'+esc(liveKstDateTimeLabel(report.reportedAt))+' · '+(report.closureRevision===1?'해결됨':'확인 필요')+'</span><div class="job-actions">'+(!report.evidence.length?'<span class="meta">사진 없음 · 메모 기록</span>':'')+report.evidence.map((photo,index)=>button('사진 '+(index+1),'live-post-photo','outline',`data-id="${id}" data-report="${esc(report.reportId)}" data-evidence="${esc(photo.evidenceId)}"`)).join('')+(state.role==='admin'&&report.closureRevision===0?button('해결 완료','live-post-close','outline',`data-id="${id}" data-report="${esc(report.reportId)}" ${busy?'disabled':''}`):'')+'</div></div></div>').join('');
-        return '<section class="cleaning-section" data-post-submission-operations><div class="cleaning-section-head"><h3>객실 상태 변경</h3></div><div class="cleaning-section-body"><div class="field"><span>제출 당시 촛불</span><strong>'+Number(submission.candleCount||0)+'개</strong></div><div class="candle-stepper" role="group" aria-label="현재 객실 촛불 수량">'+step(-1)+'<div class="candle-stepper-value"><strong>'+(candle?candle.count+'개':'조회 필요')+'</strong><span>현재 수량</span></div>'+step(1)+'</div><div class="job-actions">'+button('현재 상태 조회','live-post-refresh','outline',`data-id="${id}" ${busy?'disabled':''}`)+button('새 특이사항 추가','live-post-new','outline',`data-id="${id}" ${!canReport||busy?'disabled':''}`)+'</div>'+cleaningErrorMarkup(record?.error)+(reports?'<h4>추가 특이사항</h4><div class="rail-list">'+reports+'</div>':'')+'</div></section>';
+        return '<section class="cleaning-section" data-post-submission-operations><div class="cleaning-section-head"><h3>객실 상태 변경</h3></div><div class="cleaning-section-body"><div class="field"><span>제출 당시 촛불</span><strong>'+Number(submission.candleCount||0)+'개</strong></div><div class="candle-stepper" role="group" aria-label="현재 객실 촛불 수량">'+step(-1)+'<div class="candle-stepper-value"><strong>'+(candle?candle.count+'개':'조회 필요')+'</strong><span>현재 수량</span></div>'+step(1)+'</div><div class="job-actions">'+button('현재 상태 조회','live-post-refresh','outline',`data-id="${id}" ${busy?'disabled':''}`)+button('새 특이사항 추가','live-post-new','outline',`data-id="${id}" ${!canReport||busy?'disabled':''}`)+(cleaningActor('admin')?button('사진 전송 복구','live-post-recovery','outline',`data-id="${id}"`):'')+'</div>'+cleaningErrorMarkup(record?.error)+(reports?'<h4>추가 특이사항</h4><div class="rail-list">'+reports+'</div>':'')+'</div></section>';
       }
       function livePostRecords(){return cleaningState().postRecords||(cleaningState().postRecords=new Map());}
       function livePostPath(id){return '/v1/cleaning-history/submissions/'+encodeURIComponent(id)+'/supplemental-room-issues';}
@@ -12435,10 +12435,56 @@
         finally{if(generation===LIVE_RUNTIME.authGeneration){record.busy=false;await loadLivePostOperations(id);}}
       }
       function livePostMemoOnlyEnabled(){return LIVE_RUNTIME.config?.featureFlags?.supplementalMemoOnly===true;}
+      const POST_UPLOAD_PATH='/v1/post-approval-room-issue-evidence-uploads/';
+      function validPostUpload(operation,operationId,evidenceId=null){
+        if(!PUSH_NOTICE_UUID.test(operationId||'')||operation?.operationId!==operationId||!PUSH_NOTICE_UUID.test(operation.evidenceId||'')||
+          (evidenceId&&operation.evidenceId!==evidenceId)||!Number.isSafeInteger(operation.leaseVersion)||operation.leaseVersion<0||
+          !['reserved','provider_succeeded','accepted','reconciliation_pending','compensation_pending','compensated'].includes(operation.status))
+          throw new ApiRequestError('invalid operation',{status:502,code:'INVALID_RESPONSE'});
+        return operation;
+      }
+      async function readPostUpload(operationId,evidenceId=null){
+        const {data}=await apiRequest(POST_UPLOAD_PATH+encodeURIComponent(operationId));
+        return validPostUpload(data,operationId,evidenceId);
+      }
+      function showPostRecovery(id,trigger=document.activeElement){
+        const record=livePostRecords().get(id);
+        if(!record||!cleaningActor('admin'))return;
+        const recovery=record.recovery||(record.recovery={}),op=recovery.operation;
+        showModal({title:'사진 전송 복구',trigger,body:'<label for="post-operation-id">업로드 작업 번호</label><input class="input-control" id="post-operation-id" value="'+esc(recovery.id||'')+'">'+
+          button('전송 상태 확인','live-post-status','outline','data-id="'+esc(id)+'"')+
+          (op?'<p role="status">'+esc(postUploadStatusLabel(op.status))+' · 버전 '+op.leaseVersion+'</p>':'')+
+          (op&&op.leaseVersion<8&&['reserved','provider_succeeded','reconciliation_pending'].includes(op.status)?button('내 계정으로 전송 인계','live-post-handover','outline','data-id="'+esc(id)+'"'):'')+
+          cleaningErrorMarkup(recovery.error)});
+      }
+      function postUploadStatusLabel(status){
+        return ({reserved:'전송 예약됨',provider_succeeded:'사진 저장 확인 중',accepted:'전송 완료',reconciliation_pending:'전송 결과 확인 중',compensation_pending:'복구 처리 중',compensated:'복구 처리 종료'})[status]||'상태 확인 필요';
+      }
+      async function recoverPostUpload(id,handover){
+        const record=livePostRecords().get(id),recovery=record?.recovery,input=document.getElementById('post-operation-id');
+        if(!cleaningActor('admin')||!input||!recovery||recovery.busy)return;
+        const operationId=input.value.trim().toLowerCase(),old=recovery.operation,generation=LIVE_RUNTIME.authGeneration;
+        if(!PUSH_NOTICE_UUID.test(operationId)){toast('유효한 업로드 작업 번호를 입력하세요.','error');return;}
+        if(handover&&(!old||old.operationId!==operationId||old.leaseVersion>=8))return;
+        recovery.busy=true;recovery.id=operationId;recovery.operation=null;recovery.error=null;
+        try{
+          if(handover){
+            const signature=operationId+':'+old.leaseVersion;
+            if(recovery.retry?.signature!==signature)recovery.retry={signature,key:crypto.randomUUID()};
+            const {data}=await apiRequest(POST_UPLOAD_PATH+operationId+'/handover',{method:'POST',body:{expectedLeaseVersion:old.leaseVersion},idempotencyKey:recovery.retry.key});
+            recovery.operation=validPostUpload(data,operationId,old.evidenceId);recovery.retry=null;
+          }else recovery.operation=await readPostUpload(operationId);
+        }catch(error){
+          recovery.error=error;
+          if(handover&&generation===LIVE_RUNTIME.authGeneration&&[409,503,0].includes(error.status)){
+            try{recovery.operation=await readPostUpload(operationId,old.evidenceId);}catch(refreshError){recovery.error=refreshError;}
+          }
+        }finally{recovery.busy=false;if(generation===LIVE_RUNTIME.authGeneration&&input.isConnected)showPostRecovery(id);}
+      }
       function openLivePostDraft(id,trigger=document.activeElement){
         const record=livePostRecords().get(id);if(!cleaningActor()||!['submitted','approved'].includes(record?.source?.sourceStatus))return;
         const draft=record.draft||(record.draft={id:crypto.randomUUID(),memo:'',files:[],revision:0,evidenceRevision:0,evidence:[],generation:LIVE_RUNTIME.authGeneration,busy:false});
-        const body='<div class="field"><label for="post-issue-memo">특이사항 · 필수</label><textarea id="post-issue-memo" class="input-control" rows="3" maxlength="500" data-source="'+esc(id)+'" '+(draft.revision||draft.busy?'readonly':'')+'>'+esc(draft.memo)+'</textarea></div><div class="field"><label for="post-issue-files">새 사진 · '+(livePostMemoOnlyEnabled()?'선택 · 0–10장':'1–10장')+'</label><input id="post-issue-files" type="file" class="input-control" accept="image/jpeg,image/webp,image/heic,image/heif" multiple data-post-issue-files="'+esc(id)+'" '+(draft.busy||draft.files.length>=10?'disabled':'')+'></div><div class="rail-list">'+draft.files.map((job,index)=>'<div class="rail-row"><strong>사진 '+(index+1)+'</strong><span>'+(job.accepted?'업로드 완료':job.error?'확인 필요':'선택됨')+'</span>'+(!draft.revision?button('제거','live-post-remove','outline',`data-id="${esc(id)}" data-index="${index}" aria-label="사진 ${index+1} 제거"`):'')+'</div>').join('')+'</div>'+(draft.error?cleaningErrorMarkup(draft.error)+(!uncertainLiveMutation?button('선택 사진 초기화','live-post-reset','outline',`data-id="${esc(id)}"`):''):'')+(draft.busy?'<p role="status">'+(draft.files.length?'사진 업로드·등록 중':'특이사항 등록 중')+'</p>':'')+(!livePostMemoOnlyEnabled()?'<p class="meta">메모만 등록은 준비 중입니다. 현재는 사진을 1장 이상 함께 첨부하세요.</p>':'');
+        const body='<div class="field"><label for="post-issue-memo">특이사항 · 필수</label><textarea id="post-issue-memo" class="input-control" rows="3" maxlength="500" data-source="'+esc(id)+'" '+(draft.revision||draft.busy?'readonly':'')+'>'+esc(draft.memo)+'</textarea></div><div class="field"><label for="post-issue-files">새 사진 · '+(livePostMemoOnlyEnabled()?'선택 · 0–10장':'1–10장')+'</label><input id="post-issue-files" type="file" class="input-control" accept="image/jpeg,image/webp,image/heic,image/heif" multiple data-post-issue-files="'+esc(id)+'" '+(draft.busy||draft.files.length>=10?'disabled':'')+'></div><div class="rail-list">'+draft.files.map((job,index)=>'<div class="rail-row"><strong>사진 '+(index+1)+'</strong><span>'+(job.accepted?'업로드 완료':job.operation?esc(postUploadStatusLabel(job.operation.status))+' · 작업 번호 '+esc(job.operation.operationId):job.error?'확인 필요':'선택됨')+'</span>'+(!draft.revision?button('제거','live-post-remove','outline',`data-id="${esc(id)}" data-index="${index}" aria-label="사진 ${index+1} 제거"`):'')+'</div>').join('')+'</div>'+(draft.error?cleaningErrorMarkup(draft.error)+(!draft.revision&&!uncertainLiveMutation?button('선택 사진 초기화','live-post-reset','outline',`data-id="${esc(id)}"`):''):'')+(draft.busy?'<p role="status">'+(draft.files.length?'사진 업로드·등록 중':'특이사항 등록 중')+'</p>':'')+(!livePostMemoOnlyEnabled()?'<p class="meta">메모만 등록은 준비 중입니다. 현재는 사진을 1장 이상 함께 첨부하세요.</p>':'');
         showModal({title:'새 특이사항 추가',trigger,historyKind:'cleaning-supplemental-issue',large:true,body,confirmLabel:draft.busy?'등록 중':'등록',confirmAction:'live-post-save',confirmExtra:`data-id="${esc(id)}" ${draft.busy?'disabled':''}`});
       }
       function livePostDraftVisible(id){return document.getElementById('post-issue-files')?.dataset.postIssueFiles===id;}
@@ -12462,8 +12508,17 @@
             if(job.accepted)continue;if(draft.generation!==LIVE_RUNTIME.authGeneration)return;
             // Retry exactly the same image, key and CAS headers after an uncertain response.
             if(!job.headers)job.headers={'If-Draft-Revision':String(draft.revision),'If-Evidence-Revision':String(draft.evidenceRevision),'If-Item-Revision':'0'};
-            const {data}=await apiRequest(livePostPath(id)+'/drafts/'+draft.id+'/evidence/'+job.id+'/upload',{method:'POST',rawBody:job.blob,contentType:job.blob.type,requestHeaders:job.headers,idempotencyKey:job.key,timeoutMs:45000});if(draft.generation!==LIVE_RUNTIME.authGeneration)return;
-            job.operation=data;if(data?.evidenceId!==job.id||data.status!=='accepted'||!Number.isSafeInteger(data.itemRevision)||data.itemRevision<1)throw new ApiRequestError('evidence pending',{status:409,code:'POST_APPROVAL_ROOM_ISSUE_EVIDENCE_RETRY_REQUIRED'});
+            let data;
+            if(job.operation){
+              data=await readPostUpload(job.operation.operationId,job.id);
+            }else{
+              const response=await apiRequest(livePostPath(id)+'/drafts/'+draft.id+'/evidence/'+job.id+'/upload',{method:'POST',rawBody:job.blob,contentType:job.blob.type,requestHeaders:job.headers,idempotencyKey:job.key,timeoutMs:45000});
+              data=validPostUpload(response.data,response.data?.operationId,job.id);
+            }
+            if(draft.generation!==LIVE_RUNTIME.authGeneration)return;
+            job.operation=data;
+            if(data.status!=='accepted'||!Number.isSafeInteger(data.itemRevision)||data.itemRevision<1||!Number.isSafeInteger(data.evidenceRevision)||data.evidenceRevision<1)
+              throw new ApiRequestError('evidence pending',{status:409,code:'POST_APPROVAL_ROOM_ISSUE_EVIDENCE_RETRY_REQUIRED'});
             job.accepted=true;job.file=null;job.blob=null;draft.evidenceRevision=data.evidenceRevision;draft.evidence.push({evidenceId:job.id,revision:data.itemRevision,displayOrder:draft.evidence.length});if(livePostDraftVisible(id))openLivePostDraft(id);
           }
           const {data}=await mutationApiRequest(livePostPath(id),{body:{clientReportId:draft.id,expectedDraftRevision:draft.revision,expectedEvidenceRevision:draft.evidenceRevision,memo:draft.memo,evidence:draft.evidence}});if(draft.generation!==LIVE_RUNTIME.authGeneration)return;if(data?.report?.sourceSubmissionId!==id||data.report.clientReportId!==draft.id)throw new ApiRequestError('report invalid',{status:502,code:'INVALID_RESPONSE'});
@@ -13519,7 +13574,7 @@
       rebuiltActions.add('live-photo-retry');rebuiltActions.add('live-photo-discard');rebuiltActions.add('live-offline-sync');
       ['cleaning-save-notify','cleaning-preview-clear','cleaning-add-review','cleaning-add-room'].forEach(action=>rebuiltActions.add(action));
       ['limited-detail','limited-complete','limited-list','limited-logout'].forEach(action=>rebuiltActions.add(action));
-      ['live-post-reset','live-post-refresh','live-post-new','live-post-remove','live-post-save','live-post-candle','live-post-candle-save','live-post-photo','live-post-close'].forEach(action=>rebuiltActions.add(action));
+      ['live-post-recovery','live-post-status','live-post-handover','live-post-reset','live-post-refresh','live-post-new','live-post-remove','live-post-save','live-post-candle','live-post-candle-save','live-post-photo','live-post-close'].forEach(action=>rebuiltActions.add(action));
 
       document.addEventListener('click', e => {
         const el=e.target.closest('[data-action]');if(!el||!rebuiltActions.has(el.dataset.action))return;
@@ -13570,10 +13625,12 @@
         if(a==='room-fixed-memo-save'){void saveRoomMemoEditor();return;}
         if(a.startsWith('live-post-')){
           if(!cleaningActor()||el.disabled)return;
+          if(a==='live-post-recovery')showPostRecovery(id,el);
+          if(a==='live-post-status'||a==='live-post-handover')void recoverPostUpload(id,a==='live-post-handover');
           if(a==='live-post-refresh')void loadLivePostOperations(id);
           if(a==='live-post-new')openLivePostDraft(id,el);
           if(a==='live-post-save')void saveLivePostDraft(id);
-          if(a==='live-post-reset'){const record=livePostRecords().get(id);if(record?.draft&&!record.draft.busy&&!uncertainLiveMutation){record.draft=null;openLivePostDraft(id,el);}}
+          if(a==='live-post-reset'){const record=livePostRecords().get(id);if(record?.draft&&!record.draft.revision&&!record.draft.busy&&!uncertainLiveMutation){record.draft=null;openLivePostDraft(id,el);}}
           if(a==='live-post-remove'){const draft=livePostRecords().get(id)?.draft;if(draft&&!draft.revision&&!draft.busy){draft.files.splice(Number(el.dataset.index),1);openLivePostDraft(id);}}
           if(a==='live-post-candle')reviewLivePostCandle(id,Number(el.dataset.delta),el);
           if(a==='live-post-candle-save')void saveLivePostCandle(id,Number(el.dataset.count),Number(el.dataset.version),true);
