@@ -27,7 +27,7 @@ const html=source.replace('\n      void bootApplication();',`window.__cleaningQA
 
 const htmlWithReservationCalendar=html.replace('state.role=role;',`const calendarRange=liveReservationCalendarRange();state.remote.reservations={...state.remote.reservations,calendarStatus:'ready',calendarItems:[...state.remote.reservations.items],calendarRangeKey:calendarRange.key,calendarServerTime:'${date}T10:00:00+09:00'};const primaryByRoom={211:'OCCUPIED',350:'CLEANING_REQUIRED',516:'READY',629:'BLOCKED'};state.remote.rooms.items=state.remote.rooms.items.map(room=>({...room,primaryDisplayStatus:primaryByRoom[room.roomNumber],evaluatedAt:'${date}T10:00:00+09:00'}));state.role=role;`);
 
-const browser=await chromium.launch({headless:true,...(process.env.RMS_QA_BROWSER_CHANNEL?{channel:process.env.RMS_QA_BROWSER_CHANNEL}:{})});
+const browser=await chromium.launch({headless:true,executablePath:process.env.RMS_QA_BROWSER_EXECUTABLE,...(process.env.RMS_QA_BROWSER_CHANNEL?{channel:process.env.RMS_QA_BROWSER_CHANNEL}:{})});
 const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'}),page=await context.newPage();
 const fixtureImage=Buffer.from(await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=640;canvas.height=400;const ctx=canvas.getContext('2d');ctx.fillStyle='#edf2f4';ctx.fillRect(0,0,640,400);['#167c65','#cf3445','#1d607f'].forEach((color,index)=>{ctx.fillStyle=color;ctx.fillRect(40+index*195,40,170,245);});ctx.fillStyle='#162b36';ctx.font='22px sans-serif';ctx.fillText('QA FIXTURE / NOT A ROOM PHOTO',40,345);return canvas.toDataURL('image/png').split(',')[1];}),'base64');
 page.setDefaultTimeout(8000);
@@ -50,15 +50,29 @@ function resetMaid(){assignments=[assignmentFixture()];attempt=attemptFixture();
 function json(route,value,status=200,headers={}){return route.fulfill({status,contentType:'application/json',headers:{'x-request-id':'qa-request-001',...headers},body:JSON.stringify(value)});}
 await page.route('**/favicon.ico',route=>route.fulfill({status:204,body:''}));
 await page.route('**/index.html*',route=>route.fulfill({status:200,contentType:'text/html',body:htmlWithReservationCalendar}));
+let reasonContract='legacy';
 await page.route(`${api}/**`,async route=>{
   const fixedMemoFixture=emptyRoomFixedMemoFixture(route,api);if(fixedMemoFixture)return fixedMemoFixture;
 
   const request=route.request(),url=new URL(request.url()),path=url.pathname.replace('/functions/v1/api',''),method=request.method(),key=request.headers()['idempotency-key']||null,buffer=request.postDataBuffer(),contentType=request.headers()['content-type']||'',payload=contentType.includes('application/json')&&buffer?.length?JSON.parse(buffer.toString()):buffer?.toString('base64')||null;
   requests.push({path,method,key,payload,url:request.url(),authorization:request.headers().authorization||''});
+  if(method==='GET'&&path==='/openapi.json'){
+    assert(!request.headers().authorization);
+    if(reasonContract==='offline')return json(route,{},503);
+    const type={properties:reasonContract==='written'?{reasonText:{type:'string',maxLength:500}}:{reasonCode:{type:'string'}}};
+    return json(route,{paths:{'/v1/inspections/{submissionId}/reject':{post:{requestBody:{content:{'application/json':{schema:{$ref:'#/components/schemas/InspectionDecisionRequest'}}}}}}},components:{schemas:{InspectionDecisionRequest:type}}});
+  }
   if(forceNext&&path===forceNext.path&&method===forceNext.method){const forced=forceNext;forceNext=null;return json(route,{error:{code:forced.code,message:'SAFE CONTRACT MESSAGE'},requestId:'qa-request-forced'},forced.status);}
   if(method==='POST'&&key&&receipts.has(key)){const receipt=receipts.get(key);assert.equal(receipt.path,path);assert.deepEqual(receipt.payload,payload);return json(route,receipt.value,receipt.status,{'idempotency-replayed':'true'});}
   const sendMutation=(value,status=200)=>{assert(key,`Missing Idempotency-Key for ${method} ${path}`);receipts.set(key,{path,payload,value,status});if(loseOncePath===path){loseOncePath=null;return route.abort('failed');}return json(route,value,status);};
   if(method==='GET'&&path.endsWith('/force-recall'))return json(route,{candidate:null});
+  if(method==='POST'&&path==='/v1/attempts/current/batch'){
+    const items=assignments.filter(a=>payload.assignmentIds.includes(a.assignmentId)).map(a=>{
+      const current=a.assignmentId===ids.assignment2&&queueSlots.length?{...attempt,attemptId:queueAttemptId,assignmentId:ids.assignment2}:attempt;
+      return {assignmentId:a.assignmentId,assignmentRevision:a.revision,attempt:current?.assignmentId===a.assignmentId?current:null};
+    });
+    return json(route,{items});
+  }
   if(method==='GET'&&path==='/v1/assignments')return json(route,{assignments:currentRole==='maid'?assignments.filter(item=>item.maidProfileId===ids.maid&&item.notifiedAt&&item.isCurrent):assignments});
   if(method==='GET'&&path==='/v1/checkout-incidents')return json(route,{items:[],nextCursor:null});
   if(method==='GET'&&path===`/v1/rooms/${ids.room}`)return json(route,{room:{id:ids.room,roomNumber:'211',roomTypeCode:'standard',roomTypeName:'스탠다드',elevatorZone:'A',dataStatus:'verified',stateVersion:2,occupied:true,cleaningRequired:false,candleCount:0,pinSyncStatus:'verified',allocationBlocked:true,allocationReady:false,reasonCodes:['OCCUPIED']}});
@@ -119,7 +133,7 @@ await page.route(`${api}/**`,async route=>{
   if(method==='POST'&&path.includes('/photo-slots/')&&!path.includes('/photos/')&&path.endsWith('/upload')){const slotId=path.split('/').at(-2),slot=photoSlots.find(item=>item.slotId===slotId),photoId=slotId===ids.slot1?ids.photo1:ids.photo2;assert.equal(url.searchParams.get('expectedPhotoRevision'),String(slot.currentRevision));Object.assign(slot,{currentRevision:slot.currentRevision+1,photoCount:1,uploadStatus:'verified',photoId});return sendMutation({operationId:'c0000000-0000-4000-8000-000000000001',objectId:'d0000000-0000-4000-8000-000000000001',attemptId:ids.attempt,targetSlotId:slotId,photoItemId:null,status:'accepted',leaseVersion:1,leaseExpiresAt:null,photoId,photoVersion:slot.currentRevision,collectionRevision:null,itemRevision:null,uploadedAt:`${date}T11:45:00+09:00`,purgeAfter:`${date}T11:45:00+09:00`,expiresAt:`${date}T11:45:00+09:00`,retentionPolicy:'cleaning_submission',retentionStartsAt:null,purgedAt:null,compensationAllowed:false,quotaWarning:false});}
   if(method==='POST'&&path.endsWith('/submissions')){assert(attempt.fieldCompletedAt,'submission must follow confirmed field completion');assert(['field_completed','upload_pending','rejected'].includes(attempt.status));assert.equal(payload.expectedRevision,submissions[0]?.currentRevision||0);assert(payload.clientSubmissionId);submissions=[{...submissionFixture({version:(submissions[0]?.version||0)+1}),candleCount:payload.candleCount}];attempt={...attempt,status:'submitted',executionVersion:attempt.executionVersion+1};return sendMutation({submission:submissions[0]},201);}
   if(method==='POST'&&path.endsWith('/approve')){inspectionDecisions.push('approved');submissions=[{...submissions[0],status:'approved',inspectionDecision:'approved'}];return sendMutation({inspection:{submissionId:ids.submission,decisionId:'e0000000-0000-4000-8000-000000000001',decision:'approved',reasonCode:payload.reasonCode,decidedAt:`${date}T12:10:00+09:00`,earningId:null,recleanTargetId:null,recleanAssignmentId:null}});}
-  if(method==='POST'&&path.endsWith('/reject')){inspectionDecisions.push('rejected');submissions=[{...submissions[0],status:'rejected',inspectionDecision:'rejected'}];return sendMutation({inspection:{submissionId:ids.submission,decisionId:'e0000000-0000-4000-8000-000000000002',decision:'rejected',reasonCode:payload.reasonCode,decidedAt:`${date}T12:10:00+09:00`,earningId:null,recleanTargetId:ids.target2,recleanAssignmentId:null}});}
+  if(method==='POST'&&path.endsWith('/reject')){inspectionDecisions.push('rejected');submissions=[{...submissions[0],status:'rejected',inspectionDecision:'rejected',inspectionReasonCode:payload.reasonCode,inspectionReasonText:payload.reasonText??null}];return sendMutation({inspection:{submissionId:ids.submission,decisionId:'e0000000-0000-4000-8000-000000000002',decision:'rejected',reasonCode:payload.reasonCode,decidedAt:`${date}T12:10:00+09:00`,earningId:null,recleanTargetId:ids.target2,recleanAssignmentId:null}});}
   if(method==='POST'&&path.endsWith('/read')){notifications=notifications.map(item=>item.id===ids.notification?{...item,readAt:`${date}T10:00:00+09:00`}:item);return sendMutation({notification:notifications[0]});}
   if(method==='POST')return sendMutation({});
   return json(route,{});
@@ -206,19 +220,52 @@ try{
       await click('cleaning-inspection-reject-review');
     };
     await openReview();
+    const reason=page.getByLabel('반려 사유',{exact:true});
+    await reason.selectOption('EVIDENCE_INCOMPLETE');
+    await click('cleaning-inspection-reject');
+    await page.getByText('반려 사유 · 증빙 불충분',{exact:true}).waitFor();
+    assert.deepEqual(requests.filter(r=>r.path===path).at(-1).payload,{reasonCode:'EVIDENCE_INCOMPLETE'});
+    reasonContract='offline';
+    await openReview();
+    await page.getByText(/서술형 입력 지원 여부를 확인하지 못했어요/).waitFor();
+    assert.equal(await reason.inputValue(),'QUALITY_REWORK');
+    reasonContract='written';
+    const message='욕실 거울 아래를 닦아 주세요.\n수건 <두 장>을 교체해 주세요.';
+    await openReview();
+    await reason.fill('   ');
+    const before=requests.filter(r=>r.path===path).length;
+    await click('cleaning-inspection-reject');
+    assert.equal(await reason.evaluate(el=>el.validity.valid),false);
+    assert.equal(requests.filter(r=>r.path===path).length,before);
+    await reason.fill(message);
+    assert.equal(await reason.evaluate(el=>el.validity.valid),true);
+    await page.goBack();
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    await click('cleaning-inspection-reject-review');
+    await reason.fill(message);
+    assert.equal(await reason.getAttribute('maxlength'),'500');
+    for(const width of [360,390,768,1440]){
+      await page.setViewportSize({width,height:900});
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(width===390)await page.getByRole('dialog').screenshot({path:resolve('WIREFRAME/QA/screenshots/inspection-written-reason-390.png')});
+    }
     // The fixture server stores one decision and drops its response.
     loseOncePath=path;
     await page.locator('[data-action="cleaning-inspection-reject"]').evaluate(el=>{el.click();el.click();});
     await click('confirm-uncertain-live-mutation');
     await page.waitForFunction(()=>document.querySelector('[data-action="cleaning-inspection-reject-review"]')?.disabled);
-    const writes=requests.filter(r=>r.path===path&&r.method==='POST');
+    const writes=requests.filter(r=>r.path===path&&r.method==='POST').slice(before);
     assert.equal(writes.length,2);
     assert.equal(writes[0].key,writes[1].key);
-    assert.deepEqual(writes.map(r=>r.payload),[{reasonCode:'QUALITY_REWORK'},{reasonCode:'QUALITY_REWORK'}]);
-    assert.deepEqual(inspectionDecisions,['rejected']);
+    assert.deepEqual(writes.map(r=>r.payload),Array(2).fill({reasonCode:'QUALITY_REWORK',reasonText:message}));
+    const storedReason=page.locator('.inspection-reason-copy');
+    assert.equal(await storedReason.innerText(),'반려 사유 · '+message);
+    assert.equal(await storedReason.locator('*').count(),0);
+    assert.deepEqual(inspectionDecisions,['rejected','rejected']);
     assert(!requests.some(r=>r.method==='POST'&&r.path.startsWith('/v1/assignments')));
     await openReview();
     const checkpoint=requests.length;
+    await reason.fill(message);
     submissions[0].status='approved';
     const freshDetail=page.waitForResponse(r=>r.url().endsWith('/v1/inspections/'+ids.submission));
     forceNext={path,method:'POST',status:409,code:'STALE_VERSION'};

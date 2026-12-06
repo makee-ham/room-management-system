@@ -160,7 +160,7 @@ async function checkRecleanRoom({overnight=false,deferred=false}={}){
     Object.assign(first,{attemptStatus:'rejected',submissionStatus:'rejected'});
     attempts[0].status='rejected';
     Object.assign(reclean,{notifiedAt:recleanDate+'T04:00:00Z',recleanInstructions:'욕실 거울의 물자국을 닦아 주세요.'});
-    gate.rejectedSubmission={...submission,id:id(61),attemptId:attempts[0].attemptId,assignmentId:first.assignmentId,status:'rejected',inspectionReasonCode:'QUALITY_REWORK'};
+    gate.rejectedSubmission={...submission,id:id(61),attemptId:attempts[0].attemptId,assignmentId:first.assignmentId,status:'rejected',inspectionReasonCode:'QUALITY_REWORK',inspectionReasonText:overnight?'거울 아래를 닦아 주세요.\n수건 <두 장>을 확인해 주세요.':null};
     await page.evaluate(()=>__lazyQA.reload());
     const roomButtons=page.getByRole('button',{name:new RegExp(first.roomNumber+'호')});
     assert.equal(await roomButtons.count(),1);
@@ -192,7 +192,9 @@ async function checkRecleanRoom({overnight=false,deferred=false}={}){
     }
     await page.setViewportSize({width:390,height:900});
     await card(page,1).getByRole('button',{name:'퇴실 청소 · 검수 반려'}).press('Enter');
-    await card(page,0).getByText('반려 사유 · 품질 재작업').waitFor();
+    const shownReason=card(page,0).locator('.inspection-reason-copy');
+    await shownReason.waitFor();
+    assert.equal(await shownReason.innerText(),'반려 사유 · '+(gate.rejectedSubmission.inspectionReasonText||'품질 재작업'));
     if(overnight)assert.match(await roomButtons.innerText(),new RegExp('청소일 '+recleanDate));
     assert.equal(await card(page,0).locator('[data-action="cleaning-submit"],[data-cleaning-upload],[data-action="live-pin-show"]').count(),0);
     await card(page,0).getByRole('button',{name:'제출 내역 보기'}).click();
