@@ -3136,7 +3136,7 @@
         developer:{status:'idle',overview:null,runtime:null,database:null,scheduler:null,error:null,requestId:null,lastSuccessAt:null},
         catalog:{status:'idle',data:null,error:null,lastSuccessAt:null},
         manualPenaltyBusy:false,
-        complaintSources:{status:'idle',items:[],date:null,weekStart:null,error:null,revision:0},
+        complaintSources:{status:'idle',items:[],date:null,nextCursor:null,selectedId:null,category:null,error:null,revision:0},
         pinSheet:{status:'idle',data:null,error:null,lastSuccessAt:null},
         roomRecords:new Map(),
         notifications:{status:'idle',items:[],nextCursor:null,error:null,requestId:null,lastSuccessAt:null,busy:false},
@@ -3656,6 +3656,15 @@
         if(!force&&session.expiresAt>Date.now()+90000)return session.accessToken;
         return (await refreshLiveSession({force,rejectedAccessToken})).accessToken;
       }
+      let assignmentReadEpoch=0;
+      function readAssignmentList(date){
+        const actor=state.remote.auth.user,path='/v1/assignments?serviceDate='+encodeURIComponent(date);
+        const generation=LIVE_RUNTIME.authGeneration;
+        return coalesceLiveLoad(`assignments:${actor.role}:${actor.profileId}:${date}:${assignmentReadEpoch}`,()=>{
+          if(generation!==LIVE_RUNTIME.authGeneration)throw new ApiRequestError('session changed',{status:409,code:'SESSION_CHANGED'});
+          return apiRequest(path);
+        });
+      }
       async function apiRequest(path,{method='GET',body=null,rawBody=null,contentType=null,responseType='json',auth=true,idempotencyKey=null,retryAuth=true,timeoutMs=12000,requestHeaders={},canSend=null}={}){
         if(!liveMode())throw new ApiRequestError('api disabled',{code:'RUNTIME_NOT_CONFIGURED'});
         const requestOnce=async token=>{
@@ -3664,7 +3673,7 @@
           if(rawBody!==null)headers['Content-Type']=contentType||'application/octet-stream';else if(body!==null)headers['Content-Type']='application/json';if(token)headers.Authorization=`Bearer ${token}`;if(idempotencyKey)headers['Idempotency-Key']=idempotencyKey;
           let response;
           try{response=await fetch(`${LIVE_RUNTIME.config.apiBaseUrl}${path}`,{method,cache:'no-store',credentials:'omit',headers,body:rawBody!==null?rawBody:body===null?undefined:JSON.stringify(body),signal:controller.signal});}
-          catch(error){throw new ApiRequestError('network failure',{timeout:error?.name==='AbortError'});}finally{clearTimeout(timer);}
+          catch(error){throw new ApiRequestError('network failure',{timeout:error?.name==='AbortError'});}finally{clearTimeout(timer);if(idempotencyKey)assignmentReadEpoch++;}
           const requestId=response.headers.get('x-request-id'),replayed=response.headers.get('idempotency-replayed')==='true'||response.headers.get('x-idempotency-replayed')==='true';if(response.status===204)return {data:null,requestId,replayed};
           if(response.ok&&responseType==='blob')return {data:await response.blob(),requestId,replayed};
           let payload=null;try{payload=await response.json();}catch{if(response.ok)throw new ApiRequestError('invalid json',{status:502,code:'INVALID_RESPONSE',requestId});}
@@ -3920,7 +3929,7 @@
       async function loadLiveHomeAssignments({quiet=false}={}){
         if(state.remote.auth.user?.role!=='admin')return;
         const slice=state.remote.homeAssignments,generation=LIVE_RUNTIME.authGeneration,date=addIsoDays(liveOperationalDate(),1);slice.status='loading';slice.error=null;if(!quiet)render();
-        try{const {data}=await apiRequest(`/v1/assignments?serviceDate=${encodeURIComponent(date)}`);if(!Array.isArray(data?.assignments))throw new ApiRequestError('assignments missing',{status:502,code:'INVALID_RESPONSE'});if(generation!==LIVE_RUNTIME.authGeneration||date!==addIsoDays(liveOperationalDate(),1))return;Object.assign(slice,{status:'ready',items:data.assignments.filter(item=>item.isCurrent===true),date,lastSuccessAt:new Date().toISOString()});}
+        try{const {data}=await readAssignmentList(date);if(!Array.isArray(data?.assignments))throw new ApiRequestError('assignments missing',{status:502,code:'INVALID_RESPONSE'});if(generation!==LIVE_RUNTIME.authGeneration||date!==addIsoDays(liveOperationalDate(),1))return;Object.assign(slice,{status:'ready',items:data.assignments.filter(item=>item.isCurrent===true),date,lastSuccessAt:new Date().toISOString()});}
         catch(error){if(generation!==LIVE_RUNTIME.authGeneration||date!==addIsoDays(liveOperationalDate(),1))return;Object.assign(slice,{status:'error',error});}
         if(!quiet)render();
       }
@@ -3935,26 +3944,48 @@
         }catch(error){if(generation!==LIVE_RUNTIME.authGeneration)return;state.remote.complaints={...slice,status:'error',error,requestId:error?.requestId||null,busy:false};}
         if(!quiet)render();
       }
-      async function loadLiveComplaintSources({date=null,quiet=false}={}){
+      async function loadLiveComplaintSources({date=null,more=false,quiet=false}={}){
         if(!liveRoleAllowed('admin'))return;
-        const slice=state.remote.complaintSources,selected=date??slice.date??liveKstIsoDate(),revision=++slice.revision,generation=LIVE_RUNTIME.authGeneration,isCurrent=()=>generation===LIVE_RUNTIME.authGeneration&&revision===slice.revision&&slice===state.remote.complaintSources;
+        const slice=state.remote.complaintSources,selected=date??slice.date??liveKstIsoDate();
+        const cursor=more?slice.nextCursor:null;
+        if(more&&(!cursor||slice.status==='loading'||slice.status==='paging'))return;
+        const revision=++slice.revision,generation=LIVE_RUNTIME.authGeneration;
+        const current=()=>generation===LIVE_RUNTIME.authGeneration&&revision===slice.revision&&slice===state.remote.complaintSources;
         const timestamp=/^\d{4}-\d{2}-\d{2}$/.test(selected)?Date.parse(selected+'T00:00:00Z'):NaN;
-        if(!Number.isFinite(timestamp)||new Date(timestamp).toISOString().slice(0,10)!==selected||selected>liveKstIsoDate()){Object.assign(slice,{status:'idle',date:selected,weekStart:null,items:[],error:null});if(!quiet){render();toast('오늘까지의 청소 일자를 선택해 주세요.','error');}return;}
-        const selectedWeek=weekStartIso(selected);Object.assign(slice,{status:'loading',date:selected,weekStart:selectedWeek,items:[],error:null});if(!quiet)render();
+        if(!more)Object.assign(slice,{items:[],nextCursor:null,selectedId:selected===slice.date?slice.selectedId:null});
+        Object.assign(slice,{date:selected,error:null});
+        if(!Number.isFinite(timestamp)||new Date(timestamp).toISOString().slice(0,10)!==selected||selected>liveKstIsoDate()){
+          slice.status='idle';if(!quiet)render();return;
+        }
+        slice.status=more?'paging':'loading';
+        if(!quiet)render();
         try{
-          const data=await livePageItems(`/v1/payroll?weekStart=${selectedWeek}&limit=10`,'payroll',isCurrent),items=[];
-          for(const cycle of data.payroll){
-            if(cycle.weekStart!==selectedWeek)throw new ApiRequestError('week mismatch',{status:502,code:'INVALID_RESPONSE'});
-            const entries=await livePageItems(`/v1/payroll/entries?weekStart=${selectedWeek}&maidProfileId=${encodeURIComponent(cycle.maidProfileId)}&kind=items&limit=50`,'entries',isCurrent);
-            for(const item of entries.entries)if(item.earnedOn===selected)items.push({item,name:liveAccountDisplayName(cycle.maidProfileId)});
+          const query=new URLSearchParams({workDate:selected});
+          if(cursor)query.set('afterDecisionId',cursor);
+          const {data}=await apiRequest('/v1/complaints/sources?'+query);
+          if(!current())return;
+          const ids=new Set(slice.items.map(row=>row.inspectionDecisionId));
+          if(!Array.isArray(data?.items)||!data.items.every(row=>{
+            if(!row?.inspectionDecisionId||row.workDate!==selected||ids.has(row.inspectionDecisionId))return false;
+            ids.add(row.inspectionDecisionId);return true;
+          })||(data.nextAfterDecisionId!==null&&(!data.items.length||data.nextAfterDecisionId!==data.items.at(-1).inspectionDecisionId))){
+            throw new ApiRequestError('invalid complaint sources',{status:502,code:'INVALID_RESPONSE'});
           }
-          if(isCurrent())Object.assign(slice,{status:'ready',items,lastSuccessAt:new Date().toISOString()});
-        }catch(error){if(isCurrent())Object.assign(slice,{status:'error',error});}
-        if(!quiet&&isCurrent())render();
+          slice.items.push(...data.items);
+          if(!ids.has(slice.selectedId))slice.selectedId=slice.items[0]?.inspectionDecisionId??null;
+          Object.assign(slice,{status:'ready',nextCursor:data.nextAfterDecisionId,lastSuccessAt:new Date().toISOString()});
+        }catch(error){if(current())Object.assign(slice,{status:more?'ready':'error',error});}
+        if(!quiet&&current())render();
       }
       document.addEventListener('change',event=>{
-        if(!liveMode()||event.target.id!=='live-complaint-date'||!liveRoleAllowed('admin'))return;
-        const slice=state.remote.complaintSources;slice.revision++;Object.assign(slice,{status:'idle',date:event.target.value,weekStart:null,items:[],error:null});render();focusAfterRender('#live-complaint-date');
+        if(!liveMode()||!liveRoleAllowed('admin'))return;
+        const slice=state.remote.complaintSources;
+        if(event.target.id==='live-complaint-earning')slice.selectedId=event.target.value;
+        if(event.target.id==='live-complaint-category')slice.category=event.target.value;
+        if(event.target.id==='live-complaint-date'&&event.target.value!==slice.date){
+          void loadLiveComplaintSources({date:event.target.value});
+          focusAfterRender('#live-complaint-date');
+        }
       });
       async function loadLiveCleaningHistory({date=null,quiet=false}={}){
         if(!['admin','maid'].includes(state.remote.auth.user?.role))return false;
@@ -4016,9 +4047,9 @@
             const accountsTask=liveLoaderTask('accounts',state.remote.accounts,loadLiveAccounts,{force});add(accountsTask);
             if(force||!liveSliceFresh(state.remote.availability))add(coalesceLiveLoad('availability',async()=>{if(accountsTask)await accountsTask;return loadLiveAvailability({quiet:true});}));
             add(liveLoaderTask('work-history',state.remote.workHistory,loadLiveWorkHistory,{force}));
-            if(state.adminMaidTab==='pay'||state.adminMaidTab==='complaints')add(liveLoaderTask(`payroll:${state.remote.payroll.weekStart||'current'}`,state.remote.payroll,loadLivePayroll,{force}));
+            if(state.adminMaidTab==='pay')add(liveLoaderTask(`payroll:${state.remote.payroll.weekStart||'current'}`,state.remote.payroll,loadLivePayroll,{force}));
             if(state.adminMaidTab==='complaints')add(liveLoaderTask('complaints',state.remote.complaints,loadLiveComplaints,{force}));
-            if(state.adminMaidTab==='complaints')add(coalesceLiveLoad('complaint-sources',()=>loadLiveComplaintSources({quiet:true})));
+            if(state.adminMaidTab==='complaints'&&state.remote.complaintSources.status==='idle'&&state.remote.complaintSources.date===null)add(coalesceLiveLoad('complaint-sources',()=>loadLiveComplaintSources({quiet:true})));
           }
           if(view==='more')add(liveLoaderTask('complaints',state.remote.complaints,loadLiveComplaints,{force}));
         }else if(role==='maid'){
@@ -5050,9 +5081,9 @@
         const slice=state.remote.complaints,stateMarkup=renderLiveRemoteState(slice,{label:'컴플레인·벌점',retryAction:'refresh-live-complaints'});
         const penaltyAction=liveRoleAllowed('admin')?'<div class="job-actions">'+button('벌점 추가','live-manual-penalty-open','primary',state.remote.manualPenaltyBusy?'disabled':'')+'</div>':'';
         if(stateMarkup)return penaltyAction+stateMarkup;
-        const items=slice.items||[],admin=state.role==='admin',source=state.remote.complaintSources,earningOptions=source.status==='ready'?source.items:[];
+        const items=slice.items||[],admin=state.role==='admin',source=state.remote.complaintSources,earningOptions=source.items;
         const sourceEmptyLabel=source.status==='loading'?'담당 청소를 불러오는 중입니다.':source.status==='error'?'담당 청소를 불러오지 못했습니다.':source.status==='ready'?'선택한 날짜의 담당 청소가 없습니다.':'담당 청소를 먼저 조회해 주세요.';
-        const form=admin?`<form id="live-complaint-form" class="card complaint-form live-complaint-form"><div class="field complaint-period-field"><label for="live-complaint-date">청소 일자</label><div class="complaint-period-controls"><input id="live-complaint-date" class="input-control" type="date" value="${esc(source.date??liveKstIsoDate())}" max="${liveKstIsoDate()}">${button(source.status==='loading'?'조회 중':'담당 청소 조회','live-complaint-sources','outline',source.status==='loading'?'disabled':'')}</div>${source.error?cleaningErrorMarkup(source.error):''}</div><div class="field"><label for="live-complaint-earning">메이드·담당 청소</label><select id="live-complaint-earning" class="select-control" ${earningOptions.length?'':'disabled'}>${earningOptions.map(({item,name})=>`<option value="${esc(item.earningId)}">${esc(name)} · ${esc(payrollDateLabel(item.earnedOn))} · ${money(item.amount)}</option>`).join('')||`<option value="">${esc(sourceEmptyLabel)}</option>`}</select></div><div class="field"><label for="live-complaint-category">컴플레인 종류</label><select id="live-complaint-category" class="select-control">${Object.entries(LIVE_COMPLAINT_CATEGORY_LABELS).map(([value,label])=>`<option value="${value}">${esc(label)}</option>`).join('')}</select></div><div class="complaint-form-actions"><p class="complaint-stage-note">청소 컴플레인은 검수가 끝난 청소 건에 접수할 수 있습니다.</p><button class="btn btn-primary" type="submit" ${earningOptions.length&& !slice.busy?'':'disabled'}>컴플레인 접수</button></div></form>`:'';
+        const form=admin?`<form id="live-complaint-form" class="card complaint-form live-complaint-form"><div class="field complaint-period-field"><label for="live-complaint-date">청소 일자</label><div class="complaint-period-controls"><input id="live-complaint-date" class="input-control" type="date" value="${esc(source.date??liveKstIsoDate())}" max="${liveKstIsoDate()}">${button(source.status==='loading'?'조회 중':'담당 청소 조회','live-complaint-sources','outline',source.status==='loading'?'disabled':'')}</div>${source.error?cleaningErrorMarkup(source.error):''}</div><div class="field"><label for="live-complaint-earning">메이드·담당 청소</label><select id="live-complaint-earning" class="select-control" ${earningOptions.length?'':'disabled'}>${earningOptions.map(row=>`<option value="${esc(row.inspectionDecisionId)}" ${source.selectedId===row.inspectionDecisionId?'selected':''}>${esc(row.roomNumber)}호 · ${esc(liveAccountDisplayName(row.maidProfileId))} · ${esc(({original:'원청소',inspection_reclean:'검수 재청소',complaint_reclean:'컴플레인 재청소'})[row.sourceKind]||row.sourceKind)} · ${row.inspectionOutcome==='approved'?'승인':'반려'}</option>`).join('')||`<option value="">${esc(sourceEmptyLabel)}</option>`}</select>${source.nextCursor?button('기록 더 보기','live-complaint-more','outline',source.status==='paging'?'disabled':''):''}</div><div class="field"><label for="live-complaint-category">컴플레인 종류</label><select id="live-complaint-category" class="select-control">${Object.entries(LIVE_COMPLAINT_CATEGORY_LABELS).map(([value,label])=>`<option value="${value}" ${source.category===value?'selected':''}>${esc(label)}</option>`).join('')}</select></div><div class="complaint-form-actions"><p class="complaint-stage-note">청소 컴플레인은 검수가 끝난 청소 건에 접수할 수 있습니다.</p><button class="btn btn-primary" type="submit" ${earningOptions.length&& !slice.busy?'':'disabled'}>컴플레인 접수</button></div></form>`:'';
         const rows=items.map(item=>{const decision=item.currentDecision,status=LIVE_COMPLAINT_STATUS_LABELS[item.status]||item.status,tone=item.status==='closed'?'green':item.status==='appealed'?'red':item.status==='under_review'?'blue':'amber';return `<div class="complaint-row"><strong>${esc(liveAccountDisplayName(item.maidProfileId))}</strong><span>${statusBadge(status,tone)}</span><span>${esc(liveComplaintCategoryLabel(item))}</span><span>${decision?`${Number(decision.penaltyScore)||0}점`:'—'}</span><div class="job-actions">${button('상세','live-complaint-detail','outline',`data-id="${esc(item.id)}"`)}</div></div>`;}).join('');
         return `${penaltyAction}${form}<section class="card" aria-label="활성 컴플레인과 벌점">${rows||'<div class="state-panel"><p>최근 31일의 컴플레인·벌점 기록이 없습니다.</p></div>'}</section>`;
       }
@@ -5062,7 +5093,7 @@
         if(admin&&item.status==='under_review')actions.push(button('판정','live-complaint-decision-review','primary',`data-id="${esc(item.id)}"`));
         if(!admin&&item.status==='decided'){actions.push(button('내용 확인','live-complaint-response','primary',`data-id="${esc(item.id)}" data-version="${Number(item.version)}" data-response="acknowledged"`));actions.push(button('이의 제기','live-complaint-appeal-review','outline',`data-id="${esc(item.id)}"`));}
         if(admin&&['acknowledged','appealed'].includes(item.status)){actions.push(button('판정 유지·종결','live-complaint-close','primary',`data-id="${esc(item.id)}" data-version="${Number(item.version)}"`));actions.push(button('판정 정정','live-complaint-decision-review','outline',`data-id="${esc(item.id)}" data-correction="true"`));}
-        if(admin&&item.category!=='manual_penalty'&&decision?.reworkRequired&&!item.reworkDecision)actions.push(button('재청소 배정','live-complaint-rework-review','outline',`data-id="${esc(item.id)}"`));
+        if(admin&&item.originalEarningId&&decision?.reworkRequired&&!item.reworkDecision)actions.push(button('재청소 배정','live-complaint-rework-review','outline',`data-id="${esc(item.id)}"`));
         return `${detailHeader(`${esc(liveAccountDisplayName(item.maidProfileId))} ${item.category==='manual_penalty'?'벌점':'컴플레인'}`,esc(liveComplaintCategoryLabel(item)))}<div class="detail-grid"><section class="card card-pad"><div class="section-head"><h3>기록 내용</h3>${statusBadge(status,tone)}</div><div class="info-grid"><div class="info-item"><span>메이드</span><strong>${esc(liveAccountDisplayName(item.maidProfileId))}</strong></div><div class="info-item"><span>벌점</span><strong>${decision?`${Number(decision.penaltyScore)||0}점`:'판정 전'}</strong></div><div class="info-item"><span>판정</span><strong>${decision?esc(LIVE_COMPLAINT_FINDING_LABELS[decision.finding]||decision.finding):'대기'}</strong></div><div class="info-item"><span>주급 영향</span><strong>자동 차감 없음</strong></div></div>${item.category==='manual_penalty'?`<div class="info-item manual-penalty-reason"><span>부여 사유</span><strong>${esc(item.reason||'사유 미제공')}</strong></div>`:''}${response?`<div class="notice notice-warning" style="margin-top:14px"><div><strong>메이드 응답 · ${response.responseType==='appealed'?'이의 제기':'내용 확인'}</strong><br>${response.appealReasonCode?esc(response.appealReasonCode):'추가 사유 없음'}</div></div>`:''}<div class="job-actions" style="margin-top:14px">${actions.join('')}</div></section><aside class="card card-pad"><h3>처리 이력</h3><ol class="timeline">${history.map(event=>`<li><strong>${esc(LIVE_COMPLAINT_STATUS_LABELS[event.toStatus]||event.eventType)}</strong><span>${esc(liveKstDateTimeLabel(event.occurredAt))}</span></li>`).join('')||'<li><strong>처리 이력이 없습니다.</strong></li>'}</ol></aside></div>`;
       }
       function renderLiveMaids(){
@@ -10768,26 +10799,28 @@
               queueAssignmentRefresh(sync);return;
             }
             const hint=frame.payload?.payload;
-            if(sync.connected&&frame.event==='broadcast'&&frame.payload?.event==='changed'&&hint?.version===1&&PUSH_NOTICE_UUID.test(hint.eventId||'')&&Array.isArray(hint.changed)&&hint.changed.some(kind=>kind==='assignments'||kind==='notifications'))queueAssignmentRefresh(sync);
+            if(sync.connected&&frame.event==='broadcast'&&frame.payload?.event==='changed'&&hint?.version===1&&PUSH_NOTICE_UUID.test(hint.eventId||'')&&Array.isArray(hint.changed)&&hint.changed.some(kind=>kind==='assignments'||kind==='notifications'))queueAssignmentRefresh(sync,{assignments:hint.changed.includes('assignments')});
           };
         }catch{fail();}
       }
-      function queueAssignmentRefresh(sync=assignmentUpdates){
+      function queueAssignmentRefresh(sync=assignmentUpdates,{assignments=true}={}){
         if(!sync||!assignmentSyncVisible(sync))return;
         sync.dirty=true;
+        if(assignments)sync.needsAssignments=true;
         if(sync.running||sync.batch)return;
         sync.batch=setTimeout(async()=>{
           sync.batch=null;
           if(!assignmentSyncVisible(sync))return;
           sync.running=true;sync.dirty=false;
+          const needsAssignments=sync.needsAssignments;sync.needsAssignments=false;
           try{
             const [notice,work]=await Promise.allSettled([
-              coalesceLiveLoad('notifications',()=>loadLiveNotifications({quiet:true})),refreshVisibleAssignmentData(sync)
+              coalesceLiveLoad('notifications',()=>loadLiveNotifications({quiet:true})),needsAssignments?refreshVisibleAssignmentData(sync):true
             ]);
             sync.readFailures=notice.status==='fulfilled'&&notice.value!==false&&work.status==='fulfilled'&&work.value!==false?0:Math.min(2,sync.readFailures+1);
           }finally{
             sync.running=false;
-            if(assignmentUpdates===sync){if(sync.dirty)queueAssignmentRefresh(sync);else planAssignmentPoll(sync);}
+            if(assignmentUpdates===sync){if(sync.dirty)queueAssignmentRefresh(sync,{assignments:false});else planAssignmentPoll(sync);}
           }
         },120);
       }
@@ -10899,7 +10932,7 @@
         const current=()=>assignmentSyncVisible(sync)&&cleaningState()===slice&&date===slice.serviceDate&&version===slice.loadRevision;
         if(state.role==='admin'&&!['today','cleaning'].includes(view))return true;
         const fetchRows=async day=>{
-          const {data}=await apiRequest('/v1/assignments?serviceDate='+encodeURIComponent(day));
+          const {data}=await readAssignmentList(day);
           if(!Array.isArray(data?.assignments))throw new Error('Missing assignment list');
           return data.assignments;
         };
@@ -11601,7 +11634,7 @@
         };
         if(needsImpact){slice.commitImpactStatus='loading';slice.commitImpactError=null;}if(!quiet){slice.status='loading';slice.error=null;render();}
         try{
-          const [assignmentResponse,impactResult,planningAvailability,changeResponse,inspections]=await Promise.all([apiRequest(`/v1/assignments?serviceDate=${encodeURIComponent(date)}`),needsImpact?apiRequest(`/v1/assignments/commit-impact?serviceDate=${encodeURIComponent(date)}`).then(response=>({response,error:null})).catch(error=>({response:null,error})):Promise.resolve({response:null,error:null}),needsImpact?loadLiveAssignmentAvailability(date):Promise.resolve(null),livePageItems('/v1/assignment-change-requests?limit=100','requests',current),readInspections()]);if(!current())return false;
+          const [assignmentResponse,impactResult,planningAvailability,changeResponse,inspections]=await Promise.all([readAssignmentList(date),needsImpact?apiRequest(`/v1/assignments/commit-impact?serviceDate=${encodeURIComponent(date)}`).then(response=>({response,error:null})).catch(error=>({response:null,error})):Promise.resolve({response:null,error:null}),needsImpact?loadLiveAssignmentAvailability(date):Promise.resolve(null),livePageItems('/v1/assignment-change-requests?limit=100','requests',current),readInspections()]);if(!current())return false;
           const assignments=Array.isArray(assignmentResponse.data?.assignments)?assignmentResponse.data.assignments:[],changeRequests=changeResponse.requests,attempts=new Map(),photoSlots=new Map(),submissions=new Map();
           {
             const focused=assignments.find(item=>item.roomId===(focusRoomId||slice.focusRoomId||liveRoomDetail?.id)&&item.isCurrent&&item.notifiedAt);
@@ -11711,7 +11744,7 @@
         const slice=cleaningState(),generation=LIVE_RUNTIME.authGeneration,date=slice.serviceDate,revision=++slice.loadRevision,current=()=>generation===LIVE_RUNTIME.authGeneration&&cleaningState()===slice&&date===slice.serviceDate&&revision===slice.loadRevision;
         if(!slice.assignments.length)slice.status='loading';slice.error=null;if(!quiet)render();
         try{
-          const response=await apiRequest('/v1/assignments?serviceDate='+encodeURIComponent(date));if(!current())return false;
+          const response=await readAssignmentList(date);if(!current())return false;
           if(!Array.isArray(response.data?.assignments))throw new ApiRequestError('assignments missing',{status:502,code:'INVALID_RESPONSE'});
           const assignments=response.data.assignments.filter(item=>item.isCurrent===true&&!!item.notifiedAt),ids=new Set(assignments.map(item=>item.assignmentId));
           for(const row of slice.assignments)if(!ids.has(row.assignmentId))revokeMaidAssignment(row,slice);
@@ -12940,7 +12973,7 @@
           }
         }
       }
-      async function createLiveComplaint(){const slice=state.remote.complaints;if(slice.busy||state.role!=='admin')return;const originalEarningId=document.getElementById('live-complaint-earning')?.value,category=document.getElementById('live-complaint-category')?.value;if(!originalEarningId||!LIVE_COMPLAINT_CATEGORY_LABELS[category]){toast('담당 청소와 컴플레인 종류를 선택해 주세요.','error');return;}const source=state.remote.complaintSources,selected=document.getElementById('live-complaint-date')?.value;if(source.status!=='ready'||selected!==source.date||!source.items.some(({item})=>item.earningId===originalEarningId&&item.earnedOn===selected)){toast('선택한 청소 일자의 담당 청소를 다시 조회해 주세요.','error');return;}await runLiveComplaintMutation({path:'/v1/complaints',body:{originalEarningId,category,expectedVersion:0},label:'컴플레인 기록을 추가했습니다.',openReturned:true});}
+      async function createLiveComplaint(){const slice=state.remote.complaints;if(slice.busy||state.role!=='admin')return;const inspectionDecisionId=document.getElementById('live-complaint-earning')?.value,category=document.getElementById('live-complaint-category')?.value;if(!inspectionDecisionId||!LIVE_COMPLAINT_CATEGORY_LABELS[category]){toast('담당 청소와 컴플레인 종류를 선택해 주세요.','error');return;}const source=state.remote.complaintSources,selected=document.getElementById('live-complaint-date')?.value;if(!['ready','paging'].includes(source.status)||selected!==source.date||!source.items.some(row=>row.inspectionDecisionId===inspectionDecisionId&&row.workDate===selected)){toast('선택한 청소 일자의 담당 청소를 다시 조회해 주세요.','error');return;}await runLiveComplaintMutation({path:'/v1/complaints',body:{inspectionDecisionId,category,expectedVersion:0},label:'컴플레인 기록을 추가했습니다.',openReturned:true});}
       async function openLiveComplaintDetail(complaintId){
         const slice=state.remote.complaints;if(slice.busy)return;slice.busy=true;slice.error=null;render();
         try{const {data}=await apiRequest(`/v1/complaints/${encodeURIComponent(complaintId)}`),item=data?.complaint||data?.case||data;if(!item?.id)throw new ApiRequestError('complaint missing',{status:502,code:'INVALID_RESPONSE'});const history=[];let cursor=null,pageCount=0;do{const suffix=cursor?`?limit=100&cursor=${encodeURIComponent(cursor)}`:'?limit=100',{data:historyData}=await apiRequest(`/v1/complaints/${encodeURIComponent(complaintId)}/history${suffix}`);history.push(...(historyData?.events||historyData?.history||[]));cursor=historyData?.nextCursor||null;pageCount+=1;}while(cursor&&pageCount<20);slice.detail={item,history};slice.history=history;render();requestAnimationFrame(()=>{window.scrollTo(0,0);document.getElementById('main-content')?.focus({preventScroll:true});});}
@@ -12956,7 +12989,7 @@
       function currentLiveComplaint(id){const detail=state.remote.complaints.detail?.item;return detail?.id===id?detail:(state.remote.complaints.items||[]).find(item=>item.id===id)||null;}
       function reviewLiveComplaintDecision(id,correction=false,trigger=document.activeElement){const item=currentLiveComplaint(id);if(!item)return;showModal({title:correction?'컴플레인 판정을 정정할까요?':'컴플레인 판정을 기록할까요?',subtitle:'벌점은 평가 참고이며 주급에서 자동 차감되지 않습니다.',trigger,body:`<div class="field"><label for="live-complaint-finding">판정</label><select id="live-complaint-finding" class="select-control"><option value="confirmed">확인됨</option><option value="unverifiable">확인 불가</option><option value="false">사실 아님</option></select></div><div class="field"><label for="live-complaint-penalty">벌점 · 0–10점</label><input id="live-complaint-penalty" class="input-control" type="number" min="0" max="10" step="1" value="${Number(item.currentDecision?.penaltyScore)||0}"></div>${item.category==='manual_penalty'?'':`<label class="choice"><input id="live-complaint-rework" type="checkbox" ${item.currentDecision?.reworkRequired?'checked':''}><span><strong>재청소 필요</strong><span>판정 뒤 별도 배정 단계에서 담당·보상액 확정</span></span></label>`}`,confirmLabel:correction?'판정 정정':'판정 기록',confirmAction:'live-complaint-decision',confirmExtra:`data-id="${esc(id)}" data-version="${Number(item.version)||0}" data-correction="${correction?'true':'false'}"`});}
       function reviewLiveComplaintAppeal(id,trigger=document.activeElement){const item=currentLiveComplaint(id);if(!item)return;showModal({title:'판정에 이의를 제기할까요?',subtitle:'판정과 벌점을 직접 바꾸지 않고 관리자 재검토를 요청합니다.',trigger,body:'<div class="field"><label for="live-complaint-appeal">이의 사유</label><select id="live-complaint-appeal" class="select-control"><option value="work_completed_as_required">요구된 작업을 완료함</option><option value="evidence_misinterpreted">증빙 해석이 다름</option><option value="not_responsible">담당 범위가 아님</option><option value="timeline_mismatch">시간대가 일치하지 않음</option></select></div>',confirmLabel:'이의 제출',confirmAction:'live-complaint-appeal',confirmExtra:`data-id="${esc(id)}" data-version="${Number(item.version)||0}"`});}
-      function reviewLiveComplaintRework(id,trigger=document.activeElement){const item=currentLiveComplaint(id),maids=(state.remote.accounts.items||[]).filter(account=>account.role==='maid'&&account.status==='active');if(!item?.currentDecision||!maids.length){toast('활성 메이드와 최신 판정을 다시 확인해 주세요.','error');return;}showModal({title:'재청소를 배정할까요?',subtitle:'담당자와 보상액을 서버 결정 기록에 추가합니다.',trigger,body:`<div class="field"><label for="live-complaint-rework-maid">담당 메이드</label><select id="live-complaint-rework-maid" class="select-control">${maids.map(maid=>`<option value="${esc(maid.profileId||maid.id)}">${esc(maid.displayName)}</option>`).join('')}</select></div><div class="field"><label for="live-complaint-rework-amount">보상액</label><input id="live-complaint-rework-amount" class="input-control" type="number" min="0" step="1" value="0"></div>`,confirmLabel:'재청소 배정',confirmAction:'live-complaint-rework',confirmExtra:`data-id="${esc(id)}" data-version="${Number(item.version)||0}" data-decision="${esc(item.currentDecision.id||item.currentDecision.decisionId||'')}"`});}
+      function reviewLiveComplaintRework(id,trigger=document.activeElement){const item=currentLiveComplaint(id),maids=(state.remote.accounts.items||[]).filter(account=>account.role==='maid'&&account.status==='active');if(!item?.originalEarningId||!item.currentDecision||!maids.length){toast('활성 메이드와 최신 판정을 다시 확인해 주세요.','error');return;}showModal({title:'재청소를 배정할까요?',subtitle:'담당자와 보상액을 서버 결정 기록에 추가합니다.',trigger,body:`<div class="field"><label for="live-complaint-rework-maid">담당 메이드</label><select id="live-complaint-rework-maid" class="select-control">${maids.map(maid=>`<option value="${esc(maid.profileId||maid.id)}">${esc(maid.displayName)}</option>`).join('')}</select></div><div class="field"><label for="live-complaint-rework-amount">보상액</label><input id="live-complaint-rework-amount" class="input-control" type="number" min="0" step="1" value="0"></div>`,confirmLabel:'재청소 배정',confirmAction:'live-complaint-rework',confirmExtra:`data-id="${esc(id)}" data-version="${Number(item.version)||0}" data-decision="${esc(item.currentDecision.id||item.currentDecision.decisionId||'')}"`});}
       async function markLiveNotificationRead(notificationId){const slice=state.remote.notifications;if(slice.busy)return null;slice.busy=true;try{const result=await mutationApiRequest(`/v1/notifications/${encodeURIComponent(notificationId)}/read`);await loadLiveNotifications({quiet:true});render();return result.data?.notification||null;}catch(error){slice.error=error;toast(`${apiErrorCopy(error)}${error.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');return null;}finally{slice.busy=false;}}
       function renderLiveNotificationListMarkup(){const slice=state.remote.notifications,filter=state.notificationFilter||'all',items=(slice.items||[]).filter(item=>filter==='unread'?!item.readAt:filter==='action'?item.requiresAction&&!item.resolvedAt:true),buttons=[['all','전체'],['unread','안 읽음'],['action','처리 필요']].map(([value,label])=>`<button class="btn btn-ghost" type="button" data-action="notification-filter" data-filter="${value}" aria-pressed="${filter===value}">${label}</button>`).join('');return `${slice.error?cleaningErrorMarkup(slice.error):''}<div class="notification-toolbar"><div class="notification-filter-group" role="group" aria-label="알림 필터">${buttons}</div><div class="notification-toolbar-actions"><button class="btn btn-outline" type="button" data-action="notification-mark-all-read" ${(slice.items||[]).some(item=>!item.readAt)&&!slice.busy?'':'disabled'}>모두 읽음</button></div></div><div class="notification-list">${items.map(item=>`<button class="notification-card ${item.readAt?'':'unread'}" type="button" data-action="notification-open" data-notification-id="${esc(item.id)}"><span class="notification-dot"></span><span class="notification-copy"><strong>${esc(item.title)}</strong><p>${esc(item.body)}</p><span class="notification-meta"><span>${esc(liveKstDateTimeLabel(item.occurredAt))}</span><span>${esc(['availability_change_requested','availability_change_approved','availability_change_rejected'].includes(item.category)?'근무 가능일':item.category)}</span><span class="notification-chip ${item.resolvedAt?'handled':item.requiresAction?'action':''}">${item.resolvedAt?'처리 완료':item.requiresAction?'확인 필요':'안내'}</span></span></span><span class="notification-cta">관련 화면 ${icon('chevronRight','icon-sm')}</span></button>`).join('')||'<section class="notification-empty"><h3>알림이 없습니다</h3><p>선택한 조건의 운영 알림이 없습니다.</p></section>'}</div>`;}
       async function openPendingPushNotice(){
@@ -13153,7 +13186,7 @@
       ['cleaning-submit-confirm','live-cleaning-history-detail','live-inspection-photo-retry','live-cleaning-photo','live-maid-detail','live-maid-work-history'].forEach(action=>rebuiltActions.add(action));
       liveConnectionActions.forEach(action=>rebuiltActions.add(action));
       ['room-operations-review','room-operations-save','room-operations-cancel','room-operations-retry'].forEach(action=>rebuiltActions.add(action));
-      rebuiltActions.add('live-complaint-sources');
+      rebuiltActions.add('live-complaint-sources');rebuiltActions.add('live-complaint-more');
       rebuiltActions.add('live-photo-retry');rebuiltActions.add('live-photo-discard');rebuiltActions.add('live-offline-sync');
       ['cleaning-save-notify','cleaning-preview-clear','cleaning-add-review','cleaning-add-room'].forEach(action=>rebuiltActions.add(action));
       ['live-post-reset','live-post-refresh','live-post-new','live-post-remove','live-post-save','live-post-candle','live-post-candle-save','live-post-photo','live-post-close'].forEach(action=>rebuiltActions.add(action));
@@ -13227,6 +13260,7 @@
           return;
         }
         if(a==='live-photo-discard'){void discardLivePhotoQueue(id);return;}if(a==='live-photo-retry'){retryLivePhotoQueue(id);return;}if(a==='live-offline-sync'){void syncLiveOfflineCompletions();return;}
+        if(a==='live-complaint-more'){void loadLiveComplaintSources({more:true});return;}
         if(a==='live-complaint-sources'){const value=document.getElementById('live-complaint-date')?.value;if(value)void loadLiveComplaintSources({date:value});return;}
         if(liveMode()&&liveConnectionActions.has(a)){void handleLiveConnectionAction(a,el);return;}
         const mutationKey=mutationActions.has(a)?[a,id||'',el.dataset.room||'',el.dataset.reservation||'',el.dataset.submission||'',el.dataset.week||'',el.dataset.maid||''].join(':'):'';if(mutationKey&&mutationActionLocks.has(mutationKey))return;if(mutationKey){mutationActionLocks.add(mutationKey);queueMicrotask(()=>mutationActionLocks.delete(mutationKey));}
