@@ -304,3 +304,4 @@ Generated from the initial Git staging set. `.codex-remote-attachments/`, secret
 - WIREFRAME/QA/screenshots/availability-maid-pending-1440.png
 - WIREFRAME/QA/screenshots/availability-maid-pending-390.png
 - scripts/check-availability-approval.mjs
+- WIREFRAME/QA/screenshots/performer-correction-v1017-390.png
