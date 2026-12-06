@@ -28,9 +28,12 @@ window.liveQA={
     state.remote.auth={...state.remote.auth,status:'authenticated',user,session:{accessToken,expiresAt:Date.now()+3600000}};
     cleaningState().status='ready';syncAuthState(state);render();syncAssignmentSession();
   },
+  loadWork(){return loadLiveMaidCleaning({quiet:true});},
+  refreshWork(){return refreshVisibleAssignmentData(assignmentUpdates);},
+  badge(){return loadLiveNotifications({quiet:true});},
   view(view){state.liveView=view;render();},
   connected(){return assignmentUpdates?.connected??false;},
-  get(){return {date:cleaningState().serviceDate,amount:state.remote.notifications.items.length,home:state.remote.homeAssignments.items?.length,rows:cleaningState().assignments.map(x=>x.assignmentId)};},
+  get(){return {date:cleaningState().serviceDate,amount:state.remote.notificationBadge.unreadCount,home:state.remote.homeAssignments.items?.length,rows:cleaningState().assignments.map(x=>x.assignmentId)};},
   renew(token){state.remote.auth.session.accessToken=token;syncAssignmentSession();},
   changeDate(value){resetLiveCleaningDate(value);},
   addJob(id){LIVE_PHOTO_QUEUE.push({assignmentId:id,attemptId:'qa-attempt',error:{code:'UPLOAD_PENDING'},generation:LIVE_RUNTIME.authGeneration});},
@@ -45,7 +48,7 @@ window.liveQA={
 const app=template.replace('\n      void bootApplication();',hook);
 async function pageFor(n,role='maid',supported=true){
   const p=await context.newPage(), fixture=fixtures(n);
-  const result={p,n,role,release:null,block:false};pages.push(result);
+  const result={p,n,role,release:null,block:false,reads:[]};pages.push(result);
   p.on('pageerror',err=>errors.push(err.message));
   p.on('console',msg=>{if(['warning','error'].includes(msg.type()))errors.push(msg.text());});
   await p.addInitScript(({supported})=>{
@@ -63,21 +66,27 @@ async function pageFor(n,role='maid',supported=true){
   await p.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url());
     if(url.origin===origin)return route.fulfill(url.pathname==='/index.html'?{contentType:'text/html',body:app}:{status:200,body:''});
-    assert.equal(url.origin,project);assert.equal(req.method(),'GET');
+    assert.equal(url.origin,project);
     const endpoint=url.pathname.replace('/functions/v1/api','');
+    result.reads.push(endpoint);
+    assert.equal(req.method(),endpoint==='/v1/attempts/current/batch'?'POST':'GET');
     let data;
     if(endpoint==='/v1/assignments'){
       fixture.queries++;
       const snapshot=structuredClone(fixture.rows);
       if(result.block){result.block=false;await new Promise(resolve=>result.release=resolve);}
       data={assignments:snapshot};
-    }else if(endpoint==='/v1/notifications')data={notifications:fixture.notices,nextCursor:null};
+    }else if(endpoint==='/v1/notifications/unread-count')data={unreadCount:fixture.notices.filter(n=>!n.readAt).length};
+    else if(endpoint==='/v1/notifications')data={notifications:fixture.notices,nextCursor:null};
     else if(endpoint.endsWith('/fixed-memo')){
       const roomId=endpoint.split('/')[3];
       assert(fixture.rows.some(row=>row.roomId===roomId&&row.maidProfileId===id(n)));
       data={fixedMemo:{roomId,memo:'고정 메모 QA '+roomId,version:1,updatedAt:new Date().toISOString()}};
     }
-    else if(endpoint==='/v1/attempts/current')data={attempt:null};
+    else if(endpoint==='/v1/attempts/current/batch'){
+      const ids=req.postDataJSON().assignmentIds;
+      data={items:fixture.rows.filter(r=>ids.includes(r.assignmentId)).map(r=>({assignmentId:r.assignmentId,assignmentRevision:r.revision,attempt:null}))};
+    }
     else if(endpoint==='/v1/inspections')data={submissions:[]};
     else if(endpoint==='/v1/assignment-change-requests')data={requests:[]};
     else if(endpoint==='/v1/auth/me')data={user:{profileId:id(n),role,displayName:'QA',mustChangePassword:false}};
@@ -89,8 +98,8 @@ async function pageFor(n,role='maid',supported=true){
   if(supported)await p.waitForFunction(()=>window.__sockets[0]?.topic&&liveQA.get().amount>0,null,{timeout:5000});
   return result;
 }
-async function signal(page,idNum=93,changed=['assignments']){
-  await page.evaluate(([eventId,changed])=>{const socket=window.__sockets.at(-1);socket.onmessage?.({data:JSON.stringify({topic:socket.topic,event:'broadcast',payload:{event:'changed',payload:{version:1,eventId,changed}}})});},[id(idNum),changed]);
+async function signal(page,idNum=93,changed=['assignments'],notificationId=null){
+  await page.evaluate(([eventId,changed,notificationId])=>{const socket=window.__sockets.at(-1);socket.onmessage?.({data:JSON.stringify({topic:socket.topic,event:'broadcast',payload:{event:'changed',payload:{version:1,eventId,changed,notificationId}}})});},[id(idNum),changed,notificationId]);
 }
 try{
   const a=await pageFor(1),b=await pageFor(2),admin=await pageFor(3,'admin');
@@ -143,13 +152,14 @@ try{
   const duplicate=await pageFor(1);
   await duplicate.p.evaluate(()=>liveQA.view('more'));await duplicate.p.getByRole('button',{name:'소리 테스트'}).click();
   assert.equal(await duplicate.p.evaluate(()=>__tones),1);
-  fixtures(1).notices.push(notice(83));await Promise.all([signal(a.p),signal(duplicate.p),signal(a.p)]);
-  await a.p.waitForFunction(()=>liveQA.get().amount===3);await duplicate.p.waitForFunction(()=>liveQA.get().amount===3);
+  fixtures(1).notices[0].readAt=new Date().toISOString();fixtures(1).notices.push(notice(83));
+  await Promise.all([a.p,duplicate.p,a.p].map(page=>signal(page,95,['notifications'],id(83))));
+  await a.p.waitForFunction(()=>liveQA.get().amount===2);await duplicate.p.waitForFunction(()=>liveQA.get().amount===2);
   await new Promise(resolve=>setTimeout(resolve,130));
   assert.equal((await a.p.evaluate(()=>__tones))+(await duplicate.p.evaluate(()=>__tones)),3);
   fixtures(1).notices.at(-1).readAt=new Date().toISOString();await signal(a.p);await signal(duplicate.p);
-  await a.p.getByRole('button',{name:'알림음 끄기'}).click();fixtures(1).notices.push(notice(84));await signal(a.p);
-  await a.p.waitForFunction(()=>liveQA.get().amount===4);
+  await a.p.getByRole('button',{name:'알림음 끄기'}).click();fixtures(1).notices.push(notice(84));await signal(a.p,96,['notifications'],id(84));
+  await a.p.waitForFunction(()=>liveQA.get().amount===2);
   assert.equal((await a.p.evaluate(()=>__tones))+(await duplicate.p.evaluate(()=>__tones)),3);
   const fallback=await pageFor(4,'maid',false);
   assert.equal(await fallback.p.evaluate(()=>liveQA.poll()),15000);
@@ -183,6 +193,20 @@ try{
     return messages;
   },workerSource);
   assert.deepEqual(delivered,[{type:'PUSH_RECEIVED'}]);
+  const measured=await pageFor(5,'maid',false),dataset=fixtures(5);
+  dataset.notices=Array.from({length:123},(_,n)=>({...notice(500+n),resolvedAt:date+'T01:00:00Z'}));
+  await measured.p.evaluate(()=>liveQA.badge());
+  assert.equal((await measured.p.evaluate(()=>liveQA.get())).amount,123);
+  assert.equal(measured.reads.filter(p=>p==='/v1/notifications').length,0);
+  for(const count of [0,1,10,20]){
+    dataset.rows=Array.from({length:count},(_,n)=>row(30+n,5));
+    for(const method of ['loadWork','loadWork','refreshWork']){
+      measured.reads.length=0;
+      await measured.p.evaluate(key=>liveQA[key](),method);
+      assert.equal(measured.reads.filter(p=>p==='/v1/attempts/current/batch').length,count?1:0);
+      assert.equal(measured.reads.filter(p=>p==='/v1/attempts/current').length,0);
+    }
+  }
   // Hold an authenticated read, end the session, and let it finish afterwards.
   fallback.block=true;await fallback.p.evaluate(()=>liveQA.online());
   while(!fallback.release)await new Promise(r=>setTimeout(r,10));
