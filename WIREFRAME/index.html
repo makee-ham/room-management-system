@@ -11162,31 +11162,18 @@
             if(!roomMemoScope(memo))memo.clear();
           }
         }
-        const changed=active.filter(row=>{
-          const id=row.assignmentId,card=document.querySelector('[data-maid-room-task="'+CSS.escape(id)+'"]');
-          const changedRow=!initialized||JSON.stringify(row)!==JSON.stringify(previous.get(id));
-          if(changedRow)sync.pendingCards.add(id);
-          return sync.pendingCards.has(id)&&!slice.busy&&!assignmentEditorActive(card)&&
-            !LIVE_PHOTO_QUEUE.some(job=>job.assignmentId===id)&&
-            !(modalTrigger?.closest?.('[data-maid-room-task]')?.dataset.maidRoomTask===id&&document.getElementById('modal-root')?.hasChildNodes());
-        });
+        for(const row of active)if(!initialized||JSON.stringify(row)!==JSON.stringify(previous.get(row.assignmentId)))sync.pendingCards.add(row.assignmentId);
         for(const id of sync.pendingCards)if(!ids.has(id))sync.pendingCards.delete(id);
-        // Keep user input and in-progress uploads in their original DOM node.
-        // Only changed cards need new summaries or detail requests.
-        const pending=[...changed];
-        await Promise.all(Array.from({length:Math.min(4,pending.length)},async()=>{
-          while(pending.length&&current()){
-            const row=pending.shift();
-            if(!await loadLiveMaidSummary(row,{force:true}))continue;
-            if(!current())return;
-            if(slice.expandedMaidAssignments.has(row.assignmentId)){
-              const card=document.querySelector('[data-maid-room-task="'+CSS.escape(row.assignmentId)+'"]');
-              if(assignmentEditorActive(card)||LIVE_PHOTO_QUEUE.some(job=>job.assignmentId===row.assignmentId)||document.getElementById('modal-root')?.hasChildNodes())continue;
-              if(!await loadLiveMaidDetail(row.assignmentId,{force:true})||assignmentEditorActive(card)||LIVE_PHOTO_QUEUE.some(job=>job.assignmentId===row.assignmentId)||document.getElementById('modal-root')?.hasChildNodes())continue;
-            }else refreshLiveMaidAssignment(row.assignmentId);
-            sync.pendingCards.delete(row.assignmentId);
-          }
-        }));
+        const ready=await loadMaidSummaryBatch(active);
+        for(const row of active){
+          if(!current())return true;
+          const id=row.assignmentId;
+          if(!ready.has(id)||!sync.pendingCards.has(id)||maidCardBusy(id))continue;
+          if(slice.expandedMaidAssignments.has(id)){
+            if(!await loadLiveMaidDetail(id,{force:true})||maidCardBusy(id))continue;
+          }else refreshLiveMaidAssignment(id);
+          sync.pendingCards.delete(id);
+        }
         return true;
       }
       function refreshOpenNotificationList(){
@@ -11864,23 +11851,74 @@
         const active=document.activeElement,focus=historyFocusDescriptor(active);target.replaceWith(template.content.firstElementChild);
         if(active&&!active.isConnected)findHistoryFocusTarget(focus)?.focus({preventScroll:true});syncLiveCleaningPhotoSurface();
       }
+      function maidCardBusy(id){
+        const card=document.querySelector('[data-maid-room-task="'+CSS.escape(id)+'"]');
+        return cleaningState().busy||assignmentEditorActive(card)||LIVE_PHOTO_QUEUE.some(job=>job.assignmentId===id)||
+          !!document.querySelector('#modal-root')?.hasChildNodes();
+      }
+      async function loadMaidSummaryBatch(assignments,{recheck=true}={}){
+        const slice=cleaningState(),generation=LIVE_RUNTIME.authGeneration,date=slice.serviceDate;
+        const unique=new Map(assignments.map(row=>[row.assignmentId.toLowerCase(),row]));
+        const rows=[...unique.values()],ready=new Set(),withdrawn=new Set();
+        const scope=()=>generation===LIVE_RUNTIME.authGeneration&&slice===cleaningState()&&date===slice.serviceDate;
+        for(let offset=0;offset<rows.length&&scope();offset+=1000){
+          const entries=rows.slice(offset,offset+1000).map(row=>{
+            const record=liveMaidReadRecord(row),revision=++record.summaryRevision;
+            const current=()=>liveMaidReadCurrent(row,record,slice,generation,date)&&revision===record.summaryRevision;
+            return {row,record,current};
+          });
+          const assignmentIds=entries.map(({row})=>row.assignmentId);
+          const promise=(async()=>{
+            try{
+              const {data}=await apiRequest('/v1/attempts/current/batch',{method:'POST',body:{assignmentIds}});
+              const byId=new Map(),requested=new Set(assignmentIds);
+              if(!Array.isArray(data?.items))throw new ApiRequestError('missing summaries',{status:502,code:'INVALID_RESPONSE'});
+              for(const item of data.items){
+                if(!requested.has(item?.assignmentId)||byId.has(item.assignmentId)||!Number.isSafeInteger(item.assignmentRevision)||item.assignmentRevision<1||
+                  (item.attempt!==null&&(!item.attempt?.attemptId||!Number.isSafeInteger(item.attempt.executionVersion)||!Object.hasOwn(CLEANING_STATUS_LABELS,item.attempt.status))))
+                  throw new ApiRequestError('invalid summary row',{status:502,code:'INVALID_RESPONSE'});
+                byId.set(item.assignmentId,item);
+              }
+              for(const {row,record,current} of entries){
+                if(!current())continue;
+                const id=row.assignmentId,item=byId.get(id),previous=slice.attempts.get(id);
+                if(!item||item.assignmentRevision!==row.revision){
+                  revokeMaidAssignment(row,slice);slice.assignments=slice.assignments.filter(value=>value.assignmentId!==id);
+                  withdrawn.add(id);continue;
+                }
+                const incoming=item.attempt&&{...item.attempt,assignmentId:id,assignmentRevision:item.assignmentRevision};
+                const attempt=incoming&&previous?.attemptId===incoming.attemptId&&previous.executionVersion>incoming.executionVersion?previous:incoming;
+                if(previous?.attemptId!==attempt?.attemptId||previous?.executionVersion!==attempt?.executionVersion||previous?.status!==attempt?.status){
+                  record.detailStatus='idle';record.detailRevision++;record.detailPromise=null;
+                  if(previous&&previous.attemptId!==attempt?.attemptId){slice.photoSlots.delete(previous.attemptId);slice.submissions.delete(previous.attemptId);}
+                  assignmentUpdates?.pendingCards.add(id);
+                }
+                slice.attempts.set(id,attempt);Object.assign(record,{summaryStatus:'ready',summaryError:null,summaryAt:Date.now()});
+                ready.add(id);
+              }
+            }catch(error){
+              for(const {record,current} of entries)if(current()){record.summaryStatus='error';record.summaryError=error;}
+            }finally{
+              for(const {row,record,current} of entries)if(current()){
+                record.summaryPromise=null;refreshLiveMaidAssignment(row.assignmentId,{summaryOnly:true});
+              }
+            }
+          })();
+          for(const {row,record} of entries)record.summaryPromise=promise.then(()=>ready.has(row.assignmentId));
+          await promise;
+        }
+        if(withdrawn.size&&scope()){
+          pruneLiveCleaningPhotoPreviews();refreshLivePhotoQueueStatus();
+          if(state.liveView==='my')reconcileMaidAssignmentCards(slice.assignments);
+          if(recheck)await loadLiveMaidCleaning({quiet:true,recheck:false});
+        }
+        return ready;
+      }
       async function loadLiveMaidSummary(assignment,{force=false}={}){
-        const slice=cleaningState(),record=liveMaidReadRecord(assignment);
-        if(!force&&record.summaryPromise)return record.summaryPromise;
+        const record=liveMaidReadRecord(assignment);
+        if(record.summaryPromise)return record.summaryPromise;
         if(!force&&record.summaryStatus==='ready'&&Date.now()-record.summaryAt<15000)return true;
-        const generation=LIVE_RUNTIME.authGeneration,date=slice.serviceDate,revision=++record.summaryRevision;
-        const current=()=>liveMaidReadCurrent(assignment,record,slice,generation,date)&&revision===record.summaryRevision;
-        record.summaryStatus='loading';record.summaryError=null;refreshLiveMaidAssignment(assignment.assignmentId,{summaryOnly:true});
-        const promise=(async()=>{try{
-          const {data}=await apiRequest('/v1/attempts/current?assignmentId='+encodeURIComponent(assignment.assignmentId));if(!current())return false;
-          const incoming=data?.attempt??null,previous=slice.attempts.get(assignment.assignmentId);
-          if(incoming&&(incoming.assignmentId!==assignment.assignmentId||Number(incoming.assignmentRevision)!==Number(assignment.revision)))throw new ApiRequestError('attempt scope mismatch',{status:502,code:'INVALID_RESPONSE'});
-          const attempt=previous&&incoming&&previous.attemptId===incoming.attemptId&&previous.executionVersion>incoming.executionVersion?previous:incoming;
-          if(previous?.attemptId!==attempt?.attemptId||previous?.executionVersion!==attempt?.executionVersion||previous?.status!==attempt?.status){record.detailStatus='idle';record.detailRevision++;record.detailPromise=null;if(previous?.attemptId!==attempt?.attemptId){slice.photoSlots.delete(previous?.attemptId);slice.submissions.delete(previous?.attemptId);}}
-          slice.attempts.set(assignment.assignmentId,attempt);record.summaryStatus='ready';record.summaryAt=Date.now();return true;
-        }catch(error){if(current()){record.summaryStatus='error';record.summaryError=error;}return false;}
-        finally{if(current()){record.summaryPromise=null;refreshLiveMaidAssignment(assignment.assignmentId,{summaryOnly:true});}}})();
-        record.summaryPromise=promise;return promise;
+        return (await loadMaidSummaryBatch([assignment])).has(assignment.assignmentId);
       }
       function liveMaidAssignmentReadOnly(assignment,attempt){return liveAssignmentCleaningDate(assignment)<liveKstIsoDate()||['approved','superseded','interrupted'].includes(attempt?.status);}
       async function loadLiveMaidAssignmentHistory(assignment,record,attempt){
@@ -11928,7 +11966,7 @@
         const refresh=()=>{if(!current()||!slice.expandedMaidAssignments.has(assignment.assignmentId)||state.liveView!=='my')return;const target=document.querySelector('[data-maid-post-operations="'+CSS.escape(assignment.assignmentId)+'"]');if(target)target.innerHTML=renderLiveHistoryOperations(submission);};
         record.postPromise=loadLivePostOperations(submission.id,{quiet:true}).then(()=>{if(current()){record.postSubmissionId=submission.id;record.postAt=Date.now();refresh();}}).finally(()=>{record.postPromise=null;});refresh();
       }
-      async function loadLiveMaidCleaning({quiet=false}={}){
+      async function loadLiveMaidCleaning({quiet=false,recheck=true}={}){
         const slice=cleaningState(),generation=LIVE_RUNTIME.authGeneration,date=slice.serviceDate,revision=++slice.loadRevision,current=()=>generation===LIVE_RUNTIME.authGeneration&&cleaningState()===slice&&date===slice.serviceDate&&revision===slice.loadRevision;
         if(!slice.assignments.length)slice.status='loading';slice.error=null;if(!quiet)render();
         try{
@@ -11941,11 +11979,12 @@
           Object.assign(slice,{status:'ready',assignments,requestId:response.requestId,lastSuccessAt:new Date().toISOString(),maidAssignmentsInitialized:true});
           assignments.forEach(liveMaidReadRecord);pruneLiveCleaningPhotoPreviews();
           if(livePinRevealSecret?.assignmentId&&!ids.has(livePinRevealSecret.assignmentId))clearLivePinReveal();
-          if(state.liveView==='my'&&!slice.inspectionDetail)renderLiveSurface();
+          if(state.liveView==='my'&&!slice.inspectionDetail){
+            if(document.querySelector('[data-live-assignment-list]'))reconcileMaidAssignmentCards(assignments);else renderLiveSurface();
+          }
           const changes=(async()=>{try{const data=await livePageItems('/v1/assignment-change-requests?limit=100','requests');if(current()){slice.changeRequests=data.requests;slice.changeRequestsError=null;}}catch(error){if(current())slice.changeRequestsError=error;}})();
-          const pending=[...assignments],details=[];
-          await Promise.all(Array.from({length:Math.min(4,pending.length)},async()=>{while(pending.length&&current()){const assignment=pending.shift();if(await loadLiveMaidSummary(assignment,{force:true})&&current()&&slice.expandedMaidAssignments.has(assignment.assignmentId))details.push(loadLiveMaidDetail(assignment.assignmentId,{force:true}));}}));
-          await Promise.all(details);
+          const ready=await loadMaidSummaryBatch(assignments,{recheck});
+          if(current())await Promise.all(assignments.filter(row=>ready.has(row.assignmentId)&&slice.expandedMaidAssignments.has(row.assignmentId)&&!maidCardBusy(row.assignmentId)).map(row=>loadLiveMaidDetail(row.assignmentId,{force:true})));
           await changes;if(!current())return false;
           const requests=document.querySelector('[data-maid-change-requests]');if(requests)requests.innerHTML=renderLiveMaidChangeRequests();
           pruneLiveCleaningPhotoPreviews();syncLiveCleaningPhotoSurface();return true;
@@ -12034,7 +12073,7 @@
         return `<div class="room-list-pin-manager" data-cleaning-pin="${esc(assignment.assignmentId)}"><div class="room-list-pin-copy"><span>객실 PIN</span><strong class="${visible?'sensitive-value':''}">${visible?esc(livePinRevealSecret.credential):'••••'}</strong></div><div class="room-list-pin-actions">${action}</div></div>`;
       }
       function renderMaidCleaningAssignment(assignment,group=maidRoomGroup(assignment)){
-        const slice=cleaningState(),attempt=cleaningAttemptForAssignment(assignment),read=slice.maidReads?.get(assignment.assignmentId),statusLabel=read?.summaryStatus==='error'?'상태 확인 필요':liveAssignmentCleaningDate(assignment)<liveKstIsoDate()&&attempt&&!['approved','superseded','interrupted'].includes(attempt.status)?'관리자 처리 필요':attempt?CLEANING_STATUS_LABELS[attempt.status]||attempt.status:read?.summaryStatus==='ready'?(liveAssignmentCleaningDate(assignment)>liveKstIsoDate()?'청소 예정':'수행 작업 없음'):'상태 조회 중';
+        const slice=cleaningState(),attempt=cleaningAttemptForAssignment(assignment),read=slice.maidReads?.get(assignment.assignmentId),statusLabel=read?.summaryStatus==='error'?(attempt?(CLEANING_STATUS_LABELS[attempt.status]||attempt.status)+' · 갱신 실패':'상태 확인 필요'):liveAssignmentCleaningDate(assignment)<liveKstIsoDate()&&attempt&&!['approved','superseded','interrupted'].includes(attempt.status)?'관리자 처리 필요':attempt?CLEANING_STATUS_LABELS[attempt.status]||attempt.status:read?.summaryStatus==='ready'?(liveAssignmentCleaningDate(assignment)>liveKstIsoDate()?'청소 예정':'미착수'):'상태 조회 중';
         if(!slice.expandedMaidAssignments.has(assignment.assignmentId))return renderLiveMaidTaskShell(assignment,group,statusLabel,'');
         if(read?.summaryStatus==='error'||read?.detailStatus==='error')return renderLiveMaidTaskShell(assignment,group,statusLabel,cleaningErrorMarkup(read.summaryError||read.detailError)+button('다시 불러오기','cleaning-maid-detail-retry','outline','data-id="'+esc(assignment.assignmentId)+'"'));
         if(attempt&&group.length>1&&rejectedMaidWork(assignment,attempt)){
