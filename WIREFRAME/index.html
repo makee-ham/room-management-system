@@ -3140,6 +3140,7 @@
         complaintSources:{status:'idle',items:[],date:null,nextCursor:null,selectedId:null,category:null,error:null,revision:0},
         pinSheet:{status:'idle',data:null,error:null,lastSuccessAt:null},
         roomRecords:new Map(),
+        notificationBadge:{status:'idle',unreadCount:null,lastSuccessAt:null},
         notifications:{status:'idle',items:[],nextCursor:null,error:null,requestId:null,lastSuccessAt:null,busy:false},
         payroll:{status:'idle',items:[],nextCursor:null,weekStart:null,detail:null,error:null,mutationError:null,requestId:null,lastSuccessAt:null,busy:false},
         complaints:{status:'idle',items:[],nextCursor:null,detail:null,history:[],error:null,mutationError:null,requestId:null,lastSuccessAt:null,busy:false},
@@ -4206,7 +4207,7 @@
       async function loadLiveViewData(view=currentView(),{force=false}={}){
         if(!liveMode()||state.remote.auth.status!=='authenticated')return [];
         const generation=LIVE_RUNTIME.authGeneration,role=state.remote.auth.user?.role,tab=state.adminMaidTab,tasks=[],progress=()=>{if(generation===LIVE_RUNTIME.authGeneration&&view===currentView()&&tab===state.adminMaidTab)scheduleLiveReadRender();},add=task=>{if(task){tasks.push(task);void task.then(progress,progress);}};
-        if(['admin','maid'].includes(role))add(liveLoaderTask('notifications',state.remote.notifications,loadLiveNotifications,{force,maxAge:15000}));
+        if(['admin','maid'].includes(role))add(liveLoaderTask('notifications',state.remote.notificationBadge,loadLiveNotifications,{force,maxAge:15000}));
         if(role==='developer'){
           add(liveLoaderTask('developer-status',state.remote.developer,loadLiveDeveloperStatus,{force}));
           if(view==='rooms')add(liveLoaderTask('room-catalog',state.remote.catalog,loadLiveCatalog,{force}));
@@ -6786,7 +6787,7 @@
 
       function renderTopbar() {
         if(liveMode()){
-          const lastChecked=state.role==='maid'?'로그인 상태 확인됨':`마지막 동기화 ${liveTimeLabel(state.remote.rooms.lastSuccessAt||state.remote.accounts.lastSuccessAt)}`,unread=(state.remote.notifications?.items||[]).filter(item=>!item.readAt).length,countMarkup=unread?`<span class="count-dot">${unread}</span>`:'',notificationButton=state.role==='developer'?`<button class="icon-btn" type="button" data-action="nav" data-view="more" aria-label="앱 설정 열기">${icon('bell')}</button>`:`<button class="icon-btn" type="button" data-action="alerts" aria-label="운영 알림함 열기 · 안 읽음 ${unread}건">${icon('bell')}${countMarkup}</button>`;
+          const lastChecked=state.role==='maid'?'로그인 상태 확인됨':`마지막 동기화 ${liveTimeLabel(state.remote.rooms.lastSuccessAt||state.remote.accounts.lastSuccessAt)}`,badge=liveBadgeDisplay(),countMarkup=badge.text?`<span class="count-dot">${badge.text}</span>`:'',notificationButton=state.role==='developer'?`<button class="icon-btn" type="button" data-action="nav" data-view="more" aria-label="앱 설정 열기">${icon('bell')}</button>`:`<button class="icon-btn" type="button" data-action="alerts" aria-label="운영 알림함 열기 · ${badge.label}">${icon('bell')}${countMarkup}</button>`;
           return `<header class="topbar"><div class="topbar-title"><h1>${esc(titleForView())}</h1><p>운영 연결 · ${esc(lastChecked)}</p></div><div class="topbar-actions">${notificationButton}<button class="btn btn-outline" type="button" data-action="logout" aria-label="로그아웃">${icon('logout','icon-sm')}<span>로그아웃</span></button></div></header>`;
         }
         const alertCount=notificationUnreadCount(notificationAudienceKey()),countMarkup=alertCount?`<span class="count-dot">${alertCount}</span>`:'';
@@ -10978,7 +10979,7 @@
               queueAssignmentRefresh(sync);return;
             }
             const hint=frame.payload?.payload;
-            if(sync.connected&&frame.event==='broadcast'&&frame.payload?.event==='changed'&&hint?.version===1&&PUSH_NOTICE_UUID.test(hint.eventId||'')&&Array.isArray(hint.changed)&&hint.changed.some(kind=>kind==='assignments'||kind==='notifications'))queueAssignmentRefresh(sync,{assignments:hint.changed.includes('assignments')});
+            if(sync.connected&&frame.event==='broadcast'&&frame.payload?.event==='changed'&&hint?.version===1&&PUSH_NOTICE_UUID.test(hint.eventId||'')&&Array.isArray(hint.changed)&&hint.changed.some(kind=>kind==='assignments'||kind==='notifications')){void handleLiveNoticeHint(sync,hint);queueAssignmentRefresh(sync,{assignments:hint.changed.includes('assignments')});}
           };
         }catch{fail();}
       }
@@ -11234,6 +11235,11 @@
             tx.onabort=tx.onerror=()=>{db.close();resolve(false);};
           };
         });
+      }
+      async function handleLiveNoticeHint(sync,hint){
+        const id=hint.notificationId;
+        if(!hint.changed.includes('notifications')||!PUSH_NOTICE_UUID.test(id||'')||!assignmentSyncVisible(sync)||!noticeSoundEnabled()||noticeAudio?.state!=='running')return;
+        if(await claimNoticeSound(id)&&assignmentSyncVisible(sync)&&noticeSoundEnabled()&&noticeAudio?.state==='running')playNoticeTone(noticeAudio);
       }
       async function observeNoticeSounds(items){
         const sync=assignmentUpdates;if(!sync)return;
@@ -11783,18 +11789,50 @@
           syncLiveCleaningPhotoSurface();if(active?.isConnected) return;findHistoryFocusTarget(focus)?.focus({preventScroll:true});
         });
       }
+      function liveBadgeDisplay(){
+        const badge=state.remote.notificationBadge;
+        if(badge.status==='error')return {label:'미읽음 조회 실패',text:'!'};
+        if(badge.unreadCount===null)return {label:'미읽음 조회 중',text:''};
+        return {label:'안 읽음 '+badge.unreadCount+'건',text:badge.unreadCount?String(badge.unreadCount):''};
+      }
       function syncLiveNotificationBadge(){
-        if(!liveMode()||!['admin','maid'].includes(state.remote.auth.user?.role))return;
-        const unread=(state.remote.notifications.items||[]).filter(item=>!item.readAt).length;
+        if(!liveRoleAllowed('admin','maid'))return;
+        const badge=liveBadgeDisplay();
         for(const button of document.querySelectorAll('.topbar [data-action="alerts"]')){
-          button.setAttribute('aria-label',`운영 알림함 열기 · 안 읽음 ${unread}건`);button.querySelector('.count-dot')?.remove();
-          if(unread){const count=document.createElement('span');count.className='count-dot';count.textContent=String(unread);button.append(count);}
+          button.setAttribute('aria-label','운영 알림함 열기 · '+badge.label);button.querySelector('.count-dot')?.remove();
+          if(badge.text){const dot=document.createElement('span');dot.className='count-dot';dot.textContent=badge.text;button.append(dot);}
         }
       }
-      async function loadLiveNotifications({quiet=false}={}){
+      async function loadLiveUnreadCount(){
+        if(!liveRoleAllowed('admin','maid'))return false;
+        const badge=state.remote.notificationBadge,generation=LIVE_RUNTIME.authGeneration,revision=(badge.revision||0)+1;
+        badge.revision=revision;
+        const current=()=>generation===LIVE_RUNTIME.authGeneration&&badge===state.remote.notificationBadge&&revision===badge.revision;
+        try{
+          const {data}=await apiRequest('/v1/notifications/unread-count');
+          if(!current())return false;
+          if(!Number.isSafeInteger(data?.unreadCount)||data.unreadCount<0)throw new ApiRequestError('invalid unread count',{status:502,code:'INVALID_RESPONSE'});
+          Object.assign(badge,{unreadCount:data.unreadCount,status:'ready',lastSuccessAt:new Date().toISOString()});
+          return true;
+        }catch(error){if(current()){badge.status='error';badge.lastSuccessAt=null;}return false;}
+        finally{if(current())syncLiveNotificationBadge();}
+      }
+      async function loadLiveNotifications({list=false,quiet=false}={}){
+        const reads=[loadLiveUnreadCount()];
+        const sync=assignmentUpdates;
+        if(!list&&!document.querySelector('#modal-root .notification-list')&&sync&&!sync.connected&&noticeSoundEnabled()&&noticeAudio?.state==='running'){
+          reads.push(apiRequest('/v1/notifications?limit=100').then(({data})=>{
+            if(assignmentSyncVisible(sync)&&Array.isArray(data?.notifications))return observeNoticeSounds(data.notifications).then(()=>true);
+            return false;
+          }).catch(()=>false));
+        }
+        if(list||document.querySelector('#modal-root .notification-list'))reads.push(loadLiveNotificationList({quiet}));
+        return (await Promise.all(reads)).every(Boolean);
+      }
+      async function loadLiveNotificationList({quiet=false}={}){
         const actor=state.remote.auth.user;if(!['admin','maid'].includes(actor?.role))return false;
         const slice=state.remote.notifications,generation=LIVE_RUNTIME.authGeneration,revision=(slice.loadRevision||0)+1;const current=()=>generation===LIVE_RUNTIME.authGeneration&&slice===state.remote.notifications&&revision===slice.loadRevision;slice.loadRevision=revision;if(!quiet){slice.status='loading';slice.error=null;render();}
-        try{const data=await livePageItems('/v1/notifications?limit=100','notifications'),requestId=null;if(!current())return false;Object.assign(slice,{status:'ready',items:Array.isArray(data?.notifications)?data.notifications:[],nextCursor:data?.nextCursor||null,error:null,requestId,lastSuccessAt:new Date().toISOString()});syncLiveNotificationBadge();refreshOpenNotificationList();void observeNoticeSounds(slice.items);if(!quiet)render();return true;}
+        try{const data=await livePageItems('/v1/notifications?limit=100','notifications'),requestId=null;if(!current())return false;Object.assign(slice,{status:'ready',items:Array.isArray(data?.notifications)?data.notifications:[],nextCursor:data?.nextCursor||null,error:null,requestId,lastSuccessAt:new Date().toISOString()});refreshOpenNotificationList();void observeNoticeSounds(slice.items);if(!quiet)render();return true;}
         catch(error){if(!current())return false;Object.assign(slice,{status:'error',error,requestId:error.requestId||null});if(!quiet)render();return false;}
       }
       async function loadLiveCleaning({quiet=false,focusRoomId=null}={}){
@@ -11818,7 +11856,7 @@
           if(generation!==LIVE_RUNTIME.authGeneration||revision!==slice.loadRevision||slice!==cleaningState()||date!==slice.serviceDate)return false;
           Object.assign(slice,{status:'ready',assignments,attempts,photoSlots,submissions,changeRequests,inspections,error:null,requestId:assignmentResponse.requestId,lastSuccessAt:new Date().toISOString(),lastReceipt:slice.lastReceipt,...(needsImpact?{planningAvailability,commitImpact:impactResult.response?.data?.impact||null,commitImpactStatus:impactResult.error?'error':'ready',commitImpactError:impactResult.error}: {})});
           if(role==='admin'&&state.liveView==='cleaning'&&state.cleaningTab==='progress'){await loadLiveCheckoutIncidents();if(generation!==LIVE_RUNTIME.authGeneration||revision!==slice.loadRevision||slice!==cleaningState()||date!==slice.serviceDate)return false;}
-          if(!liveSliceFresh(state.remote.notifications,15000))void coalesceLiveLoad('notifications',()=>loadLiveNotifications({quiet:true}));if(!quiet){render();if(slice.focusRoomId||slice.inspectionDetail)requestAnimationFrame(()=>window.scrollTo(0,0));}return true;
+          if(!liveSliceFresh(state.remote.notificationBadge,15000))void coalesceLiveLoad('notifications',()=>loadLiveNotifications({quiet:true}));if(!quiet){render();if(slice.focusRoomId||slice.inspectionDetail)requestAnimationFrame(()=>window.scrollTo(0,0));}return true;
         }catch(error){if(generation!==LIVE_RUNTIME.authGeneration||revision!==slice.loadRevision||slice!==cleaningState()||date!==slice.serviceDate)return false;Object.assign(slice,{status:'error',error,requestId:error.requestId||null});if(!quiet)render();return false;}finally{readActive=false;}
       }
       function invalidateLiveCleaningReadModels(){
@@ -13217,7 +13255,7 @@
       function reviewLiveComplaintDecision(id,correction=false,trigger=document.activeElement){const item=currentLiveComplaint(id);if(!item)return;showModal({title:correction?'컴플레인 판정을 정정할까요?':'컴플레인 판정을 기록할까요?',subtitle:'벌점은 평가 참고이며 주급에서 자동 차감되지 않습니다.',trigger,body:`<div class="field"><label for="live-complaint-finding">판정</label><select id="live-complaint-finding" class="select-control"><option value="confirmed">확인됨</option><option value="unverifiable">확인 불가</option><option value="false">사실 아님</option></select></div><div class="field"><label for="live-complaint-penalty">벌점 · 0–10점</label><input id="live-complaint-penalty" class="input-control" type="number" min="0" max="10" step="1" value="${Number(item.currentDecision?.penaltyScore)||0}"></div>${item.category==='manual_penalty'?'':`<label class="choice"><input id="live-complaint-rework" type="checkbox" ${item.currentDecision?.reworkRequired?'checked':''}><span><strong>재청소 필요</strong><span>판정 뒤 별도 배정 단계에서 담당·보상액 확정</span></span></label>`}`,confirmLabel:correction?'판정 정정':'판정 기록',confirmAction:'live-complaint-decision',confirmExtra:`data-id="${esc(id)}" data-version="${Number(item.version)||0}" data-correction="${correction?'true':'false'}"`});}
       function reviewLiveComplaintAppeal(id,trigger=document.activeElement){const item=currentLiveComplaint(id);if(!item)return;showModal({title:'판정에 이의를 제기할까요?',subtitle:'판정과 벌점을 직접 바꾸지 않고 관리자 재검토를 요청합니다.',trigger,body:'<div class="field"><label for="live-complaint-appeal">이의 사유</label><select id="live-complaint-appeal" class="select-control"><option value="work_completed_as_required">요구된 작업을 완료함</option><option value="evidence_misinterpreted">증빙 해석이 다름</option><option value="not_responsible">담당 범위가 아님</option><option value="timeline_mismatch">시간대가 일치하지 않음</option></select></div>',confirmLabel:'이의 제출',confirmAction:'live-complaint-appeal',confirmExtra:`data-id="${esc(id)}" data-version="${Number(item.version)||0}"`});}
       function reviewLiveComplaintRework(id,trigger=document.activeElement){const item=currentLiveComplaint(id),maids=(state.remote.accounts.items||[]).filter(account=>account.role==='maid'&&account.status==='active');if(!item?.originalEarningId||!item.currentDecision||!maids.length){toast('활성 메이드와 최신 판정을 다시 확인해 주세요.','error');return;}showModal({title:'재청소를 배정할까요?',subtitle:'담당자와 보상액을 서버 결정 기록에 추가합니다.',trigger,body:`<div class="field"><label for="live-complaint-rework-maid">담당 메이드</label><select id="live-complaint-rework-maid" class="select-control">${maids.map(maid=>`<option value="${esc(maid.profileId||maid.id)}">${esc(maid.displayName)}</option>`).join('')}</select></div><div class="field"><label for="live-complaint-rework-amount">보상액</label><input id="live-complaint-rework-amount" class="input-control" type="number" min="0" step="1" value="0"></div>`,confirmLabel:'재청소 배정',confirmAction:'live-complaint-rework',confirmExtra:`data-id="${esc(id)}" data-version="${Number(item.version)||0}" data-decision="${esc(item.currentDecision.id||item.currentDecision.decisionId||'')}"`});}
-      async function markLiveNotificationRead(notificationId){const slice=state.remote.notifications;if(slice.busy)return null;slice.busy=true;try{const result=await mutationApiRequest(`/v1/notifications/${encodeURIComponent(notificationId)}/read`);await loadLiveNotifications({quiet:true});render();return result.data?.notification||null;}catch(error){slice.error=error;toast(`${apiErrorCopy(error)}${error.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');return null;}finally{slice.busy=false;}}
+      async function markLiveNotificationRead(notificationId,{refresh=true}={}){const slice=state.remote.notifications;if(slice.busy)return null;slice.busy=true;try{const result=await mutationApiRequest(`/v1/notifications/${encodeURIComponent(notificationId)}/read`);if(refresh&&slice===state.remote.notifications){await loadLiveNotifications({quiet:true});render();}return result.data?.notification||null;}catch(error){slice.error=error;toast(`${apiErrorCopy(error)}${error.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');return null;}finally{slice.busy=false;}}
       function renderLiveNotificationListMarkup(){const slice=state.remote.notifications,filter=state.notificationFilter||'all',items=(slice.items||[]).filter(item=>filter==='unread'?!item.readAt:filter==='action'?item.requiresAction&&!item.resolvedAt:true),buttons=[['all','전체'],['unread','안 읽음'],['action','처리 필요']].map(([value,label])=>`<button class="btn btn-ghost" type="button" data-action="notification-filter" data-filter="${value}" aria-pressed="${filter===value}">${label}</button>`).join('');return `${slice.error?cleaningErrorMarkup(slice.error):''}<div class="notification-toolbar"><div class="notification-filter-group" role="group" aria-label="알림 필터">${buttons}</div><div class="notification-toolbar-actions"><button class="btn btn-outline" type="button" data-action="notification-mark-all-read" ${(slice.items||[]).some(item=>!item.readAt)&&!slice.busy?'':'disabled'}>모두 읽음</button></div></div><div class="notification-list">${items.map(item=>`<button class="notification-card ${item.readAt?'':'unread'}" type="button" data-action="notification-open" data-notification-id="${esc(item.id)}"><span class="notification-dot"></span><span class="notification-copy"><strong>${esc(item.title)}</strong><p>${esc(item.body)}</p><span class="notification-meta"><span>${esc(liveKstDateTimeLabel(item.occurredAt))}</span><span>${esc(['availability_change_requested','availability_change_approved','availability_change_rejected'].includes(item.category)?'근무 가능일':item.category)}</span><span class="notification-chip ${item.resolvedAt?'handled':item.requiresAction?'action':''}">${item.resolvedAt?'처리 완료':item.requiresAction?'확인 필요':'안내'}</span></span></span><span class="notification-cta">관련 화면 ${icon('chevronRight','icon-sm')}</span></button>`).join('')||'<section class="notification-empty"><h3>알림이 없습니다</h3><p>선택한 조건의 운영 알림이 없습니다.</p></section>'}</div>`;}
       async function openPendingPushNotice(){
         if(openingPushNotice||!pendingPushNotice||!liveMode()||state.remote.auth.status!=='authenticated'||state.remote.auth.user?.mustChangePassword||!liveRoleAllowed('admin','maid'))return;
@@ -13234,7 +13272,7 @@
         }catch(error){if(generation===LIVE_RUNTIME.authGeneration)toast(apiErrorCopy(error,'알림을 조회하지 못했습니다.'),'error');}
         finally{openingPushNotice=false;if(pendingPushNotice&&pendingPushNotice!==id)void openPendingPushNotice();}
       }
-      async function openLiveNotificationCenter(trigger=document.activeElement){if(!liveMode()||!['admin','maid'].includes(state.role))return;const generation=LIVE_RUNTIME.authGeneration;await loadLiveNotifications({quiet:true});if(generation!==LIVE_RUNTIME.authGeneration)return;showModal({title:state.role==='admin'?'관리자 운영 알림':'내 운영 알림',subtitle:'서버 최신 알림 · deep-link 진입 시 권한과 상태 재검증',large:true,trigger,body:renderLiveNotificationListMarkup(),closeLabel:'닫기'});}
+      async function openLiveNotificationCenter(trigger=document.activeElement){if(!liveMode()||!['admin','maid'].includes(state.role))return;const generation=LIVE_RUNTIME.authGeneration;await loadLiveNotifications({quiet:true,list:true});if(generation!==LIVE_RUNTIME.authGeneration)return;showModal({title:state.role==='admin'?'관리자 운영 알림':'내 운영 알림',subtitle:'서버 최신 알림 · deep-link 진입 시 권한과 상태 재검증',large:true,trigger,body:renderLiveNotificationListMarkup(),closeLabel:'닫기'});}
       async function openLiveAvailabilityNotification(requestId){
         const generation=LIVE_RUNTIME.authGeneration,actor=state.remote.auth.user;
         const {data}=await apiRequest('/v1/availability/change-requests');
@@ -13279,7 +13317,7 @@
           state.liveView=state.role==='admin'?'maids':'pay';state.adminMaidTab='pay';await loadLivePayroll({quiet:true});if(generation!==LIVE_RUNTIME.authGeneration)return;render();await openLivePayrollDetail(maidId);
         }catch(error){if(generation===LIVE_RUNTIME.authGeneration)toast(apiErrorCopy(error,'알림 대상을 조회하지 못했습니다.'),'error');}
       }
-      async function handleLiveNotificationAction(action,el){if(action==='notification-filter'){state.notificationFilter=el.dataset.filter;rawCloseModal();await openLiveNotificationCenter(document.querySelector('[data-action="alerts"]')||el);return;}if(action==='notification-mark-all-read'){const unread=(state.remote.notifications.items||[]).filter(item=>!item.readAt);for(const item of unread){const result=await markLiveNotificationRead(item.id);if(!result)break;}rawCloseModal();await openLiveNotificationCenter(document.querySelector('[data-action="alerts"]')||el);return;}if(action==='notification-open'){const item=(state.remote.notifications.items||[]).find(value=>value.id===el.dataset.notificationId);if(!item)return;const generation=LIVE_RUNTIME.authGeneration;await markLiveNotificationRead(item.id);if(generation!==LIVE_RUNTIME.authGeneration)return;await closeLiveModalBeforeReload();if(generation!==LIVE_RUNTIME.authGeneration)return;await openLiveNotificationTarget(item);}}
+      async function handleLiveNotificationAction(action,el){if(action==='notification-filter'){state.notificationFilter=el.dataset.filter;rawCloseModal();await openLiveNotificationCenter(document.querySelector('[data-action="alerts"]')||el);return;}if(action==='notification-mark-all-read'){const unread=(state.remote.notifications.items||[]).filter(item=>!item.readAt);const owner=state.remote.notifications;for(const item of unread){if(owner!==state.remote.notifications)return;const result=await markLiveNotificationRead(item.id,{refresh:false});if(!result)break;}if(owner!==state.remote.notifications)return;rawCloseModal();await openLiveNotificationCenter(document.querySelector('[data-action="alerts"]')||el);return;}if(action==='notification-open'){const item=(state.remote.notifications.items||[]).find(value=>value.id===el.dataset.notificationId);if(!item)return;const generation=LIVE_RUNTIME.authGeneration;await markLiveNotificationRead(item.id);if(generation!==LIVE_RUNTIME.authGeneration)return;await closeLiveModalBeforeReload();if(generation!==LIVE_RUNTIME.authGeneration)return;await openLiveNotificationTarget(item);}}
       function handleCleaningAction(action,el){
         if(!cleaningActor())return;const id=el.dataset.id;
         if(action==='cleaning-assignment-manage'){openLiveAssignmentManagement(id,el);return;}
