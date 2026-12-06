@@ -37,7 +37,7 @@ async function fixture(html,{delays=false}={}){
     const req=route.request(),url=new URL(req.url()),method=req.method();
     if(url.origin===origin){if(url.pathname==='/index.html')return route.fulfill({contentType:'text/html',body:html.replace('\n      void bootApplication();',boot+navigationHook)});return route.continue();}
     if(!req.url().startsWith(api+'/')){unexpected.push(url.origin);return route.abort();}
-    const path=url.pathname.replace('/functions/v1/api','');calls.push({path,method,assignment:url.searchParams.get('assignmentId'),at:Date.now()});
+    const path=url.pathname.replace('/functions/v1/api','');calls.push({path,method,assignment:url.searchParams.get('assignmentId'),assignmentIds:path==='/v1/attempts/current/batch'?req.postDataJSON().assignmentIds:null,at:Date.now()});
     if(mobile)await pause(250);
     if(delays)await pause(path==='/v1/assignments'?100:path.includes('/attempts/current')?200:path.includes('/supplemental-room-issues')||path==='/v1/rooms/candles'?200:100);
     if(path==='/v1/assignments'){
@@ -50,6 +50,13 @@ async function fixture(html,{delays=false}={}){
     if(path==='/v1/cleaning-history')return json(route,{date:gate.historyDate,fromDate:gate.historyDate,toDate:gate.historyDate,items:[{submissionId:submission.id,attemptId:attempts[0].attemptId,roomId:assignments[0].roomId,roomNumber:'117',roomTypeName:'QA 객실',performerDisplayName:'QA 메이드',cleaningKind:'checkout',fieldCompletedAt:gate.historyDate+'T03:00:00Z',originalServiceDate:gate.historyDate,serviceDate:gate.historyDate,submittedAt:gate.historyDate+'T03:05:00Z',decidedAt:gate.historyDate+'T04:00:00Z',baseFeeSnapshot:16000,earningTotalAmount:16000,inspectionStatus:'approved',photoCount:0,mediaAvailability:'purged'}],nextCursor:null});
     if(gate.rejectedSubmission&&path==='/v1/cleaning-history/'+gate.rejectedSubmission.id)return json(route,{submission:{...gate.rejectedSubmission,photos:[]}});
     if(path==='/v1/cleaning-history/'+submission.id)return json(route,{submission:{...submission,status:'approved',photos:[],reviewContext:{},fieldCompletedAt:gate.historyDate+'T03:00:00Z'}});
+    if(path==='/v1/notifications/unread-count')return json(route,{unreadCount:0});
+    if(path==='/v1/attempts/current/batch'){
+      const ids=req.postDataJSON().assignmentIds;
+      if(gate.failSummary)return json(route,{error:{code:'UPSTREAM_UNAVAILABLE'}},gate.failSummary);
+      if(gate.summary===true||ids.includes(gate.summary)){gate.summary=false;await new Promise(resolve=>{gate.releaseSummary=resolve;});}
+      return json(route,{items:assignments.flatMap((row,i)=>ids.includes(row.assignmentId)?[{assignmentId:row.assignmentId,assignmentRevision:row.revision,attempt:attempts[i]}]:[])});
+    }
     if(path==='/v1/attempts/current'){
       if(gate.failSummary&&url.searchParams.get('assignmentId')===assignments[2].assignmentId)return json(route,{error:{code:gate.failSummary===403?'CAPABILITY_ACCESS_REQUIRED':'UPSTREAM_UNAVAILABLE'},requestId:'qa-room-only'},gate.failSummary);
       if(gate.summary===true||gate.summary===url.searchParams.get('assignmentId')){gate.summary=false;await new Promise(resolve=>{gate.releaseSummary=resolve;});}
@@ -61,7 +68,7 @@ async function fixture(html,{delays=false}={}){
       return route.fulfill({contentType:'image/jpeg',body:jpeg});
     }
     if(path.endsWith('/supplemental-room-issues')){if(gate.post){gate.post=false;await new Promise(resolve=>{gate.releasePost=resolve;});}return json(route,{source:{sourceSubmissionId:submission.id,sourceStatus:'submitted'},reports:[]});}
-    if(path==='/v1/rooms/candles')return json(route,{items:[{roomId:assignments[2].roomId,count:3,roomStateVersion:1}]});
+    if(path==='/v1/rooms/candles')return json(route,{items:[{roomId:url.searchParams.get('roomId')||assignments[2].roomId,count:3,roomStateVersion:1}]});
     const i=attempts.findIndex(a=>path.startsWith('/v1/attempts/'+a.attemptId+'/'));
     if(i>=0){
       if(path.endsWith('/photo-slots')){
@@ -69,7 +76,23 @@ async function fixture(html,{delays=false}={}){
         if(gate.detail===i){gate.detail=null;await new Promise(resolve=>{gate.release=resolve;});}
         return json(route,payload(i));
       }
-      if(path.endsWith('/submissions'))return json(route,{submissions:gate.rejectedSubmission?.attemptId===attempts[i].attemptId?[gate.rejectedSubmission]:i===2?[submission]:[]});
+      if(path.endsWith('/complete-field-work')&&method==='POST'){
+        assert.equal(attempts[i].status,'in_progress');
+        assert.equal(req.postDataJSON().expectedAssignmentId,assignments[i].assignmentId);
+        Object.assign(attempts[i],{status:'field_completed',executionVersion:attempts[i].executionVersion+1,fieldCompletedAt:date+'T05:00:00Z'});
+        return json(route,{attempt:attempts[i]});
+      }
+      if(path.endsWith('/submissions')&&method==='POST'){
+        assert.equal(attempts[i].status,'field_completed');
+        assert.equal(req.postDataJSON().candleCount,3);
+        gate.newSubmission={...submission,id:id(62),attemptId:attempts[i].attemptId,assignmentId:assignments[i].assignmentId};
+        attempts[i].status='submitted';attempts[i].executionVersion++;
+        return json(route,{submission:gate.newSubmission});
+      }
+      if(path.endsWith('/submissions')){
+        const entries=[gate.rejectedSubmission,gate.newSubmission,submission].filter(item=>item?.attemptId===attempts[i].attemptId);
+        return json(route,{submissions:entries});
+      }
       if(path.endsWith('/start-with-lease')){assert.equal(method,'POST');attempts[i].status='in_progress';attempts[i].executionVersion++;attempts[i].startedAt=date+'T04:00:00Z';return json(route,{attempt:attempts[i]});}
     }
     unexpected.push(method+' '+path);return json(route,{error:{code:'QA_UNEXPECTED'}},400);
@@ -82,7 +105,34 @@ const toggle=(page,i)=>page.locator(`[data-action="cleaning-maid-room-toggle"][d
 const card=(page,i)=>page.locator(`[data-maid-room-task="${assignments[i].assignmentId}"]`);
 const waitDetail=(page,i)=>page.waitForFunction(id=>__lazyQA.get().reads.find(r=>r.id===id)?.detail==='ready',assignments[i].assignmentId);
 const detailCalls=calls=>calls.filter(c=>/photo-slots$|\/submissions$|supplemental-room-issues$|\/rooms\/candles$|\/photos\//.test(c.path));
-async function checkRecleanRoom({overnight=false}={}){
+async function checkDeferredOrdinaryCleaning(kind,alreadyStarted){
+  const f=await fixture(source),{page}=f;
+  const assignment=assignments[1],attempt=attempts[1],priorAssignment={...assignment},priorAttempt={...attempt};
+  const yesterday=new Date(Date.parse(date+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+  try{
+    Object.assign(assignment,{cleaningKind:kind,serviceDate:yesterday,planningDate:yesterday,availableFrom:yesterday+'T01:00:00Z',notifiedAt:yesterday+'T01:00:00Z'});
+    Object.assign(attempt,{status:alreadyStarted?'in_progress':'scheduled',startedAt:alreadyStarted?yesterday+'T02:00:00Z':null,fieldCompletedAt:null});
+    await page.evaluate(()=>__lazyQA.setup());await page.waitForFunction(()=>__lazyQA.get().done);
+    await toggle(page,1).press('Enter');await waitDetail(page,1);
+    const task=card(page,1);
+    if(!alreadyStarted)await task.getByRole('button',{name:'청소 시작',exact:true}).click();
+    await task.getByText('청소 진행 중',{exact:true}).waitFor();
+    assert.equal(await task.locator('[data-cleaning-photo-item]').count(),slots[1].photos.length);
+    await task.locator('[id^="cleaning-candles-"]').fill('3');
+    await task.getByRole('button',{name:'검수 요청 제출',exact:true}).click();
+    await task.getByText('관리자 검수 대기 · 읽기 전용',{exact:true}).waitFor();
+    const writes=f.calls.filter(c=>c.method==='POST'&&c.path.startsWith('/v1/attempts/'+attempt.attemptId+'/'));
+    const operations=alreadyStarted?['complete-field-work','submissions']:['start-with-lease','complete-field-work','submissions'];
+    assert.deepEqual(writes.map(c=>c.path.split('/').pop()),operations);
+    assert.equal(assignment.planningDate,yesterday);
+    if(alreadyStarted)assert.equal(attempt.startedAt,yesterday+'T02:00:00Z');
+    assert.deepEqual(f.errors,[]);assert.deepEqual(f.unexpected,[]);
+    console.log('[ok] deferred '+kind+' cleaning continues on the same attempt through submission');
+  }finally{
+    assignments[1]=priorAssignment;attempts[1]=priorAttempt;await page.close();
+  }
+}
+async function checkRecleanRoom({overnight=false,deferred=false}={}){
   const f=await fixture(source),{page,calls,gate}=f;
   page.setDefaultTimeout(7000);
   const originalRows=assignments.map(row=>({...row})),originalAttempts=attempts.map(row=>({...row}));
@@ -90,8 +140,10 @@ async function checkRecleanRoom({overnight=false}={}){
   try{
     // First render is a submitted room. The refreshed response includes the rejection and its new assignment.
     Object.assign(first,{cleaningKind:'checkout',attemptStatus:'submitted'});
+    const recleanDate=deferred?new Date(Date.parse(date+'T00:00:00Z')-86400000).toISOString().slice(0,10):date;
     if(overnight){
-      const previousDay=new Date(Date.parse(date+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+      const previousDay=new Date(Date.parse(recleanDate+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+      Object.assign(reclean,{planningDate:recleanDate,serviceDate:recleanDate,availableFrom:recleanDate+'T01:00:00Z'});
       Object.assign(first,{roomNumber:'139',serviceDate:previousDay,planningDate:previousDay,notifiedAt:previousDay+'T01:00:00Z',instructionMemo:'장기'});
       attempts[0].startedAt=previousDay+'T02:00:00Z';attempts[0].fieldCompletedAt=previousDay+'T03:00:00Z';
     }
@@ -101,7 +153,7 @@ async function checkRecleanRoom({overnight=false}={}){
     await toggle(page,0).press('Enter');await waitDetail(page,0);
     Object.assign(first,{attemptStatus:'rejected',submissionStatus:'rejected'});
     attempts[0].status='rejected';
-    Object.assign(reclean,{notifiedAt:date+'T04:00:00Z',recleanInstructions:'욕실 거울의 물자국을 닦아 주세요.'});
+    Object.assign(reclean,{notifiedAt:recleanDate+'T04:00:00Z',recleanInstructions:'욕실 거울의 물자국을 닦아 주세요.'});
     gate.rejectedSubmission={...submission,id:id(61),attemptId:attempts[0].attemptId,assignmentId:first.assignmentId,status:'rejected',inspectionReasonCode:'QUALITY_REWORK'};
     await page.evaluate(()=>__lazyQA.reload());
     const roomButtons=page.getByRole('button',{name:new RegExp(first.roomNumber+'호')});
@@ -111,14 +163,14 @@ async function checkRecleanRoom({overnight=false}={}){
     const choices=card(page,1).getByRole('group',{name:'청소 회차'});
     if(overnight){
       assert.equal(await choices.getByRole('button',{name:'퇴실 청소 · 검수 반려 · '+first.serviceDate,exact:true}).count(),1);
-      assert.equal(await choices.getByRole('button',{name:'재청소 · '+date,exact:true}).count(),1);
+      assert.equal(await choices.getByRole('button',{name:'재청소 · '+recleanDate,exact:true}).count(),1);
       assert.equal(await card(page,1).getByText('장기',{exact:true}).count(),1);
       await page.reload();
       await page.evaluate(()=>__lazyQA.setup());await page.waitForFunction(()=>__lazyQA.get().done);
       assert.equal(await roomButtons.count(),1,'an existing rejection is grouped on first load');
       assert.equal(await roomButtons.getAttribute('aria-expanded'),'false');
       await roomButtons.press('Enter');await waitDetail(page,1);
-      assert.equal(await choices.getByRole('button',{name:'재청소 · '+date,exact:true}).getAttribute('aria-pressed'),'true');
+      assert.equal(await choices.getByRole('button',{name:'재청소 · '+recleanDate,exact:true}).getAttribute('aria-pressed'),'true');
     }
     assert.equal(await card(page,1).getByRole('button',{name:'재청소 시작'}).getAttribute('data-id'),reclean.assignmentId);
     assert.equal(await card(page,1).getByText(reclean.recleanInstructions,{exact:true}).count(),1);
@@ -129,20 +181,27 @@ async function checkRecleanRoom({overnight=false}={}){
       for(const choice of await card(page,1).getByRole('group',{name:'청소 회차'}).getByRole('button').all()){
         const box=await choice.boundingBox();assert(box.width>=44&&box.height>=44);
       }
-      if(width===390)await page.screenshot({path:'WIREFRAME/QA/screenshots/'+(overnight?'maid-reclean-overnight-390.png':'maid-reclean-room-390.png')});
+      if(deferred&&width===390)await page.setViewportSize({width,height:1560});
+      if(width===390)await page.screenshot({path:'WIREFRAME/QA/screenshots/'+(deferred?'maid-reclean-deferred-390.png':overnight?'maid-reclean-overnight-390.png':'maid-reclean-room-390.png')});
     }
     await page.setViewportSize({width:390,height:900});
     await card(page,1).getByRole('button',{name:'퇴실 청소 · 검수 반려'}).press('Enter');
     await card(page,0).getByText('반려 사유 · 품질 재작업').waitFor();
-    if(overnight)assert.match(await roomButtons.innerText(),new RegExp('청소일 '+date));
+    if(overnight)assert.match(await roomButtons.innerText(),new RegExp('청소일 '+recleanDate));
     assert.equal(await card(page,0).locator('[data-action="cleaning-submit"],[data-cleaning-upload],[data-action="live-pin-show"]').count(),0);
     await card(page,0).getByRole('button',{name:'제출 내역 보기'}).click();
     await until(()=>calls.some(call=>call.path==='/v1/cleaning-history/'+gate.rejectedSubmission.id));
     await page.locator('[data-action="back"]:visible').first().click();
-    await card(page,0).getByRole('button',{name:overnight?'재청소 · '+date:'재청소',exact:true}).click();
+    await card(page,0).getByRole('button',{name:overnight?'재청소 · '+recleanDate:'재청소',exact:true}).click();
     await card(page,1).getByRole('button',{name:'재청소 시작'}).click();
     await until(()=>calls.some(call=>call.method==='POST'&&call.path==='/v1/attempts/'+attempts[1].attemptId+'/start-with-lease'));
     await card(page,1).getByText('청소 진행 중',{exact:true}).waitFor();
+    if(deferred){
+      await card(page,1).locator('[id^="cleaning-candles-"]').fill('3');
+      await card(page,1).getByRole('button',{name:'검수 요청 제출',exact:true}).click();
+      await card(page,1).getByText('관리자 검수 대기 · 읽기 전용',{exact:true}).waitFor();
+      assert.deepEqual(calls.filter(c=>c.method==='POST'&&c.path.startsWith('/v1/attempts/')&&c.path!=='/v1/attempts/current/batch').map(c=>c.path),['start-with-lease','complete-field-work','submissions'].map(op=>'/v1/attempts/'+attempts[1].attemptId+'/'+op));
+    }
     assert.equal(calls.some(call=>call.method==='POST'&&call.path.includes(attempts[0].attemptId)),false);
     Object.assign(reclean,{attemptStatus:'rejected',submissionStatus:'rejected'});attempts[1].status='rejected';
     Object.assign(later,{roomId:first.roomId,roomNumber:first.roomNumber,cleaningKind:'reclean',sourceKind:'inspection_reclean',attemptStatus:'scheduled',notifiedAt:date+'T06:00:00Z'});
@@ -164,6 +223,9 @@ async function checkRecleanRoom({overnight=false}={}){
   }
 }
 try{
+  await checkDeferredOrdinaryCleaning('checkout',false);
+  await checkDeferredOrdinaryCleaning('stayover',true);
+  await checkRecleanRoom({overnight:true,deferred:true});
   await checkRecleanRoom({overnight:true});
   await checkRecleanRoom();
   if(process.env.RMS_QA_BASELINE){
@@ -216,8 +278,8 @@ try{
   assert.equal(await toggle(page,0).getAttribute('aria-expanded'),'false');assert.equal((await page.evaluate(()=>__lazyQA.get())).status,'ready');
   await card(page,1).locator('[data-action="cleaning-maid-detail-retry"]').click();await waitDetail(page,1);
   const beforeCommand=calls.length;await card(page,1).locator('[data-action="cleaning-start"]').click();await page.waitForFunction(()=>!__lazyQA.get().busy);
-  const commandReads=calls.slice(beforeCommand).filter(c=>c.method==='GET'&&!c.path.startsWith('/v1/photos/'));
-  assert.equal(commandReads.length,3);assert(commandReads.every(c=>c.assignment===assignments[1].assignmentId||c.path.includes(attempts[1].attemptId)));
+  const commandReads=calls.slice(beforeCommand).filter(c=>(c.method==='GET'||c.assignmentIds)&&!c.path.startsWith('/v1/photos/'));
+  assert.equal(commandReads.length,3);assert(commandReads.every(c=>c.assignmentIds?c.assignmentIds.length===1&&c.assignmentIds[0]===assignments[1].assignmentId:c.path.includes(attempts[1].attemptId)));
   console.log('[ok] room-scoped error/retry and mutation refresh; no assignment or other-room reload');
   gate.detail=2;await toggle(page,2).click();await until(()=>!!gate.release);await toggle(page,2).click();gate.release();gate.release=null;await waitDetail(page,2);
   assert.equal(calls.filter(c=>c.path.endsWith('/supplemental-room-issues')).length,0);
@@ -232,8 +294,8 @@ try{
   await page.waitForFunction(()=>__lazyQA.get().photoUrls===59);assert.equal(gate.maxActive,4,'all open rooms share four content reads');
   await card(page,2).locator('[data-action="cleaning-photo-preview-retry"]').click();await page.waitForFunction(()=>__lazyQA.get().photoUrls===60);
   await page.setViewportSize({width:390,height:900});console.log('[ok] two open rooms share four reads; failed thumbnail retries independently');
+  await toggle(page,0).click();await waitDetail(page,0);
   gate.summary=assignments[1].assignmentId;await page.evaluate(()=>__lazyQA.viewReload());await until(()=>!!gate.releaseSummary);
-  await page.waitForFunction(id=>__lazyQA.get().reads.find(r=>r.id===id)?.summary==='ready',assignments[0].assignmentId);await toggle(page,0).click();await waitDetail(page,0);
   const candleInput=card(page,0).locator('[id^="cleaning-candles-"]');await candleInput.fill('7');await candleInput.evaluate(el=>{window.__focusedCandle=el;});
   gate.releaseSummary();gate.releaseSummary=null;await page.waitForFunction(()=>window.__viewDone);await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert(await candleInput.evaluate(el=>el===window.__focusedCandle&&document.activeElement===el&&el.value==='7'),'late screen load must preserve input node and focus');await toggle(page,0).click();
@@ -271,7 +333,7 @@ try{
   await past.page.evaluate(()=>__lazyQA.setup());await past.page.waitForFunction(()=>__lazyQA.get().done);
   await past.page.locator('#cleaning-service-date').fill(pastDate);await past.page.locator('#cleaning-service-date').dispatchEvent('change');await past.page.waitForFunction(()=>__lazyQA.get().done&&__lazyQA.get().status==='ready');
   await toggle(past.page,0).click();await past.page.locator('[data-action="live-cleaning-history-detail"]').waitFor();
-  await toggle(past.page,1).click();await card(past.page,1).getByText('관리자 처리 필요 · 읽기 전용',{exact:true}).waitFor();
+  await toggle(past.page,1).click();await card(past.page,1).getByText('시작 대기 · 읽기 전용',{exact:true}).waitFor();
   assert.equal(past.calls.filter(c=>/photo-slots$|\/submissions$/.test(c.path)).length,0);
   assert.equal(await past.page.locator('[data-action="cleaning-start"],[data-cleaning-upload],[data-action="cleaning-submit"]').count(),0);
   for(const width of [360,390,768,1440]){await past.page.setViewportSize({width,height:1000});await past.page.evaluate(()=>scrollTo(0,0));assert.equal(await past.page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await past.page.screenshot({path:`WIREFRAME/QA/screenshots/maid-past-readonly-oct22-${width}.png`});}
