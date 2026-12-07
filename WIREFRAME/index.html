@@ -5402,7 +5402,7 @@
         if(!admin&&item.status==='decided'){actions.push(button('내용 확인','live-complaint-response','primary',`data-id="${esc(item.id)}" data-version="${Number(item.version)}" data-response="acknowledged"`));actions.push(button('이의 제기','live-complaint-appeal-review','outline',`data-id="${esc(item.id)}"`));}
         if(admin&&['acknowledged','appealed'].includes(item.status)){actions.push(button('판정 유지·종결','live-complaint-close','primary',`data-id="${esc(item.id)}" data-version="${Number(item.version)}"`));actions.push(button('판정 정정','live-complaint-decision-review','outline',`data-id="${esc(item.id)}" data-correction="true"`));}
         if(admin&&item.originalEarningId&&decision?.reworkRequired&&!item.reworkDecision)actions.push(button('재청소 배정','live-complaint-rework-review','outline',`data-id="${esc(item.id)}"`));
-        return `${detailHeader(`${esc(liveAccountDisplayName(item.maidProfileId))} ${item.category==='manual_penalty'?'벌점':'컴플레인'}`,esc(liveComplaintCategoryLabel(item)))}<div class="detail-grid"><section class="card card-pad"><div class="section-head"><h3>기록 내용</h3>${statusBadge(status,tone)}</div><div class="info-grid"><div class="info-item"><span>메이드</span><strong>${esc(liveAccountDisplayName(item.maidProfileId))}</strong></div><div class="info-item"><span>벌점</span><strong>${decision?`${Number(decision.penaltyScore)||0}점`:'판정 전'}</strong></div><div class="info-item"><span>판정</span><strong>${decision?esc(LIVE_COMPLAINT_FINDING_LABELS[decision.finding]||decision.finding):'대기'}</strong></div><div class="info-item"><span>주급 영향</span><strong>자동 차감 없음</strong></div></div>${item.category==='manual_penalty'?`<div class="info-item manual-penalty-reason"><span>부여 사유</span><strong>${esc(item.reason||'사유 미제공')}</strong></div>`:''}${response?`<div class="notice notice-warning" style="margin-top:14px"><div><strong>메이드 응답 · ${response.responseType==='appealed'?'이의 제기':'내용 확인'}</strong><br>${response.appealReasonCode?esc(response.appealReasonCode):'추가 사유 없음'}</div></div>`:''}<div class="job-actions" style="margin-top:14px">${actions.join('')}</div></section><aside class="card card-pad"><h3>처리 이력</h3><ol class="timeline">${history.map(event=>`<li><strong>${esc(LIVE_COMPLAINT_STATUS_LABELS[event.toStatus]||event.eventType)}</strong><span>${esc(liveKstDateTimeLabel(event.occurredAt))}</span></li>`).join('')||'<li><strong>처리 이력이 없습니다.</strong></li>'}</ol></aside></div>`;
+        return `${detailHeader(`${esc(liveAccountDisplayName(item.maidProfileId))} ${item.category==='manual_penalty'?'벌점':'컴플레인'}`,esc(liveComplaintCategoryLabel(item)))}<div class="detail-grid"><section class="card card-pad"><div class="section-head"><h3>기록 내용</h3>${statusBadge(status,tone)}</div><div class="info-grid"><div class="info-item"><span>메이드</span><strong>${esc(liveAccountDisplayName(item.maidProfileId))}</strong></div><div class="info-item"><span>벌점</span><strong>${decision?`${Number(decision.penaltyScore)||0}점`:'판정 전'}</strong></div><div class="info-item"><span>판정</span><strong>${decision?esc(LIVE_COMPLAINT_FINDING_LABELS[decision.finding]||decision.finding):'대기'}</strong></div><div class="info-item"><span>주급 영향</span><strong>자동 차감 없음</strong></div></div>${item.category==='manual_penalty'?`<div class="info-item manual-penalty-reason"><span>부여 사유</span><strong class="user-reason-copy">${esc(item.reason||'사유 미제공')}</strong></div>`:''}${response?`<div class="notice notice-warning" style="margin-top:14px"><div><strong>메이드 응답 · ${response.responseType==='appealed'?'이의 제기':'내용 확인'}</strong><br>${response.appealReasonCode?esc(response.appealReasonCode):'추가 사유 없음'}</div></div>`:''}<div class="job-actions" style="margin-top:14px">${actions.join('')}</div></section><aside class="card card-pad"><h3>처리 이력</h3><ol class="timeline">${history.map(event=>`<li><strong>${esc(LIVE_COMPLAINT_STATUS_LABELS[event.toStatus]||event.eventType)}</strong><span>${esc(liveKstDateTimeLabel(event.occurredAt))}</span>${event.reason?`<p class="user-reason-copy">${esc(event.reason)}</p>`:''}</li>`).join('')||'<li><strong>처리 이력이 없습니다.</strong></li>'}</ol></aside></div>`;
       }
       function renderLiveMaids(){
         const slice=state.remote.accounts,tab=state.adminMaidTab||'workforce',stateMarkup=renderLiveRemoteState(slice,{label:'메이드 운영 정보',retryAction:'refresh-live-accounts'}),maids=(slice.items||[]).filter(account=>account.role==='maid');
@@ -13109,7 +13109,7 @@
       }
       async function openPerformerCorrection(source,currentName,trigger){
         if(!cleaningActor('admin'))return;
-        const generation=LIVE_RUNTIME.authGeneration,view=state.liveView,maids=(await payrollMaidChoices()).filter(maid=>maid.status==='active');
+        const generation=LIVE_RUNTIME.authGeneration,view=state.liveView,maids=(await liveMaidChoices()).filter(maid=>maid.status==='active');
         if(generation!==LIVE_RUNTIME.authGeneration||state.liveView!==view||!cleaningActor('admin'))return;
         const enabled=LIVE_RUNTIME.config.featureFlags.cleaningPerformerCorrections;
         showModal({title:'담당자·주급 정정',subtitle:currentName?'원 기록 · '+esc(currentName):'',trigger,body:`<form id="performer-correction-form" class="form-grid">
@@ -13616,11 +13616,11 @@
       const MANUAL_PENALTY_PATH='/v1/complaints/manual-penalties';
       function manualPenaltyReceipt(body,data){
         const record=data?.complaint;
-        if(!record?.id||record.category!=='manual_penalty'||record.maidProfileId!==body.maidProfileId||!record.currentDecision){
+        if(!record?.id||record.category!=='manual_penalty'||record.maidProfileId!==body.maidProfileId||record.reason!==body.reason||record.currentDecision?.penaltyScore!==body.penaltyScore){
           throw new ApiRequestError('invalid penalty receipt',{status:502,code:'INVALID_RESPONSE'});
         }
       }
-      async function payrollMaidChoices(){
+      async function liveMaidChoices(){
         const generation=LIVE_RUNTIME.authGeneration;
         if(!liveRoleAllowed('admin'))return [];
         if(!liveSliceFresh(state.remote.accounts))await coalesceLiveLoad('accounts',()=>loadLiveAccounts({quiet:true}));
@@ -13632,7 +13632,7 @@
       }
       async function openLivePayrollAddition(trigger){
         if(!liveRoleAllowed('admin'))return;
-        const slice=state.remote.payroll,week=slice.weekStart,generation=LIVE_RUNTIME.authGeneration,view=state.liveView,maids=await payrollMaidChoices();
+        const slice=state.remote.payroll,week=slice.weekStart,generation=LIVE_RUNTIME.authGeneration,view=state.liveView,maids=await liveMaidChoices();
         if(generation!==LIVE_RUNTIME.authGeneration||state.liveView!==view||slice.weekStart!==week)return;
         const notice=!LIVE_RUNTIME.config.featureFlags.manualPayrollAdditions?'서버 연결 후 저장할 수 있습니다.':!maids.length?'선택할 메이드가 없습니다.':'';
         showModal({title:'급여 추가',subtitle:weekRangeLabel(week,true),trigger,body:`<form id="payroll-addition-form" data-week="${esc(week)}" class="form-grid">
@@ -13650,19 +13650,16 @@
           const row=data?.addition;if(!row?.id||row.maidProfileId!==maidProfileId||row.weekStart!==weekStart||row.amount!==amount||row.reason!==reason||!row.availableWeekStart)throw new ApiRequestError('invalid addition receipt',{status:502,code:'INVALID_RESPONSE'});
         }});
       }
-      function openLiveManualPenalty(trigger){
+      async function openLiveManualPenalty(trigger){
         if(!liveRoleAllowed('admin')||state.remote.manualPenaltyBusy)return;
-        const accounts=state.remote.accounts;
-        const maids=accounts.status==='ready'?accounts.items.filter(account=>account.role==='maid'):[];
+        const generation=LIVE_RUNTIME.authGeneration,tab=state.adminMaidTab,view=state.liveView;
+        const maids=(await liveMaidChoices()).filter(maid=>maid.status==='active');
+        if(generation!==LIVE_RUNTIME.authGeneration||view!==state.liveView||tab!==state.adminMaidTab||!trigger.isConnected)return;
         const enabled=LIVE_RUNTIME.config?.featureFlags?.manualPenalties===true;
-        const notice=!enabled?'서버 연결 준비 중으로, 아직 벌점을 저장할 수 없습니다.':
-          accounts.status!=='ready'?'메이드 목록을 다시 불러와 주세요.':!maids.length?'등록된 메이드가 없습니다.':'';
-        const options=maids.map(maid=>{
-          const status=maid.status&&maid.status!=='active'?' · '+(LIVE_ACCOUNT_STATUS_LABELS[maid.status]||maid.status):'';
-          return `<option value="${esc(maid.profileId||maid.id)}">${esc(maid.displayName+status)}</option>`;
-        }).join('');
+        const notice=!enabled?'벌점 등록이 중지되어 있습니다.':
+          state.remote.accounts.status!=='ready'?'메이드 목록을 불러오지 못했습니다. 닫고 다시 시도해 주세요.':!maids.length?'벌점을 등록할 수 있는 활성 메이드가 없습니다.':'';
         showModal({title:'벌점 추가',trigger,body:`<form id="live-manual-penalty-form" class="detail-stack">
-          <div class="field"><label for="manual-penalty-maid">메이드</label><select id="manual-penalty-maid" name="maid" class="select-control" required><option value="">메이드 선택</option>${options}</select></div>
+          <div class="field"><label for="manual-penalty-maid">메이드</label><select id="manual-penalty-maid" name="maid" class="select-control" required>${maidChoiceOptions(maids)}</select></div>
           <div class="field"><label for="manual-penalty-score">벌점 (1~10점)</label><input id="manual-penalty-score" name="score" class="input-control" type="number" min="1" max="10" step="1" required></div>
           <div class="field"><label for="manual-penalty-reason">부여 사유</label><textarea id="manual-penalty-reason" name="reason" class="input-control" rows="3" maxlength="500" required></textarea></div>
           ${notice?`<p class="complaint-stage-note" role="status">${esc(notice)}</p>`:''}</form>`,
@@ -13673,7 +13670,7 @@
         if(!liveRoleAllowed('admin')||!LIVE_RUNTIME.config?.featureFlags?.manualPenalties||remote.manualPenaltyBusy||uncertainLiveMutation||!form.isConnected)return;
         const {maid,score,reason}=form.elements;
         const maidProfileId=maid.value,penaltyScore=score.valueAsNumber;
-        const knownMaid=remote.accounts.status==='ready'&&remote.accounts.items.some(account=>account.role==='maid'&&(account.profileId||account.id)===maidProfileId);
+        const knownMaid=remote.accounts.status==='ready'&&remote.accounts.items.some(account=>account.role==='maid'&&account.status==='active'&&(account.profileId||account.id)===maidProfileId);
         if(!form.reportValidity())return;
         if(!knownMaid||!Number.isInteger(penaltyScore)||penaltyScore<1||penaltyScore>10){toast('메이드와 1~10점 사이의 벌점을 확인해 주세요.','error');return;}
         if(!reason.value.trim()||reason.value.trim().length>500){reason.focus();toast('부여 사유를 500자 이내로 입력해 주세요.','error');return;}

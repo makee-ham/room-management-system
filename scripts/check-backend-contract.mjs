@@ -26,8 +26,8 @@ for (const [path, pathItem] of Object.entries(document.paths)) {
 
 assert(document.openapi === '3.1.1', `Unexpected OpenAPI version: ${document.openapi}`);
 assert(document.info.version === '0.6.0', `Unexpected API version: ${document.info.version}`);
-assert(Object.keys(document.paths).length === 176, 'Backend path inventory changed; refresh and review the snapshot.');
-assert(operations.length === 192, 'Backend operation inventory changed; refresh and review the snapshot.');
+assert(Object.keys(document.paths).length === 177, 'Backend path inventory changed; refresh and review the snapshot.');
+assert(operations.length === 193, 'Backend operation inventory changed; refresh and review the snapshot.');
 assert(document.servers?.length === 1 && document.servers[0].url === '.', 'Snapshot must contain only the non-secret example server.');
 assert(!snapshotBytes.toString('utf8').includes('aodikrxcczbogjpsjwjt'), 'Production project ref must not be committed in the generated contract snapshot.');
 
@@ -94,6 +94,11 @@ const schemaRequiresProperty = (schema, property, seen = new Set()) => {
 
 // The live screens depend on these optional strategy values and opaque recall versions.
 const schema = document.components.schemas;
+const penalty = document.paths['/v1/complaints/manual-penalties']?.post;
+assert(penalty?.operationId === 'createManualMaidPenalty' && penalty['x-required-roles']?.join() === 'admin', 'Direct penalties require an admin.');
+assert(penalty.parameters.some(p => p.in === 'header' && p.name === 'Idempotency-Key' && p.required), 'Direct penalties must be replayable.');
+const penaltyFields = schema.ManualMaidPenaltyRequest.properties;
+assert(penaltyFields.expectedVersion.const === 0 && penaltyFields.penaltyScore.minimum === 1 && penaltyFields.penaltyScore.maximum === 10 && penaltyFields.reason.maxLength === 500, 'Unexpected direct penalty limits.');
 const batch = document.paths['/v1/attempts/current/batch']?.post;
 const unread = document.paths['/v1/notifications/unread-count']?.get;
 assert(batch?.operationId === 'listCurrentAttemptSummaries' && unread?.operationId === 'getNotificationUnreadCount', 'Missing card or badge read.');
@@ -151,6 +156,7 @@ assertExactOperationSet(casOperations, [
   "confirmAssignmentDurationPolicy",
   "correctComplaintDecision",
   "createComplaint",
+  "createManualMaidPenalty",
   "deactivateDeveloperRoom",
   "decideAvailabilityChange",
   "decideCheckoutIncident",
@@ -239,7 +245,7 @@ const visitProperties = (value, location = '#') => {
 };
 visitProperties(document.components?.schemas);
 
-assert(manifest.backendSourceCommit === '96af5705ba2e4acb379dcb071bbe5655b8ac4998', 'Backend source commit identity changed without regeneration review.');
+assert(manifest.backendSourceCommit === 'c0dce7109f4057aa4382d89be3775fdbf9c2f56d', 'Backend source commit identity changed without regeneration review.');
 assert(manifest.snapshotSha256 === sha256(snapshotBytes), 'OpenAPI snapshot hash does not match the manifest.');
 assert(manifest.generatedSha256 === sha256(generated), 'Generated TypeScript hash does not match the manifest.');
 assert(manifest.pathCount === Object.keys(document.paths).length && manifest.operationCount === operations.length, 'Manifest inventory is stale.');

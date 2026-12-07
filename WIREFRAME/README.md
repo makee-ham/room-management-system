@@ -10,7 +10,7 @@
 
 관리자는 메이드 → 컴플레인·벌점 → 벌점 추가에서 메이드 계정, 1~10점, 부여 사유를 입력한다. 직접 벌점은 기존 컴플레인 목록에서 조회하고 본인이 내용을 확인하거나 이의를 제기할 수 있다.
 
-운영 저장은 백엔드 #647의 단일 등록 API와 목록·상세 연동 배포 후 `RMS_MANUAL_PENALTIES=true`로 빌드해 활성화한다. 기본값은 false이며 저장 준비 상태를 폼에 표시한다. [백엔드 연동 명세](https://github.com/wrongstory/room-management-system-backend/issues/647)
+백엔드 v1.0.18(API v74)부터 활성 메이드에게 청소 이력 없이 직접 벌점을 기록할 수 있다. `RMS_MANUAL_PENALTIES` 기본값은 true다. false로 빌드하면 신규 등록을 중단하며 기존 기록은 계속 조회할 수 있다. [백엔드 연동 명세](https://github.com/wrongstory/room-management-system-backend/issues/647)
 
 ### 메이드 검수 반려와 재청소
 
