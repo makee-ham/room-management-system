@@ -213,6 +213,24 @@ try{
   await fallback.p.evaluate(()=>liveQA.login('maid','test-next-actor','new-test-session'));
   fallback.release();await new Promise(r=>setTimeout(r,160));
   assert.equal(await fallback.p.evaluate(()=>liveQA.get().rows.length),0);
+  // Both arrival orders share the page/worker audio claim, while retaining a visible push.
+  await a.p.evaluate(()=>liveQA.view('more'));
+  await a.p.getByRole('button',{name:'알림음 켜기'}).click();
+  const pushTo=async number=>a.p.evaluate(async ([source,notificationId])=>{
+    const handlers={},shown=[];
+    const self={location:new URL(location.origin+'/sw.js'),addEventListener:(type,fn)=>handlers[type]=fn,
+      registration:{showNotification:async(title,options)=>shown.push({title,options})},clients:{matchAll:async()=>[]}};
+    new Function('self',source)(self);let done;
+    handlers.push({data:{json:()=>({payloadVersion:1,notificationId,deepLink:{kind:'payrollProfile',entityId:notificationId}})},waitUntil:p=>done=p});
+    await done;return shown;
+  },[workerSource,id(number)]);
+  const beforeTone=await a.p.evaluate(()=>__tones);
+  await signal(a.p,990,['notifications'],id(991));
+  await a.p.waitForFunction(count=>__tones===count,beforeTone+1);
+  assert.equal((await pushTo(991))[0].options.silent,true,'realtime first: push remains visible but silent');
+  assert.equal((await pushTo(992))[0].options.silent,false,'push first: OS may play the one sound');
+  await signal(a.p,993,['notifications'],id(992));await a.p.evaluate(()=>liveQA.badge());
+  assert.equal(await a.p.evaluate(()=>__tones),beforeTone+1,'push first suppresses the duplicate page tone');
   assert.deepEqual(errors,[]);
   console.log('PASS private sockets, account separation, token refresh, admin home, assignment add/recall, draft/modal/upload preservation, sound dedupe and mute, offline fallback, stale date, 4 viewport widths');
 }finally{await browser.close();}

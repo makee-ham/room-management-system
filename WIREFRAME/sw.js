@@ -1,6 +1,6 @@
 "use strict";
 
-const SW_VERSION = "2026-12-07-664";
+const SW_VERSION = "2026-12-07-665";
 const CACHE_PREFIX = "castle-the-art-shell-";
 const CACHE_NAME = `${CACHE_PREFIX}${SW_VERSION}`;
 const APP_DOCUMENT_URL = new URL("./index.html", self.location.href);
@@ -324,6 +324,38 @@ self.addEventListener("message", (event) => {
   }
 });
 
+// Share the foreground audio claim across tabs and the worker. Only opaque IDs
+// and timestamps are retained; notification contents are never stored here.
+async function claimNoticeSound(id) {
+  if (typeof indexedDB === "undefined") return false;
+  return new Promise(resolve => {
+    const open = indexedDB.open("castle-art-notice-tones", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("heard", { keyPath: "id" }).createIndex("playedAt", "playedAt");
+    open.onerror = open.onblocked = () => resolve(false);
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction("heard", "readwrite"), store = tx.objectStore("heard");
+      store.add({ id, playedAt: Date.now() });
+      const old = store.index("playedAt").openKeyCursor(IDBKeyRange.upperBound(Date.now() - 86400000));
+      old.onsuccess = () => { const cursor = old.result; if (cursor) { store.delete(cursor.primaryKey); cursor.continue(); } };
+      tx.oncomplete = () => { db.close(); resolve(true); };
+      tx.onabort = tx.onerror = () => { db.close(); resolve(false); };
+    };
+  });
+}
+
+async function releaseNoticeSound(id) {
+  if (typeof indexedDB === "undefined") return;
+  return new Promise(resolve => {
+    const open = indexedDB.open("castle-art-notice-tones", 1);
+    open.onerror = open.onblocked = () => resolve();
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction("heard", "readwrite");
+      tx.objectStore("heard").delete(id);
+      tx.oncomplete = tx.onabort = tx.onerror = () => { db.close(); resolve(); };
+    };
+  });
+}
+
 self.addEventListener("push", (event) => {
   const payload = readPushPayload(event.data);
   const test = payload.kind === "device_test";
@@ -331,17 +363,21 @@ self.addEventListener("push", (event) => {
   const id = test ? "test-" + payload.testId : payload.notificationId;
   event.waitUntil((async () => {
     if (id && !await claimPushReceipt(id)) return;
+    let soundClaimed = false;
     try {
+      soundClaimed = !test && !!id && await claimNoticeSound(id);
       await self.registration.showNotification(copy.title, {
         body: copy.body,
         tag: id || copy.tag,
         icon: new URL("./icons/icon-192.png", self.location.href).href,
         badge: new URL("./icons/icon-192.png", self.location.href).href,
         data: test ? { url: ROUTE_URLS.more, deviceTest: true } : { url: id ? typedNotificationUrl(id) : ROUTE_URLS[payload.route] },
-        renotify: false
+        renotify: false,
+        silent: !test && !!id && !soundClaimed
       });
     } catch (error) {
       if (id) await releasePushReceipt(id);
+      if (soundClaimed) await releaseNoticeSound(id);
       throw error;
     } finally {
       if (!test) await notifyClients({ type: "PUSH_RECEIVED" });
