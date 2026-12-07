@@ -2410,6 +2410,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/complaints/manual-penalties": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 청소 이력과 독립된 메이드 벌점 등록
+         * @description 활성 업무 관리자가 활성 메이드에게 벌점 1~10점을 직접 기록합니다. 최초 판정·이력은 한 트랜잭션으로 작성합니다. 배정·재청소·수익·주급에는 영향이 없습니다.
+         */
+        post: operations["createManualMaidPenalty"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/complaints/sources": {
         parameters: {
             query?: never;
@@ -8116,20 +8136,22 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** Format: uuid */
-            roomId: string;
+            roomId: string | null;
             /** Format: uuid */
-            cleaningTargetId: string;
+            cleaningTargetId: string | null;
             /** Format: uuid */
-            cleaningAttemptId: string;
+            cleaningAttemptId: string | null;
             /** Format: uuid */
-            submissionId: string;
+            submissionId: string | null;
             /** Format: uuid */
-            inspectionDecisionId: string;
+            inspectionDecisionId: string | null;
             /** Format: uuid */
             originalEarningId: string | null;
             /** Format: uuid */
             maidProfileId: string;
-            category: components["schemas"]["ComplaintCategory"];
+            category: components["schemas"]["ComplaintCategory"] | "manual_penalty";
+            /** @description 직접 등록한 벌점의 사유입니다. */
+            reason?: string;
             status: components["schemas"]["ComplaintStatus"];
             version: number;
             /** Format: uuid */
@@ -8219,6 +8241,14 @@ export interface components {
             /** Format: uuid */
             nextAfterDecisionId: string | null;
         };
+        ManualMaidPenaltyRequest: {
+            /** Format: uuid */
+            maidProfileId: string;
+            penaltyScore: number;
+            reason: string;
+            /** @constant */
+            expectedVersion: 0;
+        };
         ComplaintCreateRequest: {
             /** Format: uuid */
             originalEarningId: string;
@@ -8289,6 +8319,8 @@ export interface components {
             nextCursor: string | null;
         };
         ComplaintHistoryEvent: {
+            /** @description 직접 등록한 벌점의 최초 접수 사유입니다. */
+            reason?: string;
             eventId: number;
             /** @enum {string} */
             eventType: "received" | "review_started" | "decided" | "acknowledged" | "appealed" | "closed" | "corrected" | "rework_materialized";
@@ -20645,6 +20677,101 @@ export interface operations {
                 };
             };
             /** @description 공통 인증 조회 불가 시 AUTH_CONTEXT_UNAVAILABLE. 401과 구분하며 자동 로그아웃하지 않고 재시도합니다. */
+            503: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    createManualMaidPenalty: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 사용자 동작 한 번마다 생성합니다. 네트워크 오류로 **같은 요청 본문을 재시도할 때만 같은 값**을 재사용하고, 다른 본문에는 새 값을 사용합니다. `crypto.randomUUID()`를 권장합니다. */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualMaidPenaltyRequest"];
+            };
+        };
+        responses: {
+            /** @description 원자적으로 갱신된 current projection 또는 동일 command receipt replay */
+            201: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplaintEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            400: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            401: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            403: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            409: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
+            500: {
+                headers: {
+                    /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description 안정적인 `error.code`로 분기합니다. 화면 문구는 `message`를 그대로 계약으로 고정하지 말고 프론트에서 code 기준으로 관리합니다. */
             503: {
                 headers: {
                     /** @description 인증·개인정보 응답은 브라우저나 중간 캐시에 저장하지 않습니다. */

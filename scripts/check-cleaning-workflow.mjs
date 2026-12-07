@@ -220,7 +220,7 @@ try{
       await click('cleaning-inspection-reject-review');
     };
     await openReview();
-    const reason=page.getByLabel('반려 사유',{exact:true});
+    const reason=page.locator('#cleaning-inspection-reason');
     await reason.selectOption('EVIDENCE_INCOMPLETE');
     await click('cleaning-inspection-reject');
     await page.getByText('반려 사유 · 증빙 불충분',{exact:true}).waitFor();
@@ -232,7 +232,13 @@ try{
     reasonContract='written';
     const message='욕실 거울 아래를 닦아 주세요.\n수건 <두 장>을 교체해 주세요.';
     await openReview();
+    await page.getByLabel('반려 유형',{exact:true}).selectOption('CLEANING_INCOMPLETE');
     await reason.fill('   ');
+    await click('cleaning-inspection-reject');
+    await page.getByText('반려 사유 · 청소 미완료',{exact:true}).waitFor();
+    assert.deepEqual(requests.filter(r=>r.path===path).at(-1).payload,{reasonCode:'CLEANING_INCOMPLETE'});
+    await openReview();
+    await reason.evaluate(el=>{el.value='가'.repeat(501);el.dispatchEvent(new Event('input',{bubbles:true}));});
     const before=requests.filter(r=>r.path===path).length;
     await click('cleaning-inspection-reject');
     assert.equal(await reason.evaluate(el=>el.validity.valid),false);
@@ -261,7 +267,7 @@ try{
     const storedReason=page.locator('.inspection-reason-copy');
     assert.equal(await storedReason.innerText(),'반려 사유 · '+message);
     assert.equal(await storedReason.locator('*').count(),0);
-    assert.deepEqual(inspectionDecisions,['rejected','rejected']);
+    assert.deepEqual(inspectionDecisions,['rejected','rejected','rejected']);
     assert(!requests.some(r=>r.method==='POST'&&r.path.startsWith('/v1/assignments')));
     await openReview();
     const checkpoint=requests.length;

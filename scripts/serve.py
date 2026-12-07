@@ -151,7 +151,7 @@ def load_runtime_config() -> dict[str, object]:
                     ("roomPinExport", "RMS_ROOM_PIN_EXPORT", "true"),
                     ("cleaningPerformerCorrections", "RMS_CLEANING_PERFORMER_CORRECTIONS", "true"),
                     ("manualPayrollAdditions", "RMS_MANUAL_PAYROLL_ADDITIONS", "true"),
-                    ("manualPenalties", "RMS_MANUAL_PENALTIES", "false"),
+                    ("manualPenalties", "RMS_MANUAL_PENALTIES", "true"),
                     ("roomPinTransfer", "RMS_ROOM_PIN_TRANSFER", "false"),
                     ("supplementalMemoOnly", "RMS_SUPPLEMENTAL_MEMO_ONLY", "true"),
                     ("assignmentInstructionMemo", "RMS_ASSIGNMENT_INSTRUCTION_MEMO", "true"),
