@@ -26,7 +26,7 @@ try {
   const first=shown[0];
   for(const [n,kind]of ['cleaningTarget','assignmentRequest','submission','complaintCase','payrollCycle','payrollProfile','availabilityRequest'].entries())await send(push(n+2,kind));
   failDisplay=true;try{await send(push(10));}catch{}failDisplay=false;await send(push(10));
-  const retryCount=shown.filter(n=>n.options.tag===id(10)).length;
+  const retries=shown.filter(n=>n.options.tag===id(10));const retryCount=retries.length,retrySilent=retries[0]?.options.silent;
   // Seed expired and over-cap receipts, then claim once through the actual transaction.
   const db=await api.openPushReceiptStore();
   await new Promise((resolve,reject)=>{const tx=db.transaction('receipts','readwrite'),store=tx.objectStore('receipts');store.clear();for(let n=100;n<1110;n++)store.put({id:id(n),receivedAt:Date.now()-n});store.put({id:id(1),receivedAt:Date.now()-25*3600000});tx.oncomplete=resolve;tx.onerror=reject;});db.close();
@@ -51,11 +51,12 @@ try {
   windows=[{url:location.origin+'/index.html',postMessage:m=>messages.push(m),focus:async()=>{}}];
   await dispatch('notificationclick',{notification:{data:test.options.data,close(){}}});
   const testClick=messages.pop();
-  return {testClick,business,testOK,concurrentCount,first,retryCount,count:receipts.length,receiptFields:Object.keys(receipts[0]).sort(),messages,navigations,focused,opened,malformed,injected,uniqueTags:shown.slice(0,8).map(n=>n.options.tag)};
+  return {testClick,business,testOK,concurrentCount,first,retryCount,retrySilent,count:receipts.length,receiptFields:Object.keys(receipts[0]).sort(),messages,navigations,focused,opened,malformed,injected,uniqueTags:shown.slice(0,8).map(n=>n.options.tag)};
  },source);
  assert(result.testOK);assert(result.business.every(Boolean));assert.deepEqual(result.testClick,{type:'OPEN_DEVICE_SETTINGS'});
  assert.equal(result.concurrentCount,1,'concurrent identical delivery displays once');
  assert.equal(result.retryCount,1,'display failure releases receipt for retry');
+ assert.equal(result.retrySilent,false,'failed OS display releases its sound claim');
  assert.equal(result.count,1000,'24-hour receipt store remains bounded');
  assert.deepEqual(result.receiptFields,['id','receivedAt']);
  assert.equal(new Set(result.uniqueTags).size,8,'each notification uses its own ID tag');
