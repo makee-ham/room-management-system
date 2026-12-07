@@ -49,7 +49,8 @@ const history=[];
 const requests=[];
 const receipts=new Map();
 let sourceDays=false,sourceFailure=false,holdSourceWeek=null,releaseSourceRead=null;
-const sourceDay=offset=>new Date(new Date(monday+'T00:00:00Z').getTime()+offset*86400000).toISOString().slice(0,10);
+// Use the week before the payroll fixture so its following Monday never overlaps today.
+const sourceDay=offset=>new Date(new Date(monday+'T00:00:00Z').getTime()+(offset-7)*86400000).toISOString().slice(0,10);
 const dailyId=n=>'80000000-0000-4000-8000-'+String(n).padStart(12,'0');
 function resetFixtures(){bookVersion=0;pushVersion=1;complaint=null;adjustments.length=0;history.length=0;receipts.clear();cycle={...cycle,status:'open',version:0,lockedAmount:null,paymentStartedAt:null,adjustmentAmount:0,payableAmount:20000,adjustmentCount:0,paymentAttemptId:null,paymentAttemptNumber:null,paidAt:null,checkReasonCode:null,lastReopenReasonCode:null};}
 function complaintFixture(overrides={}){return {id:ids.complaint,roomId:ids.room1,cleaningTargetId:'70000000-0000-4000-8000-000000000001',cleaningAttemptId:'70000000-0000-4000-8000-000000000002',submissionId:'70000000-0000-4000-8000-000000000003',inspectionDecisionId:'70000000-0000-4000-8000-000000000004',originalEarningId:ids.earning,maidProfileId:ids.maid,category:'bathroom_cleanliness',status:'received',version:1,currentDecisionId:null,firstDecidedAt:null,responseDeadline:null,receivedAt:new Date().toISOString(),updatedAt:new Date().toISOString(),currentDecision:null,maidResponse:null,reworkDecision:null,...overrides};}
@@ -71,7 +72,7 @@ await page.route(`${api}/**`,async route=>{
   if(method==='POST'){assert(key,`Missing Idempotency-Key for ${path}`);if(receipts.has(key))return json(route,receipts.get(key),200,{'idempotency-replayed':'true'});}
   const send=(value,status=200)=>{if(key)receipts.set(key,value);return json(route,value,status);};
   if(method==='GET'&&path==='/v1/notifications')return json(route,{notifications:[],nextCursor:null});
-  if(method==='GET'&&path==='/v1/accounts')return json(route,{accounts:[{profileId:ids.admin,displayName:'QA 관리자',role:'admin',status:'active'},{profileId:ids.maid,displayName:'QA 메이드',role:'maid',status:'active'},{profileId:ids.maid2,displayName:'QA 대체 메이드',role:'maid',status:'active'}]});
+  if(method==='GET'&&path==='/v1/accounts')return json(route,{accounts:[{profileId:ids.admin,displayName:'QA 관리자',role:'admin',status:'active'},{profileId:ids.maid,displayName:'QA 메이드',role:'maid',status:'active'},{profileId:ids.maid2,displayName:'QA 대체 메이드',role:'maid',status:'active'},{profileId:'10000000-0000-4000-8000-000000000099',displayName:'QA 비활성 메이드',role:'maid',status:'inactive'}]});
   if(method==='GET'&&path.startsWith('/v1/availability'))return json(route,{availabilities:[],availability:null,requests:[]});
   if(method==='GET'&&path==='/v1/work-history')return json(route,{weekStart:monday,items:[],nextCursor:null});
   if(method==='GET'&&path==='/v1/complaints/sources'){
@@ -95,6 +96,9 @@ await page.route(`${api}/**`,async route=>{
     assert.deepEqual(Object.keys(payload).sort(),['expectedVersion','maidProfileId','penaltyScore','reason']);
     if(manualPenaltyFailure===403)return json(route,{error:{code:'ADMIN_REQUIRED',message:'관리자 권한이 필요합니다.'}},403);
     complaint=complaintFixture({category:'manual_penalty',maidProfileId:payload.maidProfileId,reason:payload.reason,status:'decided',originalEarningId:null,roomId:null,cleaningTargetId:null,cleaningAttemptId:null,submissionId:null,inspectionDecisionId:null,currentDecision:{id:ids.decision,penaltyScore:payload.penaltyScore,finding:'confirmed',reworkRequired:false}});
+    history.length=0;
+    history.push({...historyEvent('received',1),reason:payload.reason});
+    history.push(historyEvent('decided',2));
     if(manualPenaltyFailure===503){
       receipts.set(key,{complaint});
       return json(route,{error:{code:'SERVICE_UNAVAILABLE'}},503);
@@ -156,7 +160,7 @@ async function dailyComplaintSources(){
   await choose(date);await ready();assert.deepEqual(await options(),[dailyId(6)]);
   await choose(sourceDay(1));await ready();assert.deepEqual(await options(),[]);assert(await page.locator('#live-complaint-form button[type="submit"]').isDisabled());
   await choose('');let before=requests.length;await click('live-complaint-sources');assert.equal(requests.length,before);
-  await choose(sourceDay(8+7));before=requests.length;await click('live-complaint-sources');assert.equal(requests.length,before);
+  await choose(sourceDay(28));before=requests.length;await click('live-complaint-sources');assert.equal(requests.length,before);
   sourceFailure=true;await choose(sourceDay(2));await page.waitForFunction(()=>__operationsQA.get().sources.status==='error');sourceFailure=false;await query();
   await page.locator('#live-complaint-date').evaluate((input,value)=>input.value=value,sourceDay(3));before=requests.length;await page.locator('#live-complaint-form').evaluate(form=>form.requestSubmit());assert.equal(requests.length,before);
   holdSourceWeek=sourceDay(6);await choose(holdSourceWeek);await page.waitForFunction(()=>__operationsQA.get().sources.status==='loading');
@@ -183,6 +187,7 @@ async function checkManualPenalty(){
   const maid=page.getByLabel('메이드',{exact:true}),score=page.getByLabel('벌점 (1~10점)'),reason=page.getByLabel('부여 사유');
   assert.equal(await maid.inputValue(),'');
   assert.equal(await maid.locator('option').count(),3);
+  assert.equal(await maid.getByRole('option',{name:'QA 비활성 메이드'}).count(),0);
   await maid.selectOption(ids.maid2);
   await score.fill('11');
   await reason.fill('   ');
@@ -191,7 +196,7 @@ async function checkManualPenalty(){
   await score.fill('3');
   await saveButton.click();
   assert.equal(manualRequests().length,0);
-  await reason.fill('  점검표 인계 누락 (예시)  ');
+  await reason.fill('  현재 원장 OPEN\n점검표 인계 누락 <예시>  ');
   for(const width of [360,390,768,1440]){
     await page.setViewportSize({width,height:900});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
@@ -207,7 +212,7 @@ async function checkManualPenalty(){
   manualPenaltyFailure=403;
   await saveButton.click();
   await page.waitForFunction(()=>!document.querySelector('[data-action="live-manual-penalty-save"]').disabled);
-  assert.equal(await reason.inputValue(),'  점검표 인계 누락 (예시)  ');
+  assert.equal(await reason.inputValue(),'  현재 원장 OPEN\n점검표 인계 누락 <예시>  ');
   assert.equal(complaint,null);
   manualPenaltyFailure=503;
   await saveButton.dblclick();
@@ -218,9 +223,10 @@ async function checkManualPenalty(){
   await page.getByText('직접 부여한 벌점',{exact:true}).waitFor();
   assert.equal(manualRequests().length,3);
   assert.equal(manualRequests()[1].key,manualRequests()[2].key);
-  assert.deepEqual(manualRequests()[2].payload,{maidProfileId:ids.maid2,penaltyScore:3,reason:'점검표 인계 누락 (예시)',expectedVersion:0});
+  assert.deepEqual(manualRequests()[2].payload,{maidProfileId:ids.maid2,penaltyScore:3,reason:'현재 원장 OPEN\n점검표 인계 누락 <예시>',expectedVersion:0});
   await click('live-complaint-detail');
-  await page.getByText('점검표 인계 누락 (예시)',{exact:true}).waitFor();
+  assert.equal(await page.locator('.manual-penalty-reason strong').innerText(),'현재 원장 OPEN\n점검표 인계 누락 <예시>');
+  assert.equal(await page.locator('.timeline .user-reason-copy').innerText(),'현재 원장 OPEN\n점검표 인계 누락 <예시>');
   assert.equal(await page.getByText('3점',{exact:true}).count(),1);
   assert.equal(await page.getByRole('button',{name:'재청소 배정'}).count(),0);
   await page.evaluate(()=>__operationsQA.view('maids','complaints'));
@@ -231,12 +237,12 @@ async function checkManualPenalty(){
   await saveButton.click();
   await page.locator('.toast').filter({hasText:'벌점을 추가했습니다.'}).waitFor();
   await click('live-complaint-detail');
-  await page.getByText('직접 등록 예시',{exact:true}).waitFor();
+  await page.locator('.manual-penalty-reason').getByText('직접 등록 예시',{exact:true}).waitFor();
   await setup('maid');
   await page.evaluate(()=>__operationsQA.view('more','complaints'));
   assert.equal(await openButton.count(),0);
   await click('live-complaint-detail');
-  await page.getByText('직접 등록 예시',{exact:true}).waitFor();
+  await page.locator('.manual-penalty-reason').getByText('직접 등록 예시',{exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'이의 제기'}).count(),1);
   assert.equal(adjustments.length,1);
   complaint=null;

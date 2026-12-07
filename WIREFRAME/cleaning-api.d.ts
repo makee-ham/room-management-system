@@ -31,6 +31,49 @@ export type ComplaintSourcePage = {
   nextAfterDecisionId: string | null;
 };
 
+export type ManualMaidPenaltyRequest = {
+  maidProfileId: string;
+  penaltyScore: number;
+  reason: string;
+  expectedVersion: 0;
+};
+
+export type Complaint = {
+  id: string;
+  roomId: string | null;
+  cleaningTargetId: string | null;
+  cleaningAttemptId: string | null;
+  submissionId: string | null;
+  inspectionDecisionId: string | null;
+  originalEarningId: string | null;
+  maidProfileId: string;
+  category: ComplaintCategory | "manual_penalty";
+  reason?: string;
+  status: ComplaintStatus;
+  version: number;
+  currentDecisionId: string | null;
+  firstDecidedAt: string | null;
+  responseDeadline: string | null;
+  receivedAt: string;
+  updatedAt: string;
+  currentDecision: ComplaintDecision | null;
+  maidResponse: ComplaintMaidResponse | null;
+  reworkDecision: ComplaintReworkDecision | null;
+};
+
+export type ComplaintHistoryEvent = {
+  reason?: string;
+  eventId: number;
+  eventType: "received" | "review_started" | "decided" | "acknowledged" | "appealed" | "closed" | "corrected" | "rework_materialized";
+  fromStatus?: "received" | "under_review" | "decided" | "acknowledged" | "appealed" | "closed";
+  toStatus: ComplaintStatus;
+  caseVersion: number;
+  occurredAt: string;
+  decision?: ComplaintDecision;
+  maidResponse?: ComplaintMaidResponse;
+  compensationDecisionId?: string;
+};
+
 export type DeveloperRoomCatalogWorkbook = unknown | unknown;
 
 export type DeveloperRoomCatalogImportPreview = {
@@ -1045,28 +1088,6 @@ export type PayrollStartRequest = {
 
 export type PayrollStatus = "open" | "paying" | "check" | "paid";
 
-export type Complaint = {
-  id: string;
-  roomId: string;
-  cleaningTargetId: string;
-  cleaningAttemptId: string;
-  submissionId: string;
-  inspectionDecisionId: string;
-  originalEarningId: string | null;
-  maidProfileId: string;
-  category: ComplaintCategory;
-  status: ComplaintStatus;
-  version: number;
-  currentDecisionId: string | null;
-  firstDecidedAt: string | null;
-  responseDeadline: string | null;
-  receivedAt: string;
-  updatedAt: string;
-  currentDecision: ComplaintDecision | null;
-  maidResponse: ComplaintMaidResponse | null;
-  reworkDecision: ComplaintReworkDecision | null;
-};
-
 export type ComplaintCasRequest = {
   expectedVersion: number;
 };
@@ -1107,18 +1128,6 @@ export type ComplaintFinding = "confirmed" | "unverifiable" | "false";
 export type ComplaintHistoryEnvelope = {
   events: Array<ComplaintHistoryEvent>;
   nextCursor: string | null;
-};
-
-export type ComplaintHistoryEvent = {
-  eventId: number;
-  eventType: "received" | "review_started" | "decided" | "acknowledged" | "appealed" | "closed" | "corrected" | "rework_materialized";
-  fromStatus?: "received" | "under_review" | "decided" | "acknowledged" | "appealed" | "closed";
-  toStatus: ComplaintStatus;
-  caseVersion: number;
-  occurredAt: string;
-  decision?: ComplaintDecision;
-  maidResponse?: ComplaintMaidResponse;
-  compensationDecisionId?: string;
 };
 
 export type ComplaintListEnvelope = {
