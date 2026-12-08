@@ -3621,3 +3621,11 @@ Chromium의 합성 업무로 공백 입력 시 POST 0회, 여러 줄·특수문�
 - 360·390·768·1440px의 Chromium 브라우저와 모의 API를 사용했다. 실제 직원의 휴대폰 촬영과 운영 데이터 쓰기는 검증 범위에 포함하지 않았다.
 
 [메이드 제출](QA/screenshots/work-maid-submit-390.png) · [관리자 검수](QA/screenshots/live-inspection-gallery-390.png) · [객실 상세](QA/screenshots/work-room-summary-390.png) · [관리자 홈](QA/screenshots/live-home-tomorrow-390.png)
+
+### 2026-12-09 객실 상세와 메이드 청소 제출
+
+- 예약이 없는 객실의 예약·입퇴실 카드에서 ‘예약 없음’을 확인했다. 예약 정보가 누락된 경우에는 ‘예약 정보 확인 필요’, 예약이 있는 경우에는 실제 일정을 표시했다.
+- 관리자 객실 상세의 촛불 수량은 하나의 조절기로 표시한다. 합성 API에서 0개 감소 비활성, 키보드로 1개 추가, 현장 회수 확인 후 0개로 변경과 갱신을 확인했다.
+- 메이드 청소 제출 화면은 직전 개편 전의 업무 정보, 신고 버튼, 사진 입력란, 검수 요청 순서로 복원했다. 퇴실 청소의 미퇴실 신고, 촛불 입력, 일반 사진 20장 제출, 신고 증빙 분리와 다른 객실로 이동 중의 사진 전송을 점검했다.
+- Chromium의 360·390·768·1440px 화면에서 가로 넘침과 주요 버튼을 점검했다. 연결된 브라우저는 세션을 가져올 수 없어 합성 세션을 사용했다. 실제 직원 계정과 휴대전화 카메라 촬영은 검수에 사용하지 않았다.
+- 화면 예시: `WIREFRAME/QA/screenshots/room-reservation-empty-390.png`, `WIREFRAME/QA/screenshots/room-candle-control-390.png`, `WIREFRAME/QA/screenshots/work-maid-submit-390.png`.

@@ -100,7 +100,7 @@ try{
   console.log('[ok] revision merge preserves newer delete/purge and isolates assignment/attempt changes');
 
   holdUploads=true;await gallery(0).setInputFiles(files(1));await until(()=>!!releaseUpload);
-  const memo=page.locator('#cleaning-issue-memo-'+attempts[1].attemptId);await memo.locator('xpath=ancestor::details[1]/summary').click();await memo.fill('QA draft stays focused');
+  const memo=page.locator('#cleaning-issue-memo-'+attempts[1].attemptId);await memo.fill('QA draft stays focused');
   await memo.evaluate(el=>{window.__focusedMemo=el;el.setSelectionRange(3,8);});
   holdUploads=false;releaseUpload();releaseUpload=null;await settled();
   assert(await memo.evaluate(el=>el===window.__focusedMemo&&document.activeElement===el&&el.selectionStart===3&&el.selectionEnd===8),'upload completion must preserve another room input node, focus and selection');
