@@ -74,7 +74,7 @@ try{
   const summaries=await page.evaluate(()=>Object.fromEntries(['occupied','vacant','arrival','checkout','cleaning','ready','blocked'].map(k=>[k,__axesQA.summary(k).count])));
   assert.deepEqual(summaries,{occupied:3,vacant:3,arrival:2,checkout:1,cleaning:4,ready:1,blocked:1});
   for(const no of ['211','516','762']){
-   const text=await card(no).innerText();assert(!text.includes('운영 제한'));assert.equal(text.match(/PIN 미설정/g)?.length,1);assert(await card(no).getByRole('button',{name:'보기',exact:true}).isDisabled());
+   const text=await card(no).innerText();assert(!text.includes('운영 제한'));assert.equal(text.match(/비밀번호 미설정/g)?.length,1);assert(await card(no).getByRole('button',{name:`${no}호 비밀번호 보기`,exact:true}).isDisabled());
   }
   assert.match(await card('211').innerText(),/투숙 중/);assert.match(await card('211').innerText(),/입실 예정/);assert.match(await card('211').innerText(),/퇴실 예정/);assert.match(await card('211').innerText(),/퇴실 대기/);assert.match(await card('350').innerText(),/운영 제한/);assert.match(await card('350').innerText(),/검수 대기/);
   const options=await page.locator('[data-control="live-room-filter"]').innerText();assert(!/예약 있음|퇴실점검 대상|배정 가능|배정 불가/.test(options));
@@ -88,10 +88,10 @@ try{
    await card('211').locator('[data-action="open-live-room-reservation-status"]').click();await page.getByRole('dialog').waitFor();assert.match(await page.getByRole('dialog').innerText(),/211호/);await page.keyboard.press('Escape');
    await card('211').locator('[data-action="open-live-room-detail"]').click();await page.getByRole('heading',{name:/211호/}).first().waitFor();
    await page.waitForFunction(()=>document.activeElement===document.querySelector('#main-content'));
-   await page.evaluate(()=>scrollTo({top:400,behavior:'instant'}));
-   const header=await page.locator('.topbar').boundingBox();
-   assert(await page.evaluate(()=>scrollY>0),'room detail must be scrolled');
-   assert.equal(header.y,0,'no banner: the scrolled header must meet the top edge');
+   await page.getByText('변경 이력이 없습니다.',{exact:true}).waitFor();
+   const scrolled=await page.evaluate(()=>{scrollTo({top:400,behavior:'instant'});return {y:scrollY,headerTop:document.querySelector('.topbar').getBoundingClientRect().top};});
+   assert(scrolled.y>0,'room detail must be scrolled');
+   assert.equal(scrolled.headerTop,0,'no banner: the scrolled header must meet the top edge');
    await action('back').click();await card('211').waitFor();assert.deepEqual(await shown(),['211','629']);
    if([390,1440].includes(width)){await page.evaluate(()=>scrollTo(0,0));await shot(`filtered-${width}`);await card('211').scrollIntoViewIfNeeded();await shot(`turnover-${width}`);}
    await page.evaluate(()=>__axesQA.home());assert.equal(await page.locator('.today-summary > button').count(),4);assert.match(await shortcut('arrival').innerText(),/입실 예정 2개/);assert.match(await shortcut('checkout-due').innerText(),/퇴실 예정 1개/);
@@ -157,8 +157,8 @@ try{
   console.log('[ok] Stages through inspection approval, cancellation/reclean, duplicate/replaced targets, independent override-free presentation');
   serverRooms=[...rooms,rooms[0]];await page.evaluate(()=>__axesQA.refresh());assert.equal(await page.evaluate(()=>__axesQA.summary('cleaning').count),4);assert.equal((await page.evaluate(()=>__axesQA.state())).items.length,6);
   failWorkflow=true;await page.evaluate(()=>__axesQA.refresh());assert.equal(await page.evaluate(()=>__axesQA.summary('cleaning').count),null);await page.locator('[data-control="live-room-filter"]').selectOption('cleaning');assert.match(await page.locator('.inline-empty').innerText(),/청소 상세 조회 실패/);assert.deepEqual(await shown(),['350','516','629'],'known cleaning rooms remain visible during partial failure');assert.match(await page.locator('#main-content').innerText(),/청소 상세 조회 실패/);assert(await action('refresh-live-rooms').isEnabled());assert(!(await page.locator('#main-content').innerText()).includes('확인되지 않은 상태는 0건으로 표시하지 않습니다'));
-  failWorkflow=false;serverRooms=rooms;await setup();const readCount=requests.filter(p=>p==='/v1/assignments/commit-impact').length;await page.evaluate(()=>__axesQA.date('2026-11-03'));assert.equal(requests.filter(p=>p==='/v1/assignments/commit-impact').length,readCount);assert.equal(await page.evaluate(()=>__axesQA.summary('cleaning').count),null);assert.match(await page.locator('#main-content').innerText(),/미배정 청소 대상 API 미제공/);
-  await page.evaluate(()=>__axesQA.date('2026-10-29'));assert.equal(await page.evaluate(()=>__axesQA.summary('cleaning').count),3);assert.match(await page.locator('#main-content').innerText(),/과거 진행 단계 API 미제공/);
+  failWorkflow=false;serverRooms=rooms;await setup();const readCount=requests.filter(p=>p==='/v1/assignments/commit-impact').length;await page.evaluate(()=>__axesQA.date('2026-11-03'));assert.equal(requests.filter(p=>p==='/v1/assignments/commit-impact').length,readCount);assert.equal(await page.evaluate(()=>__axesQA.summary('cleaning').count),null);assert.match(await page.locator('#main-content').innerText(),/미배정 청소 대상 확인 필요/);
+  await page.evaluate(()=>__axesQA.date('2026-10-29'));assert.equal(await page.evaluate(()=>__axesQA.summary('cleaning').count),3);assert.match(await page.locator('#main-content').innerText(),/과거 청소 진행 단계 확인 불가/);
   await setup();delay=200;await page.evaluate(()=>{void __axesQA.refresh();});await page.evaluate(()=>__axesQA.date('2026-11-01'));await page.waitForTimeout(250);assert.equal((await page.evaluate(()=>__axesQA.state())).date,'2026-11-01');await page.evaluate(()=>{void __axesQA.refresh();__axesQA.logout();});await page.waitForTimeout(250);assert.notEqual((await page.evaluate(()=>__axesQA.state()))?.status,'ready');
   console.log('[ok] Real loader composition, unique rooms, partial API failures, future/past limits, date/session race guards');
   // Enter quick booking from another service date. Use the real loader with synthetic records.

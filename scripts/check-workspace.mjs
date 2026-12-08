@@ -344,7 +344,7 @@ for (const contract of [
   '배정 객실',
   'cleaningTableOfContentsMarkup',
   'data-cleaning-toc="cleaning-section-${id}"',
-  "infoTip('random-assignment-rule','랜덤 배정 기준'",
+  "infoTip('random-assignment-rule','자동 배정 기준'",
   'data-info-tip',
 ]) {
   if (!html.includes(contract)) throw new Error(`Random assignment contract missing: ${contract}`);
@@ -396,11 +396,8 @@ for (const contract of [
 ]) {
   if (!html.includes(contract)) throw new Error(`Mobile cleaning UX contract missing: ${contract}`);
 }
-for (const contract of ['.assignment-step-label { display:none; }', '<span class="random-kicker">저장 전 랜덤 초안</span>']) {
-  if (!html.includes(contract)) throw new Error(`Cleaning assignment compact-label contract missing: ${contract}`);
-}
-if (html.includes('<span class="random-kicker">2단계')) {
-  throw new Error('Cleaning assignment still exposes the second-step label.');
+if (!html.includes('.assignment-step-label { display:none; }') || html.includes('<span class="random-kicker">')) {
+  throw new Error('Cleaning assignment shows redundant labels above the recommendation heading.');
 }
 const taskRequirementsStart = html.indexOf('function taskRequirements');
 const taskRequirementsSource = html.slice(taskRequirementsStart, html.indexOf('function taskUploadByIdentity', taskRequirementsStart));
@@ -755,7 +752,7 @@ for (const contract of [
   'function renderRoomListPinManager(no)',
   'class="room-list-item',
   'class="room-list-actions"',
-  '<span>PIN 관리</span>',
+  '<span>비밀번호 관리</span>',
   '.room-list-actions { display:grid; grid-template-columns:100px minmax(150px,.78fr) minmax(220px,1.12fr) minmax(220px,1fr) minmax(230px,.9fr);',
   '.room-list-actions .btn:first-child { grid-column:1 / 3;',
   '.room-list-actions { grid-template-columns:repeat(2,minmax(0,1fr));',
@@ -775,7 +772,7 @@ for (const forbidden of [
 if (!renderRoomsSource.includes('class="room-list-table"') || renderRoomsSource.includes('roomCard(') || renderRoomsSource.includes('room-list-v2')) {
   throw new Error('Room screen must render the list-only layout.');
 }
-if (roomListRowSource.includes('<span>관리</span>')) throw new Error('Ambiguous room-list 관리 header returned; use PIN 관리.');
+if (roomListRowSource.includes('<span>관리</span>')) throw new Error('Ambiguous room-list 관리 header returned; use 비밀번호 관리.');
 for (const action of ['room-reservation-status','operation-status','room-detail']) {
   if (!roomListRowSource.includes(action)) throw new Error(`Room list action contract missing: ${action}`);
 }
@@ -2637,7 +2634,7 @@ if(liveReservationCreateSource.indexOf('refreshLiveReservationRoomSelection(room
 const liveReservationDetailSource=liveReservationGuardSource.slice(liveReservationGuardSource.indexOf('async function openLiveReservationDetail'),liveReservationGuardSource.indexOf('function liveReservationPayload'));
 for(const contract of ['guestCount:reservation.guestCount',"auxiliaryLabel:active?'다음 예약 등록':'" ,'upsertLiveReservation(safeReservation)'])if(!liveReservationDetailSource.includes(contract))throw new Error(`Reservation detail modal API contract missing: ${contract}`);
 for(const [code,copy] of [
-  ['ROOM_ALLOCATION_BLOCKED','선택 기간에 이 객실을 예약할 수 없습니다. 서버 판정 사유를 확인해 주세요.'],
+  ['ROOM_ALLOCATION_BLOCKED','선택한 기간에는 이 객실을 예약할 수 없습니다. 객실의 제한 사유를 확인해 주세요.'],
   ['STALE_VERSION','다른 변경이 먼저 반영됐습니다. 최신 상태를 확인한 뒤 다시 시도하세요.'],
   ['RESERVATION_OVERLAP','같은 객실의 기존 예약과 시간이 겹칩니다.'],
 ]){
@@ -2648,7 +2645,7 @@ for(const [code,copy] of [
   ['CLEANING_REQUIRED','청소 또는 검수 미완료'],
   ['CANDLE_PRESENT','객실 내 촛불 미회수'],
   ['OPERATION_BLOCKED','객실 운영 중지'],
-  ['ROOM_ISSUE_BLOCKED','입실 차단 객실 이슈 존재'],
+  ['ROOM_ISSUE_BLOCKED','입실을 막는 특이사항 있음'],
   ['PIN_MISMATCH','PIN 불일치'],
   ['DATA_UNCONFIRMED','객실 기준정보 또는 PIN 동기화 미확인'],
 ]){
@@ -2676,7 +2673,8 @@ for(const contract of [
   "if(view==='today'){add(liveLoaderTask('payroll'",
   'function renderLiveSurface()',
   'const verifyDurable=!liveMode()',
-  "showModal({title:'예약 상세 준비'",
+  "showModal({title:'예약 상세'",
+  '예약 상세 불러오는 중</span>',
   "showModal({title:'예약 현황 준비'",
   "await Promise.all(kinds.map(async kind=>",
 ]){
@@ -2787,7 +2785,7 @@ for(const contract of ['PayrollListEnvelope','PayrollPaymentPaidRequest','Compla
 for(const contract of ['/v1/payroll/start','/v1/payroll/adjustments/corrections',"/v1/complaints/${encodeURIComponent(id)}/${correction?'corrections':'decision'}",'/v1/push-subscriptions/config','function registerLivePushSubscription','function retireLivePushSubscription','liveRoomAxes','reservationLifecycle']){
   if(!html.includes(contract))throw new Error(`Operational API adapter contract missing: ${contract}`);
 }
-if(!html.includes('정정 버전 API 미제공'))throw new Error('Payroll adjustment version blocker must be explicit instead of guessed.');
+if(!html.includes('최신 주급 내역을 확인할 수 없습니다.'))throw new Error('Payroll adjustment version blocker must be explicit instead of guessed.');
 console.log('Payroll, complaint, Web Push, and room primary-status adapter contracts: passed');
 
 const entryHtml=readFileSync(resolve(root,'WIREFRAME/index.html'),'utf8');
