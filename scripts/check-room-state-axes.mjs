@@ -29,7 +29,8 @@ const hook=`window.__axesQA={setup:rooms=>{
  for(const key of ['rooms','accounts','roomTypes','reservations','notifications','availability','complaints','payroll','cleaningHistory'])Object.assign(state.remote[key],{status:'ready',lastSuccessAt:new Date().toISOString()});
  state.remote.rooms.items=rooms;state.remote.roomProjection={date:'${date}',status:'ready',items:rooms,lastSuccessAt:new Date().toISOString()};Object.assign(state.remote.homeAssignments,{date:'2026-11-01',status:'ready',items:[]});cleaningState().status='ready';syncAuthState(state);rawCloseModal();render();
  },home:()=>{state.liveView='today';render();},snapshot:()=>({date:state.remote.roomProjection?.date,filter:state.remote.rooms.filter,view:state.liveView}),
- ${before?'':`refresh:()=>loadLiveRoomProjection(),axes:liveRoomAxes,nightDate:liveQuickNightDate,workflow:roomWorkflowFromRecords,primary:liveRoomPrimary,match:liveRoomMatchesFilter,normalize:normalizeRoomFilter,summary:roomAxisSummary,
+ ${before?'':`quick:()=>{state.liveView='quickReservation';state.remote.operationalDate='2026-11-01';state.remote.roomProjection.date=state.remote.operationalDate;state.quickReservationAnchorDate=liveKstIsoDate();render();return loadLiveViewData();},
+ allocation:liveQuickAllocationStatus,refresh:()=>loadLiveRoomProjection(),axes:liveRoomAxes,nightDate:liveQuickNightDate,workflow:roomWorkflowFromRecords,primary:liveRoomPrimary,match:liveRoomMatchesFilter,normalize:normalizeRoomFilter,summary:roomAxisSummary,
  replace:rooms=>{state.remote.roomProjection.items=rooms;render();},date:date=>{state.remote.operationalDate=date;state.selectedDate=date;return loadLiveRoomProjection();},logout:()=>{LIVE_RUNTIME.authGeneration++;state.remote=initialRemoteState();render();},state:()=>state.remote.roomProjection,
  demoStages:()=>{const saved=state,room=ROOMS.find(r=>r.no==='211'),occupancy=room.occupancy,request=room.stayoverRequest;state=structuredClone(state);state.selectedDate='2026-08-15';state.time='10:00';state.reservations=[];state.manualAssignmentTargets=[];state.manualCleaningRequests={};state.cleaningTargets={};state.assignments={};state.cleaningSubmissions={};state.cleaningAttempts={qa:{id:'qa',room:'211',status:'upload',workDate:'2026-08-15',kind:'추가 청소'}};state.currentAttemptByRoom={'211':'qa'};room.occupancy='occupied';room.stayoverRequest=null;try{const result=[];for(const [job,status]of [['upload','upload'],['inspection','submitted'],['reclean','rejected'],['approved','approved']]){state.jobs['211']=job;state.cleaningAttempts.qa.status=status;result.push(demoRoomAxes('211'));}return result;}finally{state=saved;room.occupancy=occupancy;room.stayoverRequest=request;}},
  editor:room=>liveRoomEditorOptions({room,record:{blocks:[],issues:[]},category:'MAINTENANCE',description:''}).body,`}
@@ -47,6 +48,7 @@ await page.route('**/*',async route=>{
   if(path==='/v1/assignments')return route.fulfill(failWorkflow?{status:503,json:{error:{code:'QA_UNAVAILABLE'}}}:{json:{assignments:cards}});
   if(path==='/v1/assignments/commit-impact')return route.fulfill(failWorkflow?{status:503,json:{error:{code:'QA_UNAVAILABLE'}}}:{json:{impact:{serviceDate:day,committableDrafts:[],blockedDrafts:[],remainingUnassignedTargets:unassigned}}});
   if(path==='/v1/room-pin-sheet-sync/status')return route.fulfill({json:{sync:{version:1,pending:0,failed:0,operatorBlocked:false,lastSuccessAt:now}}});
+  if(path==='/v1/notifications/unread-count')return route.fulfill({json:{unreadCount:0}});
   if(path==='/v1/reservations')return route.fulfill({json:{reservations:[],nextCursor:null}});
   if(path==='/v1/assignment-change-requests')return route.fulfill({json:{requests:[],nextCursor:null}});
   if(path==='/v1/inspections')return route.fulfill({json:{submissions:[],nextCursor:null}});
@@ -152,6 +154,51 @@ try{
   await page.evaluate(()=>__axesQA.date('2026-10-29'));assert.equal(await page.evaluate(()=>__axesQA.summary('cleaning').count),3);assert.match(await page.locator('#main-content').innerText(),/과거 진행 단계 API 미제공/);
   await setup();delay=200;await page.evaluate(()=>{void __axesQA.refresh();});await page.evaluate(()=>__axesQA.date('2026-11-01'));await page.waitForTimeout(250);assert.equal((await page.evaluate(()=>__axesQA.state())).date,'2026-11-01');await page.evaluate(()=>{void __axesQA.refresh();__axesQA.logout();});await page.waitForTimeout(250);assert.notEqual((await page.evaluate(()=>__axesQA.state()))?.status,'ready');
   console.log('[ok] Real loader composition, unique rooms, partial API failures, future/past limits, date/session race guards');
+  // Enter quick booking from another service date. Use the real loader with synthetic records.
+  delay=0;
+  serverRooms=rooms.map(room=>({...room,occupied:false,arrival:{status:'NONE'},allocationReady:true,allocationBlocked:false,
+    pinSyncStatus:'verified',blockingReasonCodes:[],readinessReasonCodes:[],nextCheckInAt:null,displayCheckInAt:null,
+    reservationPhase:'none',detailConditionCodes:room.roomNumber==='350'?['ROOM_ISSUE_PRESENT']:[],cleaningRequired:['211','350','516','629'].includes(room.roomNumber)}));
+  cards=['211','350'].map(no=>target(no,'notified',{maidProfileId:'qa-maid',planningDate:date}));
+  cards.push(target('516','notified',{maidProfileId:'qa-maid',planningDate:'2026-11-01'}),target('629','cancelled'));
+  unassigned=[];
+  await page.evaluate(input=>__axesQA.setup(input),serverRooms);
+  await page.evaluate(()=>__axesQA.quick());
+  const quickRow=no=>page.locator(`[data-quick-row="${no}"]`);
+  for(const [no,tone] of [['117','ready'],['211','scheduled'],['350','attention'],['516','attention'],['629','attention']]){
+    const row=quickRow(no),header=row.getByRole('rowheader'),todayCell=row.locator(`[data-date="${date}"]`);
+    assert.equal(await header.getAttribute('data-quick-status'),tone);
+    assert.equal(await todayCell.getAttribute('data-quick-status'),tone);
+    assert.equal(await todayCell.getAttribute('data-bookable'),'true');
+    assert.equal(await row.locator('[data-date="2026-11-01"]').getAttribute('data-quick-status'),null);
+  }
+  const turnover={...serverRooms[0],occupied:true,displayCheckOutAt:date+'T11:00:00+09:00',
+    roomWorkflow:{complete:true,scheduledKinds:['checkout'],unscheduled:false}};
+  const toneFor=(room,reserved=false)=>page.evaluate(({room,date,reserved})=>__axesQA.allocation(room,date,reserved).tone,{room,date,reserved});
+  assert.equal(await toneFor(turnover),'scheduled');
+  assert.equal(await toneFor(turnover,true),'attention');
+  assert.equal(await toneFor({...turnover,displayCheckOutAt:'2026-11-02T11:00:00+09:00'}),'attention');
+  assert.equal(await toneFor({...turnover,roomWorkflow:{...turnover.roomWorkflow,scheduledKinds:['stayover']}}),'attention');
+  assert.equal(await toneFor({...serverRooms[0],roomWorkflow:{complete:true,scheduledKinds:['checkout'],unscheduled:true}}),'attention');
+  const headerTone=()=>quickRow('117').getByRole('rowheader').getAttribute('data-quick-status');
+  failWorkflow=true;await page.evaluate(()=>__axesQA.quick());assert.equal(await headerTone(),'unknown');
+  failWorkflow=false;await page.evaluate(()=>__axesQA.quick());
+  assert.match(await quickRow('350').getByRole('rowheader').innerText(),/특이사항/);
+  for(const width of [360,390,768,1440]){
+    await page.setViewportSize({width,height:900});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    const colors=await page.locator('.quick-room-info[data-quick-status]').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor));
+    assert.equal(new Set(colors).size,3);
+    if(width===390||width===1440)await page.locator('#quick-grid-scroller').evaluate(el=>{el.scrollLeft=el.querySelector('.quick-day-header.today').offsetLeft-el.querySelector('.quick-room-header').offsetWidth;});
+    if(width===390||width===1440)await page.locator('.quick-grid-shell').screenshot({path:`${output}/quick-room-status-${width}.png`});
+  }
+  await quickRow('211').getByRole('button',{name:/객실 상세 열기/}).focus();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.evaluate(()=>document.activeElement.dataset.id),'room-350');
+  await action('quick-reservation-enter-fullscreen').click();
+  await page.getByRole('dialog').waitFor();await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('dialog').count(),0);
+  console.log('[ok] Quick booking same-day colors, issue precedence, cancelled and deferred cleaning, responsive layout and keyboard');
   assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);console.log('[ok] console warnings/errors, page exceptions, unexpected requests: 0');
  }
 }catch(e){console.error({body:(await page.locator('#main-content').innerText()).slice(0,2200),errors,unexpected});await page.screenshot({path:'/tmp/rms-axes-failure.png'});throw e;}finally{await browser.close();}
