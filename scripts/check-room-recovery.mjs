@@ -159,8 +159,8 @@ try{
   assert(!(await page.locator('#recovery-earnings').isChecked()));assert(!(await calls()).some(c=>c.path.endsWith('/ready-correction')));
   await ack();await mode('conflict');await action('recovery-apply').click();await page.getByRole('alert').waitFor();
   assert.match(await dialog.innerText(),/다시 조회/);
-  await mode('ok');await action('recovery-refresh').click();await ack();await mode('lost');await action('recovery-apply').click();await page.getByRole('button',{name:'같은 요청 결과 확인',exact:true}).last().waitFor();
-  await mode('ok');await action('recovery-apply').click();await page.getByText('객실 복구를 완료했습니다.').waitFor();await page.locator('[data-recovery-room-selector]').waitFor();
+  await mode('ok');await action('recovery-refresh').click();await ack();await mode('lost');await action('recovery-apply').click();await page.getByRole('button',{name:'처리 결과 확인',exact:true}).last().waitFor();
+  await mode('ok');await action('recovery-apply').click();await page.getByText('객실 상태를 초기화했습니다.').waitFor();await page.locator('[data-recovery-room-selector]').waitFor();
   const all=await calls(),commits=all.filter(c=>c.path.endsWith('/ready-correction'));assert.equal(commits.length,3);
   assert.deepEqual(commits[1].body,commits[2].body);assert.equal(commits[1].idempotencyKey,commits[2].idempotencyKey);assert.notEqual(commits[0].idempotencyKey,commits[1].idempotencyKey);
   assert.match(commits[2].body.evaluatedAt,/\d{6}Z$/);assert.equal(Object.keys(commits[2].body).length,9);
@@ -188,7 +188,7 @@ async function verifyMultiRoomRecovery({page,dialog,setup,action,close,calls,ass
   const roomIdOf=c=>c.path.split('/')[3];
   const changePlan=(r,patch)=>page.evaluate(([id,patch])=>Object.assign(qa.scenario.plans[id],patch),[r.id,patch]);
   const configure=()=>setup(catalog,{plans});
-  const openList=async()=>{assert.equal((await action('recovery-list').textContent()).trim(),'객실 상태 복구');await action('recovery-list').focus();await page.keyboard.press('Enter');await selector.waitFor();};
+  const openList=async()=>{assert.equal((await action('recovery-list').textContent()).trim(),'객실 상태 초기화');await action('recovery-list').focus();await page.keyboard.press('Enter');await selector.waitFor();};
   const previewRooms=async(rooms)=>{
     await openList();
     for(const r of rooms)await pick(r).check();

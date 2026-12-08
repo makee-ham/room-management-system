@@ -68,12 +68,12 @@ async function connect(){
 try{
   await page.goto(origin+'/index.html');await page.evaluate(()=>window.__pushQA.installWorker());
   await signIn('maid',maid);
-  assert((await label()).includes('권한 허용 · 서버 등록 필요'),JSON.stringify({label:await label(),permission:await page.evaluate(()=>typeof Notification==='undefined'?'absent':Notification.permission)}));assert.equal(requests.length,0);
-  await page.evaluate(()=>{window.fixturePermission='denied';window.__pushQA.rerender();});assert((await label()).includes('차단됨'));assert.equal(requests.length,0);
+  assert((await label()).includes('권한 허용 · 이 기기 연결 필요'),JSON.stringify({label:await label(),permission:await page.evaluate(()=>typeof Notification==='undefined'?'absent':Notification.permission)}));assert.equal(requests.length,0);
+  await page.evaluate(()=>{window.fixturePermission='denied';window.__pushQA.rerender();});assert((await label()).includes('차단됨'));await panel.getByRole('button',{name:'알림 설정 방법'}).click();await page.getByRole('heading',{name:'브라우저에서 알림이 차단됐습니다'}).waitFor();await page.keyboard.press('Escape');assert.equal(requests.length,0);
   await page.evaluate(()=>{window.fixturePermission='granted';window.__pushQA.rerender();});
   mode='lost';await connect();await waitStatus('error');assert((await label()).includes('확인하지 못했습니다'));
   await page.locator('[data-action="confirm-uncertain-live-mutation"]').click();
-  await waitStatus('active');assert((await label()).includes('등록 확인 · 잠금 화면 수신 미확인'));
+  await waitStatus('active');assert((await label()).includes('이 기기 알림 연결됨 · 잠금 화면 수신 미확인'));
   const writes=requests.filter(x=>x.path==='/v1/push-subscriptions');assert.equal(writes.length,2);
   assert.equal(writes[0].key,writes[1].key);assert.deepEqual(writes[0].body,writes[1].body);
   assert.equal(requests.filter(x=>x.path.endsWith('/config')).length,1);
@@ -99,7 +99,7 @@ try{
   await signIn('maid',maid);await waitStatus('remembered');assert((await label()).includes('현재 기기 연결 확인 필요'));
   const count=requests.length;await page.evaluate(()=>window.__pushQA.rerender());assert.equal(requests.length,count);
   mode='retired';await connect();await waitStatus('error');
-  assert(!(await label()).includes('등록 확인 ·'));
+  assert(!(await label()).includes('이 기기 알림 연결됨'));
   await connect();await waitStatus('active');
   await panel.getByRole('button',{name:'푸시 해제'}).click();await waitStatus('idle');
   mode='denied';await connect();await waitStatus('error');
@@ -108,7 +108,7 @@ try{
   const finished=page.waitForResponse(r=>r.url()===api+'/v1/push-subscriptions');
   releaseDelayed();await finished;await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   assert.equal(await page.evaluate(()=>window.__pushQA.status()),'idle');
-  assert((await label()).includes('서버 등록 필요'));
+  assert((await label()).includes('이 기기 연결 필요'));
   await signIn('developer',admin);assert.equal(await panel.count(),0);
   assert.deepEqual(errors,[]);console.log('PASS: permission vs current registration, remembered receipt, unknown OS receipt, safe manual retry, CAS binding, invalid receipt, failed permission, session switch, synthetic test receipts, rate limit, stale registration, responsive settings.');
 }finally{await browser.close();}
