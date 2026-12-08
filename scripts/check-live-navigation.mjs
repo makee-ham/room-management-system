@@ -43,6 +43,7 @@ await page.route(`${api}/**`,async route=>{
   if(path==='/v1/payroll/remittance-markers')return json({weekStart:url.searchParams.get('weekStart'),markers:[{maidProfileId:id(2),weekStart:url.searchParams.get('weekStart'),marked:false,version:0,basisFingerprint:'a'.repeat(64),canSet:true,canClear:false,canReconfirm:false,needsReconfirmation:false}]});
   if(path==='/v1/payroll/work-details')return json({maidProfileId:id(2),weekStart:url.searchParams.get('weekStart'),kind:url.searchParams.get('kind'),summary:{},entries:[],nextCursor:null});
   if(path.endsWith('/supplemental-room-issues'))return json({source:{sourceSubmissionId:submission.id,sourceStatus:'approved',ownership:'original_performer'},reports:[]});
+  if(path==='/v1/notifications/unread-count')return json({unreadCount:0});
   if(path==='/v1/notifications')return json({notifications:[],nextCursor:null});
   if(path==='/v1/accounts')return json({accounts});
   if(path==='/v1/rooms'){const serviceDate=url.searchParams.get('serviceDate')||date;return json({rooms:[{...room,serviceDate,projectionMode:serviceDate===date?'LIVE':serviceDate<date?'PAST_END_OF_DAY':'FUTURE_START_OF_DAY',detailConditionCodes:['VACANT']}]});}
@@ -71,7 +72,7 @@ async function responsive(name){for(const width of [360,390,768,1440]){await pag
 try{
   await mkdir(resolve('WIREFRAME/QA/screenshots'),{recursive:true});
   await page.goto(`${origin}/index.html`);await page.evaluate(()=>window.__navQA.setup());
-  assert.deepEqual(await page.locator('[data-admin-home-section="cleaning-actions"] .accordion-toggle').evaluateAll(elements=>elements.map(el=>el.dataset.key)),['inspection','assignment']);
+  assert.deepEqual(await page.locator('[data-admin-home-section="cleaning-actions"] .accordion-toggle').evaluateAll(elements=>elements.map(el=>el.dataset.key)),['assignment']);
   await responsive('home');await page.screenshot({path:resolve('WIREFRAME/QA/screenshots/live-home-tomorrow-390.png'),fullPage:true});
   await page.setViewportSize({width:1440,height:1000});await page.screenshot({path:resolve('WIREFRAME/QA/screenshots/live-home-tomorrow-1440.png'),fullPage:true});await page.setViewportSize({width:390,height:900});
   await click('go-inspection');await stateIs('cleaning','inspection');assert.match(page.url(),/tab=inspection/);
