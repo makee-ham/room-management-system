@@ -145,6 +145,53 @@ async function setup(role,{expand=true}={}){currentRole=role;await page.goto(`${
 const passed=[];
 console.log('[qa] cleaning API browser regression');
 try{
+  if(process.env.RMS_QA_SCOPE==='checkout-report'){
+    const report=page.getByRole('button',{name:'고객 미퇴실 신고',exact:true});
+    const confirm=page.getByRole('dialog').getByRole('button',{name:'미퇴실 신고',exact:true});
+    const posts=()=>requests.filter(item=>item.method==='POST'&&item.path.endsWith('/checkout-not-completed'));
+    for(const kind of ['reclean','stayover','additional']){
+      resetMaid();assignments[0].cleaningKind=kind;
+      await setup('maid');
+      await page.getByRole('button',{name:'폭탄방 신고',exact:true}).waitFor();
+      assert.equal(await report.count(),0);
+      if(kind==='reclean'){
+        for(const width of [360,390,768,1440]){
+          await page.setViewportSize({width,height:900});
+          assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+          if(width===390)await page.locator('.maid-report-actions').screenshot({path:resolve('WIREFRAME/QA/screenshots/maid-reclean-report-actions-390.png')});
+        }
+      }
+    }
+    await page.setViewportSize({width:390,height:900});
+    for(const status of ['scheduled','in_progress']){
+      resetMaid();attempt.status=status;
+      await setup('maid');
+      await report.press('Enter');
+      await confirm.waitFor();
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(()=>document.activeElement?.dataset.action==='cleaning-report-review');
+      await report.click();
+      const before=posts().length;
+      await confirm.click();
+      await page.getByRole('dialog').waitFor({state:'hidden'});
+      await settled();
+      assert.equal(posts().length,before+1);
+      assert(posts().at(-1).key);
+      assert.deepEqual(posts().at(-1).payload,{expectedAssignmentId:ids.assignment,expectedAssignmentRevision:2,expectedExecutionVersion:3});
+      await page.getByText('고객 미퇴실 신고 완료',{exact:true}).first().waitFor();
+    }
+    resetMaid();await setup('maid');await report.click();await confirm.waitFor();
+    const before=posts().length;
+    attempt.executionVersion++;
+    await page.evaluate(()=>__cleaningQA.refresh());
+    await confirm.click();
+    await page.getByRole('dialog').waitFor({state:'hidden'});
+    await page.getByText('배정이나 청소 상태가 바뀌었습니다. 현재 업무를 확인한 뒤 다시 신고해 주세요.',{exact:true}).first().waitFor();
+    assert.equal(posts().length,before);
+    assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
+    console.log('PASS checkout report: eligible work, hidden for three other kinds, stale confirmation, four widths');
+    await browser.close();process.exit(0);
+  }
   if(process.env.RMS_QA_SCOPE==='pin-recovery'){
     const roomId=ids.room4,root=api+'/v1/rooms/'+roomId;
     let version=2,phase='sheet_pending',allowed=['confirm_sheet'],mode='wrong';
