@@ -2664,8 +2664,11 @@
         {id:'reservation-demo-cross-month-516',room:'516',checkInAt:'2026-08-31T16:00',checkOutAt:'2026-09-03T11:00',guestCount:2,source:'grid',status:'active'},
         {id:'reservation-demo-cross-month-623',room:'623',checkInAt:'2026-08-31T16:00',checkOutAt:'2026-09-01T11:00',guestCount:2,source:'grid',status:'active'}
       ]);
+      const kstDateFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'});
+      const kstDateTimeFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+      const kstRoomTimeFormatter=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
       function kstTodayIso(now=new Date()) {
-        const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now).filter(part=>part.type!=='literal').map(part=>[part.type,part.value]));
+        const parts=Object.fromEntries(kstDateFormatter.formatToParts(now).map(part=>[part.type,part.value]));
         return `${parts.year}-${parts.month}-${parts.day}`;
       }
 
@@ -3561,8 +3564,21 @@
       }
       const LIVE_OFFLINE_REASONS={LEASE_EXPIRED:'작업 허용시간 만료',LEASE_REVOKED:'작업 허용 취소',ASSIGNMENT_CHANGED:'담당 변경',CLOCK_CONFLICT:'기기 시각 불일치',KST_DATE_CONFLICT:'작업일 불일치'};
       async function openLiveQuarantines(){
-        if(!liveRoleAllowed('admin'))return;const generation=LIVE_RUNTIME.authGeneration,data=await livePageItems('/v1/offline-quarantines?limit=100');if(generation!==LIVE_RUNTIME.authGeneration)return;const accounts=state.remote.accounts.items;
-        showModal({title:'오프라인 완료 확인',large:true,body:`<p class="meta">최근 7일 · ${data.items.length}건</p><div class="rail-list">${data.items.map(item=>`<div class="rail-row"><div><strong>${esc(accounts.find(account=>account.id===item.actorProfileId)?.displayName||'담당 확인')}</strong><span>${esc(LIVE_OFFLINE_REASONS[item.reasonCode]||item.reasonCode)} · ${esc(liveKstDateTimeLabel(item.receivedAt))}</span></div>${button(item.resolution?'처리 내역':'확인','live-quarantine-open','outline',`data-id="${esc(item.quarantineId)}"`)}</div>`).join('')||'<p>확인할 기록이 없습니다.</p>'}</div>`});
+        if(!liveRoleAllowed('admin'))return;
+        const title='오프라인 완료 확인',generation=LIVE_RUNTIME.authGeneration;
+        const loading={title,large:true,closeLabel:'닫기',body:'<p role="status">오프라인 완료 기록을 불러오는 중입니다.</p>'};
+        if(!(document.querySelector('#modal-root [data-action="live-quarantines"]')&&replaceModal(loading)))showModal(loading);
+        const dialog=document.querySelector('#modal-root .modal');
+        const current=()=>generation===LIVE_RUNTIME.authGeneration&&dialog?.isConnected&&dialog===document.querySelector('#modal-root .modal');
+        let data;
+        try{data=await livePageItems('/v1/offline-quarantines?limit=100','items',current);}
+        catch(error){
+          if(current())replaceModal({title,large:true,closeLabel:'닫기',body:cleaningErrorMarkup(error),confirmLabel:'다시 조회',confirmAction:'live-quarantines'});
+          return;
+        }
+        if(!current())return;
+        const accounts=state.remote.accounts.items;
+        replaceModal({title,large:true,closeLabel:'닫기',body:`<p class="meta">최근 7일 · ${data.items.length}건</p><div class="rail-list">${data.items.map(item=>`<div class="rail-row"><div><strong>${esc(accounts.find(account=>account.id===item.actorProfileId)?.displayName||'담당 확인')}</strong><span>${esc(LIVE_OFFLINE_REASONS[item.reasonCode]||item.reasonCode)} · ${esc(liveKstDateTimeLabel(item.receivedAt))}</span></div>${button(item.resolution?'처리 내역':'확인','live-quarantine-open','outline',`data-id="${esc(item.quarantineId)}"`)}</div>`).join('')||'<p>확인할 기록이 없습니다.</p>'}</div>`});
       }
       async function openLiveQuarantine(id){
         if(!liveRoleAllowed('admin'))return;const generation=LIVE_RUNTIME.authGeneration,{data:item}=await apiRequest(`/v1/offline-quarantines/${encodeURIComponent(id)}`);if(generation!==LIVE_RUNTIME.authGeneration)return;
@@ -4245,8 +4261,12 @@
       }
       async function loadLiveViewData(view=currentView(),{force=false}={}){
         if(!liveMode()||state.remote.auth.status!=='authenticated')return [];
-        const generation=LIVE_RUNTIME.authGeneration,role=state.remote.auth.user?.role,tab=state.adminMaidTab,tasks=[],progress=()=>{if(generation===LIVE_RUNTIME.authGeneration&&view===currentView()&&tab===state.adminMaidTab)scheduleLiveReadRender();},add=task=>{if(task){tasks.push(task);void task.then(progress,progress);}};
-        if(['admin','maid'].includes(role))add(liveLoaderTask('notifications',state.remote.notificationBadge,loadLiveNotifications,{force,maxAge:15000}));
+        const generation=LIVE_RUNTIME.authGeneration,role=state.remote.auth.user?.role,tab=state.adminMaidTab,date=liveOperationalDate(),tasks=[];
+        const current=()=>generation===LIVE_RUNTIME.authGeneration&&view===currentView()&&tab===state.adminMaidTab&&date===liveOperationalDate();
+        const progress=()=>{if(current())scheduleLiveReadRender();},add=task=>{if(task){tasks.push(task);void task.then(progress,progress);}};
+        const notifications=['admin','maid'].includes(role)?liveLoaderTask('notifications',state.remote.notificationBadge,loadLiveNotifications,{force,maxAge:15000}):null;
+        // The notification loader updates its own badge and any open notification list.
+        if(notifications)void notifications.catch(()=>{});
         if(role==='developer'){
           add(liveLoaderTask('developer-status',state.remote.developer,loadLiveDeveloperStatus,{force}));
           if(view==='rooms')add(liveLoaderTask('room-catalog',state.remote.catalog,loadLiveCatalog,{force}));
@@ -4279,7 +4299,7 @@
           if(view==='more')add(liveLoaderTask('complaints',state.remote.complaints,loadLiveComplaints,{force}));
         }
         if(!tasks.length)return [];
-        const result=await Promise.allSettled(tasks);if(generation===LIVE_RUNTIME.authGeneration){if(role==='maid'&&view==='my')scheduleLiveReadRender();else if(!renderLiveSurface())render();}return result;
+        const result=await Promise.allSettled(tasks);if(current()){if(role==='maid'&&view==='my')scheduleLiveReadRender();else if(!renderLiveSurface())render();}return result;
       }
       async function loadLiveRoleData(){const generation=LIVE_RUNTIME.authGeneration,result=await loadLiveViewData(currentView());if(generation===LIVE_RUNTIME.authGeneration&&pendingPushNotice)await openPendingPushNotice();return result;}
       async function refreshAllLiveData(){
@@ -4289,7 +4309,7 @@
       }
       function establishLiveActor(actor,session,remember){
         const safe=safeLiveActor(actor);if(!safe)throw new ApiRequestError('actor invalid',{status:502,code:'INVALID_RESPONSE'});
-        const next={...session,user:safe,remember:!!remember};state.remote.auth={...state.remote.auth,status:'authenticated',user:safe,session:persistLiveSession(next,remember)||next,error:null,remember:!!remember,passwordMode:false};const pushProjection=readSafePushProjection(safe.profileId);state.remote.push={status:pushProjection?.status==='active'?'remembered':'idle',subscription:pushProjection,error:null,lastSuccessAt:null,busy:false};state.role=safe.role;state.liveView=requestedLiveView(safe.role)||defaultLiveView(safe.role);applyLiveLocationRoute();syncLiveViewUrl();syncAuthState(state);scheduleLiveRefresh();return safe;
+        const next={...session,user:safe,remember:!!remember};state.remote.auth={...state.remote.auth,status:'authenticated',user:safe,session:persistLiveSession(next,remember)||next,error:null,remember:!!remember,passwordMode:false,lastSuccessAt:new Date().toISOString()};const pushProjection=readSafePushProjection(safe.profileId);state.remote.push={status:pushProjection?.status==='active'?'remembered':'idle',subscription:pushProjection,error:null,lastSuccessAt:null,busy:false};state.role=safe.role;state.liveView=requestedLiveView(safe.role)||defaultLiveView(safe.role);applyLiveLocationRoute();syncLiveViewUrl();syncAuthState(state);scheduleLiveRefresh();return safe;
       }
       function clearLiveAuthSurface(){
         stopAssignmentUpdates();
@@ -4400,7 +4420,7 @@
             LIVE_RUNTIME.authGeneration++;clearLiveAuthSurface();state.remote=initialRemoteState();
             establishLiveActor(actor,session,remember);render();if(!actor.mustChangePassword)await loadLiveRoleData();return;
           }
-          state.remote.auth.user=actor;state.remote.auth.session={...state.remote.auth.session,user:actor};persistLiveSession(state.remote.auth.session,state.remote.auth.remember);syncAuthState(state);if(!sameLiveActorIdentity(previousActor,actor)||previousActor?.mustChangePassword!==actor.mustChangePassword||previousActor?.displayName!==actor.displayName)render();scheduleLiveRefresh();}
+          state.remote.auth.user=actor;state.remote.auth.lastSuccessAt=new Date().toISOString();state.remote.auth.session={...state.remote.auth.session,user:actor};persistLiveSession(state.remote.auth.session,state.remote.auth.remember);syncAuthState(state);if(!sameLiveActorIdentity(previousActor,actor)||previousActor?.mustChangePassword!==actor.mustChangePassword||previousActor?.displayName!==actor.displayName)render();scheduleLiveRefresh();}
         catch(error){if(generation!==LIVE_RUNTIME.authGeneration)return;if(enterLimitedSession(error))return;if([400,401,403].includes(error?.status)||['SESSION_REVOKED','INVALID_ACCESS_TOKEN','ACCOUNT_INACTIVE'].includes(error?.code)){endLiveSession({error});render();}else{state.remote.auth.error=error;scheduleLiveRefresh();}}
       }
       async function logoutLiveSession(){
@@ -5076,13 +5096,21 @@
       }
       async function fetchLiveRoomProjection(date){
         const today=liveKstIsoDate(),planning=[today,addIsoDays(today,1)].includes(date);
-        const [projection,assignments,impact]=await Promise.allSettled([apiRequest('/v1/rooms?'+new URLSearchParams({serviceDate:date})),date>=today?apiRequest('/v1/assignments?'+new URLSearchParams({serviceDate:date})):Promise.resolve(null),planning?apiRequest('/v1/assignments/commit-impact?'+new URLSearchParams({serviceDate:date})):Promise.resolve(null)]);
+        const [projection,assignments,impact]=await Promise.allSettled([apiRequest('/v1/rooms?'+new URLSearchParams({serviceDate:date})),date>=today?readAssignmentList(date):Promise.resolve(null),planning?apiRequest('/v1/assignments/commit-impact?'+new URLSearchParams({serviceDate:date})):Promise.resolve(null)]);
         if(projection.status==='rejected')throw projection.reason;
         const data=projection.value.data;
         if(!Array.isArray(data?.rooms)||data.rooms.some(room=>!room||room.serviceDate!==date||!Array.isArray(room.detailConditionCodes)))throw new ApiRequestError('room projection invalid',{status:502,code:'INVALID_RESPONSE'});
         const cards=assignments.status==='fulfilled'&&Array.isArray(assignments.value?.data?.assignments)?assignments.value.data.assignments:null,plan=impact.status==='fulfilled'?impact.value?.data?.impact:null,planValid=plan?.serviceDate===date&&['committableDrafts','blockedDrafts','remainingUnassignedTargets'].every(key=>Array.isArray(plan[key]));
         const records=[...(cards||[]),...(planValid?plan.remainingUnassignedTargets:[]),...(planValid?plan.blockedDrafts.map(row=>({...row,status:'draft_assigned'})):[]),...(planValid?plan.committableDrafts.map(row=>({...row,status:'draft_assigned'})):[])];
-        return [...new Map(data.rooms.map(room=>[room.id,room])).values()].map(room=>({...room,roomWorkflow:roomWorkflowFromRecords(room,records,{complete:date<today||!!cards&&!!planValid&&records.every(row=>row&&typeof row.roomId==='string'&&typeof row.cleaningTargetId==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(row.effectiveServiceDate||row.serviceDate||'')),notice:date<today?'과거 진행 단계 API 미제공':!planning?'미배정 청소 대상 API 미제공':!cards||!planValid?'청소 상세 조회 실패':''})}));
+        const recordsByRoom=new Map();
+        for(const row of records){
+          if(!row||typeof row.roomId!=='string')continue;
+          if(!recordsByRoom.has(row.roomId))recordsByRoom.set(row.roomId,[]);
+          recordsByRoom.get(row.roomId).push(row);
+        }
+        const complete=date<today||!!cards&&!!planValid&&records.every(row=>row&&typeof row.roomId==='string'&&typeof row.cleaningTargetId==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(row.effectiveServiceDate||row.serviceDate||''));
+        const notice=date<today?'과거 진행 단계 API 미제공':!planning?'미배정 청소 대상 API 미제공':!complete?'청소 상세 조회 실패':'';
+        return [...new Map(data.rooms.map(room=>[room.id,room])).values()].map(room=>({...room,roomWorkflow:roomWorkflowFromRecords(room,recordsByRoom.get(room.id)||[],{complete,notice})}));
       }
       async function loadLiveRoomProjection({quiet=false}={}){
         if(!liveRoleAllowed('admin'))return;
@@ -5129,7 +5157,7 @@
       function liveRoomById(roomId){return (state.remote.rooms.items||[]).find(room=>room.id===roomId)||null;}
       function liveReservationStatusLabel(status){return status==='active'?'활성':status==='checked_out'?'체크아웃 완료':status==='cancelled'?'취소':'상태 확인';}
       function liveReservationStatusTone(status){return status==='active'?'blue':status==='checked_out'?'green':status==='cancelled'?'neutral':'amber';}
-      function liveKstDateTimeLabel(value){if(!value)return '미입력';try{return new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(value));}catch{return '시각 확인 필요';}}
+      function liveKstDateTimeLabel(value){if(!value)return '미입력';try{return kstRoomTimeFormatter.format(new Date(value));}catch{return '시각 확인 필요';}}
       function liveReservationsForRoom(roomId,{activeOnly=false}={}){return (state.remote.reservations.items||[]).filter(item=>item.roomId===roomId&&(!activeOnly||item.status==='active')).sort((left,right)=>String(left.checkInAt).localeCompare(String(right.checkInAt)));}
       function roomGuestSummary(reservation,baseOccupancy){
         const guests=Number.isInteger(reservation?.guestCount)&&reservation.guestCount>0?reservation.guestCount:null,base=Number.isInteger(baseOccupancy)&&baseOccupancy>0?baseOccupancy:null,extra=guests!==null&&base!==null?Math.max(0,guests-base):null;
@@ -5192,6 +5220,8 @@
       function renderLiveRooms(){
         const recoveryListButton=button('객실 상태 복구','recovery-list','ghost');
         const slice=state.remote.rooms,stateMarkup=renderLiveRemoteState(slice,{label:'객실 현황',retryAction:'refresh-live-rooms'});if(stateMarkup)return `<div class="room-concept-layout">${renderLiveDateTools()}<div class="room-recovery-tools">${recoveryListButton}</div>${stateMarkup}</div>`;
+        const projection=state.remote.roomProjection,projectionReady=projection?.date===liveOperationalDate()&&projection.status==='ready';
+        if(liveOperationalDate()!==liveKstIsoDate()&&!projectionReady)return `<div class="room-concept-layout">${renderLiveDateTools()}${liveDateContextMarkup()}</div>`;
         const items=liveRoomsForDate(),catalogOrder=new Map(ROOM_CATALOG.map(([roomNo],index)=>[roomNo,index])),typeOrder=new Map(LIVE_ROOM_TYPE_ORDER.map((type,index)=>[type,index])),orderedItems=[...items].sort((left,right)=>{const leftCatalog=catalogOrder.get(String(left.roomNumber)),rightCatalog=catalogOrder.get(String(right.roomNumber));if(leftCatalog!==undefined&&rightCatalog!==undefined)return leftCatalog-rightCatalog;const typeDifference=(typeOrder.get(left.roomTypeCode)??99)-(typeOrder.get(right.roomTypeCode)??99);return typeDifference||Number(left.roomNumber)-Number(right.roomNumber);}),query=String(slice.query||'').trim().toLowerCase(),typeFilter=slice.typeFilter||'all',filtered=orderedItems.filter(room=>liveRoomMatchesFilter(room,slice.filter)&&(typeFilter==='all'||room.roomTypeCode===typeFilter)&&(!query||String(room.roomNumber).toLowerCase().includes(query)||String(room.roomTypeName).toLowerCase().includes(query)));
         const typeTabs=LIVE_ROOM_TYPE_ORDER.map(id=>({id,name:LIVE_ROOM_TYPE_LABELS[id],count:items.filter(room=>room.roomTypeCode===id).length}));
         const liveCatalogSummary=`<section class="catalog-summary" aria-label="현재 객실 상태 요약"><div class="catalog-summary-copy"><div class="catalog-summary-heading"><strong>총 ${items.length}개 객실</strong>${arrivalDueShortcut()}${checkoutDueShortcut()}</div><span>${roomOccupancyCopy()}</span><span>${roomWorkCopy()}</span></div>${[{id:'all',name:'전체 객실',count:items.length},...typeTabs].map(item=>`<button class="catalog-summary-stat" type="button" data-action="filter-room-type" data-type="${esc(item.id)}" aria-pressed="${typeFilter===item.id}" aria-label="${esc(item.name)} ${item.count}개 보기"><strong>${item.count}</strong><span>${esc(item.name)}</span></button>`).join('')}</section>`;
@@ -5253,8 +5283,7 @@
         return `<div class="quick-booking-page"><section class="card quick-booking-hero"><div class="quick-booking-hero-copy"><span class="quick-booking-kicker">빠른 예약 등록</span><div class="help-title"><h2>간편 예약</h2>${infoTip('live-quick-booking','간편 예약','빈 날짜를 클릭하거나 같은 객실 행에서 가로로 드래그하세요. 선택한 [체크인, 체크아웃) 기간은 서버의 예약 가능성 확인을 거쳐 저장됩니다.')}</div></div></section><section class="card quick-booking-toolbar" aria-label="간편 예약 필터"><div class="quick-month-tools"><button class="icon-btn" type="button" data-action="quick-month-shift" data-offset="-7" aria-label="이전 7일">${icon('chevronLeft')}</button><div class="quick-month-label" aria-label="표시 기간 ${esc(windowLabel)}">${icon('calendar','icon-sm')}<span>${esc(windowLabel)}</span><small>${state.quickReservationFollowsToday===false?'이동한 29일':'오늘 기준 29일'}</small></div><button class="icon-btn" type="button" data-action="quick-month-shift" data-offset="7" aria-label="다음 7일">${icon('chevronRight')}</button><button class="btn btn-outline" type="button" data-action="quick-month-today">오늘</button></div><label class="quick-toolbar-field">객실번호 검색<input class="input-control" type="search" inputmode="numeric" data-control="quick-reservation-search" value="${esc(state.quickReservationSearch)}" placeholder="예: 516" autocomplete="off"></label><label class="quick-toolbar-field">객실 유형<select class="select-control" data-control="quick-reservation-type"><option value="all">유형 전체</option>${LIVE_ROOM_TYPE_ORDER.map(id=>`<option value="${id}" ${state.quickReservationType===id?'selected':''}>${esc(LIVE_ROOM_TYPE_LABELS[id])}</option>`).join('')}</select></label></section><section class="card quick-booking-summary" aria-label="${esc(windowLabel)} 29일 예약 요약"><div><span>예약 건수</span><strong>${windowReservations.length}건</strong></div><div><span>예약 객실</span><strong>${bookedRooms.size}개</strong></div><div><span>숙박 칸</span><strong>${bookedNights}박</strong></div></section>${operationState}<div class="quick-booking-guide"><div class="quick-booking-legend" aria-label="예약 상태 범례"><span class="quick-legend-item"><i class="quick-legend-swatch single">1박</i>별도 1박</span><span class="quick-legend-item"><i class="quick-legend-swatch multi">연박</i>하나의 연박</span><span class="quick-legend-item"><i class="quick-legend-swatch locked">${icon('lock','icon-sm')}</i>지난 날짜</span><span class="quick-legend-item"><i class="quick-legend-swatch preview"></i>선택 중</span></div></div><section class="card quick-grid-shell ${fullscreen?'is-fullscreen':''}" ${fullscreen?'role="dialog" aria-modal="true" aria-labelledby="quick-fullscreen-title"':''}><div class="quick-grid-status"><strong id="${fullscreen?'quick-fullscreen-title':'quick-grid-title'}">${esc(windowLabel)}</strong><span>29일 · 표시 ${rooms.length}개 객실</span><span class="quick-status-spacer"></span><button class="btn btn-outline quick-fullscreen-toggle" type="button" data-action="${fullscreenAction}" aria-label="${fullscreenLabel}">${icon(fullscreen?'collapse':'expand','icon-sm')}<span>${fullscreen?'닫기':'전체화면'}</span></button></div>${mobileHeader}<div id="quick-grid-scroller" class="quick-grid-scroller" tabindex="0" aria-label="객실 예약표 스크롤 영역">${grid}</div></section></div>`;
       }
       function liveKstIsoDate(){
-        const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(part=>[part.type,part.value]));
-        return `${parts.year}-${parts.month}-${parts.day}`;
+        return kstTodayIso();
       }
       function renderLiveMaidAvailability(maids,slice=state.remote.availability,bodyOnly=false){
         const unavailable=renderLiveRemoteState(slice,{label:'근무표',retryAction:slice===state.remote.availability?'refresh-live-availability':'cleaning-refresh'});if(unavailable)return unavailable;
@@ -5466,6 +5495,10 @@
         if(push.status==='remembered')return '이전 등록 기록 있음 · 현재 기기 연결 확인 필요';
         return '기기 알림 권한 허용 · 서버 등록 필요';
       }
+      function liveConnectionCheckedAt(){
+        const {auth,rooms,roomProjection,accounts,complaints,payroll,developer}=state.remote;
+        return [auth,rooms,roomProjection,accounts,complaints,payroll,developer].reduce((latest,slice)=>slice?.lastSuccessAt&&(!latest||slice.lastSuccessAt>latest)?slice.lastSuccessAt:latest,null);
+      }
       function renderLiveMore(){
         const actor=state.remote.auth.user,sessionLabel=state.remote.auth.remember?'이 기기에서 로그인 유지':'현재 탭 세션만 유지',pushActive=state.remote.push.status==='active'&&typeof Notification!=='undefined'&&Notification.permission==='granted',maidNotice=actor?.role==='maid'&&!cleaningWorkflowEnabled()?'<div class="live-role-note"><strong>청소 업무 연결이 비활성 상태입니다.</strong><br>관리자에게 운영 설정 확인을 요청하세요.</div>':'';
         if(actor?.role==='maid'&&state.remote.complaints.showList)return `${detailHeader('컴플레인·벌점','최근 31일 동안 내게 등록된 기록')}${renderLiveComplaints()}`;
@@ -5476,7 +5509,7 @@
         const testAction=pushActive&&actor?.role==='maid'?button(push.testReplay?'같은 테스트 결과 확인':'이 기기로 테스트 알림 보내기','live-push-test','outline',push.busy||push.testAfter>Date.now()?'disabled':''):'';
         const testResult=push.testMessage?'<p role="status">'+esc(push.testMessage)+'</p>':'';
         const pushCard=['admin','maid'].includes(actor?.role)?settingCard('bell','브라우저 알림',browserNotificationLabel(),pushAction+testAction+testResult):'';
-        return `<div class="view-stack">${maidNotice}<div class="settings-grid">${actor?.role==='admin'?`${cleaningActor('admin')?settingCard('briefcase','퇴실 청소 기준','',button('타입별 기준 보기','cleaning-template-edit','outline')):''}${settingCard('wallet','청소 가격표','',button('가격표 수정','rates','outline'))}${settingCard('alert','오프라인 완료 확인','',button('기록 보기','live-quarantines','outline'))}` :''}${settingCard('user','계정·로그인',`${esc(actor?.displayName||'계정')} · ${esc(LIVE_ROLE_LABELS[actor?.role]||'역할 확인')} · ${sessionLabel}`,`${button('상태 보기','account-status','outline')}${button('비밀번호 변경','open-password-change','soft')}`)}${settingCard('download','앱 설치',LIVE_RUNTIME.updateWaiting?'새 앱 버전 적용 대기':pwaInstallLabel(),installAction)}${pushCard}${['admin','maid'].includes(actor?.role)?settingCard('bell','앱 알림음','소리가 들리지 않으면 소리 테스트를 눌러 주세요. 잠금 화면 소리는 기기 알림 설정을 따릅니다.',soundSettingsActions()):''}${settingCard('alert','컴플레인·벌점','',button('기록 보기','go-complaints','outline'))}${settingCard('sync','운영 연결',`마지막 확인 ${esc(liveTimeLabel(state.remote.accounts.lastSuccessAt||state.remote.rooms.lastSuccessAt||state.remote.payroll.lastSuccessAt))}`,button('다시 연결','refresh-live-all','outline'))}</div></div>`;
+        return `<div class="view-stack">${maidNotice}<div class="settings-grid">${actor?.role==='admin'?`${cleaningActor('admin')?settingCard('briefcase','퇴실 청소 기준','',button('타입별 기준 보기','cleaning-template-edit','outline')):''}${settingCard('wallet','청소 가격표','',button('가격표 수정','rates','outline'))}${settingCard('alert','오프라인 완료 확인','',button('기록 보기','live-quarantines','outline'))}` :''}${settingCard('user','계정·로그인',`${esc(actor?.displayName||'계정')} · ${esc(LIVE_ROLE_LABELS[actor?.role]||'역할 확인')} · ${sessionLabel}`,`${button('상태 보기','account-status','outline')}${button('비밀번호 변경','open-password-change','soft')}`)}${settingCard('download','앱 설치',LIVE_RUNTIME.updateWaiting?'새 앱 버전 적용 대기':pwaInstallLabel(),installAction)}${pushCard}${['admin','maid'].includes(actor?.role)?settingCard('bell','앱 알림음','소리가 들리지 않으면 소리 테스트를 눌러 주세요. 잠금 화면 소리는 기기 알림 설정을 따릅니다.',soundSettingsActions()):''}${settingCard('alert','컴플레인·벌점','',button('기록 보기','go-complaints','outline'))}${settingCard('sync','운영 연결',`마지막 확인 ${esc(liveTimeLabel(liveConnectionCheckedAt()))}`,button('다시 연결','refresh-live-all','outline'))}</div></div>`;
       }
 
 
@@ -6915,7 +6948,7 @@
 
       function renderTopbar() {
         if(liveMode()){
-          const lastChecked=state.role==='maid'?'로그인 상태 확인됨':`마지막 동기화 ${liveTimeLabel(state.remote.rooms.lastSuccessAt||state.remote.accounts.lastSuccessAt)}`,badge=liveBadgeDisplay(),countMarkup=badge.text?`<span class="count-dot">${badge.text}</span>`:'',notificationButton=state.role==='developer'?`<button class="icon-btn" type="button" data-action="nav" data-view="more" aria-label="앱 설정 열기">${icon('bell')}</button>`:`<button class="icon-btn" type="button" data-action="alerts" aria-label="운영 알림함 열기 · ${badge.label}">${icon('bell')}${countMarkup}</button>`;
+          const lastChecked=state.role==='maid'?'로그인 상태 확인됨':`마지막 동기화 ${liveTimeLabel(liveConnectionCheckedAt())}`,badge=liveBadgeDisplay(),countMarkup=badge.text?`<span class="count-dot">${badge.text}</span>`:'',notificationButton=state.role==='developer'?`<button class="icon-btn" type="button" data-action="nav" data-view="more" aria-label="앱 설정 열기">${icon('bell')}</button>`:`<button class="icon-btn" type="button" data-action="alerts" aria-label="운영 알림함 열기 · ${badge.label}">${icon('bell')}${countMarkup}</button>`;
           return `<header class="topbar"><div class="topbar-title"><h1>${esc(titleForView())}</h1><p>운영 연결 · ${esc(lastChecked)}</p></div><div class="topbar-actions">${notificationButton}<button class="btn btn-outline" type="button" data-action="logout" aria-label="로그아웃">${icon('logout','icon-sm')}<span>로그아웃</span></button></div></header>`;
         }
         const alertCount=notificationUnreadCount(notificationAudienceKey()),countMarkup=alertCount?`<span class="count-dot">${alertCount}</span>`:'';
@@ -9904,7 +9937,7 @@
         editor.confirmed=event.target.checked;const save=document.querySelector('[data-action="live-rates-save"]');if(save)save.disabled=!editor.confirmed;
       });
 
-      function liveIsoToInput(value){if(!value)return '';try{const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(value)).map(part=>[part.type,part.value]));return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;}catch{return '';}}
+      function liveIsoToInput(value){if(!value)return '';try{const parts=Object.fromEntries(kstDateTimeFormatter.formatToParts(new Date(value)).map(part=>[part.type,part.value]));return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;}catch{return '';}}
       function liveKstInputToIso(value){return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)?`${value}:00+09:00`:'';}
       function liveReservationById(id){return state.remote.reservations.items.find(item=>item.id===id)||state.remote.reservations.calendarItems.find(item=>item.id===id)||null;}
       async function loadLiveReservationDetail(id,{force=false}={}){
@@ -14586,7 +14619,7 @@
         if(a==='go-workforce'){if(liveMode()){state.liveView='maids';state.adminMaidTab='workforce';syncLiveViewUrl('maids');render();return;}pushPageTransition(()=>{state.detail=null;state.adminView='maids';state.adminMaidTab='workforce';});return;}
         if(a==='go-work-history'){if(liveMode()){state.liveView='maids';state.adminMaidTab='history';syncLiveViewUrl('maids');render();void loadLiveWorkHistory();return;}pushPageTransition(()=>{state.detail=null;state.adminView='maids';state.adminMaidTab='history';});return;}
         if(a==='go-payroll'){if(liveMode()){state.remote.payroll.detail=null;state.liveView=state.role==='admin'?'maids':'pay';if(state.role==='admin')state.adminMaidTab='pay';syncLiveViewUrl(state.liveView);render();void loadLivePayroll({weekStart:/^\d{4}-\d{2}-\d{2}$/.test(el.dataset.week||'')?el.dataset.week:state.remote.payroll.weekStart||liveClosedPayrollWeekStart()});return;}const week=/^\d{4}-\d{2}-\d{2}$/.test(el.dataset.week||'')&&adminPayWeeks().some(item=>item.start===el.dataset.week)?el.dataset.week:null;pushPageTransition(()=>{state.detail=null;state.adminView='maids';state.adminMaidTab='pay';if(week)state.adminPayWeek=week;});return;}
-        if(a==='go-complaints'){if(liveMode()){state.remote.complaints.detail=null;if(state.role==='admin'){state.liveView='maids';state.adminMaidTab='complaints';}else{state.liveView='more';state.remote.complaints.showList=true;}syncLiveViewUrl(state.liveView);render();if(state.remote.complaints.status!=='ready')void loadLiveComplaints();return;}pushPageTransition(()=>{state.detail=null;state.adminView='maids';state.adminMaidTab='complaints';});return;}
+        if(a==='go-complaints'){if(liveMode()){state.remote.complaints.detail=null;if(state.role==='admin'){state.liveView='maids';state.adminMaidTab='complaints';}else{state.liveView='more';state.remote.complaints.showList=true;}syncLiveViewUrl(state.liveView);render();void loadLiveViewData(currentView());return;}pushPageTransition(()=>{state.detail=null;state.adminView='maids';state.adminMaidTab='complaints';});return;}
         if(a==='go-cleaning-drafts'||a==='go-cleaning-assignment'){const day=el.dataset.day==='today'?'today':'tomorrow';if(liveMode()){navigateLiveCleaning(`assignment-${day}`);return;}pushPageTransition(()=>{state.detail=null;state.adminView='cleaning';state.cleaningTab=`assignment-${day}`;syncAssignmentDateForCleaningTab(state);});return;}
         if(a==='go-inspection'){if(liveMode()){navigateLiveCleaning('inspection');return;}pushPageTransition(()=>{state.detail=null;state.adminView='cleaning';state.cleaningTab='inspection';});return;}
         if(a==='go-open'){pushPageTransition(()=>{state.detail=null;state.maidView='schedule';});toast('메이드는 객실을 선택할 수 없습니다. 다음 주 가능일을 제출해 주세요.');return;}

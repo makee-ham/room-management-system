@@ -1,6 +1,6 @@
 "use strict";
 
-const SW_VERSION = "2026-12-07-666";
+const SW_VERSION = "2026-12-08-1";
 const CACHE_PREFIX = "castle-the-art-shell-";
 const CACHE_NAME = `${CACHE_PREFIX}${SW_VERSION}`;
 const APP_DOCUMENT_URL = new URL("./index.html", self.location.href);

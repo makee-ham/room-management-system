@@ -19,9 +19,10 @@ const accounts=[{id:ids.maid1,displayName:'메이드 A',role:'maid',status:'acti
 const source=await readFile(resolve('WIREFRAME/index.html'),'utf8');
 const html=source
   .replace('      function render() {','      function render() { window.__PERF_FULL_RENDER_COUNT=(window.__PERF_FULL_RENDER_COUNT||0)+1;')
-  .replace('\n      void bootApplication();',`window.__performanceQA={setup:view=>{localStorage.clear();sessionStorage.clear();LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';LIVE_RUNTIME.authGeneration+=1;LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_abcdefghijklmnopqrstuvwxyz1234',sessionPersistence:'session',deploymentChannel:'preview',featureFlags:{optionalCleaningWorkflow:true}});state.remote=initialRemoteState();state.remote.auth={...state.remote.auth,status:'authenticated',user:{profileId:'${ids.admin}',displayName:'성능 QA 관리자',role:'admin',mustChangePassword:false},session:{accessToken:'qa-access-token',refreshToken:'qa-refresh-token',expiresAt:Date.now()+3600000}};liveRoomDetail=null;state.detail=null;state.role='admin';state.liveView=view;if(view==='quickReservation'){state.quickReservationAnchorDate='2026-09-24';state.quickReservationFollowsToday=true;}syncAuthState(state);render();},load:(view,options={})=>{state.liveView=view;return loadLiveViewData(view,options);},openCreate:(roomId,schedule)=>openLiveReservationCreate(roomId,document.activeElement,schedule),reset:()=>{window.__PERF_FULL_RENDER_COUNT=0;},get:()=>({fullRenders:window.__PERF_FULL_RENDER_COUNT||0,view:state.liveView,rooms:state.remote.rooms.status,reservations:state.remote.reservations.status,roomTypes:state.remote.roomTypes.status,accounts:state.remote.accounts.status,availability:state.remote.availability.status,workHistory:state.remote.workHistory.status,detailVersion:liveRoomDetail?.stateVersion||null,calendarRangeKey:state.remote.reservations.calendarRangeKey,calendarCacheSize:state.remote.reservations.calendarCache.size})};`);
+  .replace('\n      void bootApplication();',`window.__performanceQA={setup:view=>{localStorage.clear();sessionStorage.clear();LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';LIVE_RUNTIME.authGeneration+=1;LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_abcdefghijklmnopqrstuvwxyz1234',sessionPersistence:'session',deploymentChannel:'preview',featureFlags:{optionalCleaningWorkflow:true}});state.remote=initialRemoteState();state.remote.auth={...state.remote.auth,status:'authenticated',user:{profileId:'${ids.admin}',displayName:'성능 QA 관리자',role:'admin',mustChangePassword:false},session:{accessToken:'qa-access-token',refreshToken:'qa-refresh-token',expiresAt:Date.now()+3600000}};liveRoomDetail=null;state.detail=null;state.role='admin';state.liveView=view;if(view==='quickReservation'){state.quickReservationAnchorDate='2026-09-24';state.quickReservationFollowsToday=true;}syncAuthState(state);render();},load:(view,options={})=>{state.liveView=view;return loadLiveViewData(view,options);},selectDate:date=>selectLiveOperationalDate(date),openCreate:(roomId,schedule)=>openLiveReservationCreate(roomId,document.activeElement,schedule),reset:()=>{window.__PERF_FULL_RENDER_COUNT=0;},get:()=>({fullRenders:window.__PERF_FULL_RENDER_COUNT||0,view:state.liveView,rooms:state.remote.rooms.status,reservations:state.remote.reservations.status,roomTypes:state.remote.roomTypes.status,accounts:state.remote.accounts.status,availability:state.remote.availability.status,workHistory:state.remote.workHistory.status,detailVersion:liveRoomDetail?.stateVersion||null,calendarRangeKey:state.remote.reservations.calendarRangeKey,calendarCacheSize:state.remote.reservations.calendarCache.size})};`);
 
 const requests=[];
+let holdNotificationBadge=null,holdDatedRooms=null,quarantineFails=true;
 const reservationRows=[reservation];
 const sleep=ms=>new Promise(resolveDelay=>setTimeout(resolveDelay,ms));
 const json=(route,value,status=200)=>route.fulfill({status,contentType:'application/json',headers:{'x-request-id':'qa-performance'},body:JSON.stringify(value)});
@@ -38,8 +39,12 @@ await page.route(`${api}/**`,async route=>{
 
   const request=route.request(),url=new URL(request.url()),path=url.pathname.replace('/functions/v1/api',''),method=request.method(),payload=request.postDataJSON?.()||null;requests.push({method,path,url:request.url(),payload});
   await sleep(method==='POST'&&path==='/v1/reservations'?420:path.startsWith('/v1/reservations/')||path==='/v1/reservations/bookability/preview'||path.startsWith('/v1/rooms/')?180:90);
+  if(method==='GET'&&path==='/v1/notifications/unread-count'){
+    if(holdNotificationBadge)await holdNotificationBadge;
+    return json(route,{unreadCount:0});
+  }
   if(method==='GET'&&path==='/v1/notifications')return json(route,{notifications:[],nextCursor:null});
-  if(method==='GET'&&path==='/v1/rooms'){const serviceDate=url.searchParams.get('serviceDate');return json(route,{rooms:[serviceDate?{...room,serviceDate,projectionMode:'LIVE',detailConditionCodes:['VACANT']}:room]});}
+  if(method==='GET'&&path==='/v1/rooms'){const serviceDate=url.searchParams.get('serviceDate');if(serviceDate&&holdDatedRooms)await holdDatedRooms;return json(route,{rooms:[serviceDate?{...room,serviceDate,projectionMode:'LIVE',detailConditionCodes:['VACANT']}:room]});}
   if(method==='GET'&&path===`/v1/rooms/${ids.room}`)return json(route,{room:{...room,stateVersion:2}});
   if(method==='GET'&&path==='/v1/room-types')return json(route,{items:roomTypes});
   if(method==='GET'&&path==='/v1/reservations'){const roomId=url.searchParams.get('roomId');return json(route,{reservations:reservationRows.filter(item=>!roomId||item.roomId===roomId),nextCursor:null,serverTime:now});}
@@ -54,6 +59,10 @@ await page.route(`${api}/**`,async route=>{
   if(method==='GET'&&path==='/v1/availability')return json(route,{availability:[]});
   if(method==='GET'&&path==='/v1/availability/change-requests')return json(route,{changeRequests:[]});
   if(method==='GET'&&path==='/v1/work-history')return json(route,{items:[],nextCursor:null,weekStart:'2026-09-21',weekEnd:'2026-09-27',summary:null});
+  if(method==='GET'&&path==='/v1/offline-quarantines'){
+    return quarantineFails?json(route,{error:{code:'INTERNAL_ERROR',message:'fixture failure'}},500):json(route,{items:[],nextCursor:null});
+  }
+  if(method==='GET'&&path==='/v1/complaints/sources')return json(route,{items:[],nextAfterDecisionId:null});
   if(method==='GET'&&path==='/v1/complaints')return json(route,{complaints:[],nextCursor:null});
   return json(route,{error:{code:'QA_ROUTE_MISSING',message:`Missing ${method} ${path}`},requestId:'qa-missing'},404);
 });
@@ -91,6 +100,53 @@ try{
 
   requests.length=0;await page.evaluate(()=>{window.__performanceQA.reset();return Promise.all([window.__performanceQA.load('maids',{force:true}),window.__performanceQA.load('maids',{force:true}),window.__performanceQA.load('maids',{force:true})]);});
   const urls=requests.map(item=>item.url);assert.equal(new Set(urls).size,urls.length,'동일 GET 요청이 중복 전송됨');assert.equal(requests.filter(item=>item.path==='/v1/accounts').length,1);assert.equal(requests.filter(item=>item.path==='/v1/work-history').length,1);assert.equal(requests.filter(item=>item.path==='/v1/availability').length,1);assert.equal(requests.filter(item=>item.path==='/v1/availability/change-requests').length,1);assert.equal((await page.evaluate(()=>window.__performanceQA.get())).fullRenders,0);passed.push('동시 화면 로드 3회 coalescing · 동일 URL 중복 0건 · 계정 후 가능일 일괄 조회');
+
+  await page.evaluate(()=>window.__performanceQA.setup('rooms'));
+  let releaseBadge;
+  holdNotificationBadge=new Promise(resolve=>{releaseBadge=resolve;});
+  requests.length=0;
+  const independentLoad=page.evaluate(()=>window.__performanceQA.load('rooms',{force:true}));
+  try{
+    await page.locator('[data-live-room="350"]').waitFor({timeout:2500});
+    assert(requests.some(item=>item.path==='/v1/notifications/unread-count'));
+    await independentLoad;
+  }finally{holdNotificationBadge=null;releaseBadge();}
+  passed.push('알림 배지 응답을 보류해도 객실 목록이 표시됨');
+
+  let releaseRooms;
+  holdDatedRooms=new Promise(resolve=>{releaseRooms=resolve;});
+  const pastDateLoad=page.evaluate(()=>window.__performanceQA.selectDate('2026-09-23'));
+  try{
+    await page.getByText('선택일 객실 조회 중',{exact:true}).waitFor();
+    assert.equal(await page.getByText('검색·필터 결과가 없습니다',{exact:true}).count(),0);
+    assert.equal(await page.locator('[data-live-room="350"]').count(),0);
+  }finally{holdDatedRooms=null;releaseRooms();}
+  await pastDateLoad;
+  await page.locator('[data-live-room="350"]').waitFor();
+  passed.push('과거 객실 조회 중에는 빈 검색 결과나 오늘의 객실을 표시하지 않음');
+
+  await page.evaluate(()=>window.__performanceQA.setup('more'));
+  await page.locator('[data-action="live-quarantines"]').click();
+  const records=page.getByRole('dialog',{name:'오프라인 완료 확인'});
+  await records.getByText('오프라인 완료 기록을 불러오는 중입니다.',{exact:true}).waitFor();
+  const retry=records.getByRole('button',{name:'다시 조회',exact:true});
+  await retry.waitFor();
+  quarantineFails=false;
+  await retry.click();
+  await records.getByText('확인할 기록이 없습니다.',{exact:true}).waitFor();
+  for(const width of [360,390,768,1440]){
+    await page.setViewportSize({width,height:900});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    assert(await records.isVisible());
+  }
+  await page.setViewportSize({width:390,height:900});
+  await page.screenshot({path:'WIREFRAME/QA/screenshots/admin-offline-records-390.png'});
+  await page.keyboard.press('Escape');
+  await records.waitFor({state:'hidden'});
+  await page.locator('[data-action="go-complaints"]').click();
+  await page.getByText('선택한 날짜의 담당 청소가 없습니다.',{exact:true}).waitFor({state:'attached'});
+  assert(requests.some(item=>item.path==='/v1/complaints/sources'));
+  passed.push('오프라인 기록 로딩·실패·재시도·빈 상태·Escape 및 컴플레인 바로가기 조회');
 
   assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);passed.push('페이지 예외·console warning/error 0건');
   passed.forEach(item=>console.log(`[ok] ${item}`));console.log(`Environment: Chromium ${await browser.version()} via Playwright; Browser plugin unavailable. All API traffic was intercepted by delayed local fixtures.`);
