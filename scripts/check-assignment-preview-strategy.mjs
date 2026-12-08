@@ -50,7 +50,7 @@ const bindings = {
   },
 };
 const api = vm.runInNewContext([
-  sourceBetween('function assignmentRoomConflicts(', 'function liveAssignmentRoomsCanSave('),
+  sourceBetween('function isRejectedAssignmentRound(', 'function liveAssignmentRoomsCanSave('),
   sourceBetween('async function previewLiveAssignments(', 'function demoInstructionEditor('),
   sourceBetween('async function saveAndNotifyLiveAssignments(', 'function openLiveAssignmentManagement('),
   sourceBetween('function resetLiveCleaningDate(', "document.addEventListener('change',event=>"),
@@ -125,3 +125,14 @@ slice.busy = true;
 await api.preview();
 assert.equal(requests.length, numberOfRequests);
 console.log('PASS: fixed balanced strategy, repeated previews, stale success/failure, switching days/accounts, retry, reviewed-only save');
+
+slice=reset(today);
+slice.assignments=[{cleaningTargetId:'past',roomId:'room',maidProfileId:'previous',isCurrent:true,targetStatus:'rejected'}];
+const retryPreview=api.preview();
+requests.at(-1).resolve({data:{serviceDate:today,fixedAssignments:[{cleaningTargetId:'past',roomId:'room',maidProfileId:'previous'}],proposedAssignments:[
+  {cleaningTargetId:'retry',roomId:'room',maidProfileId:'next'},
+  {cleaningTargetId:'past',roomId:'room',maidProfileId:'previous'},
+]}});
+await retryPreview;
+assert.deepEqual(Array.from(slice.preview.proposedAssignments,row=>row.cleaningTargetId),['retry']);
+assert.equal(slice.preview.blockedTargets.length,0);
