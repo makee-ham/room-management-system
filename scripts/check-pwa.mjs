@@ -81,9 +81,9 @@ async function verifyServiceWorker() {
   assert.match(pageSource, /<meta name="apple-mobile-web-app-capable" content="yes">/);
   assert.match(pageSource, /<meta name="mobile-web-app-capable" content="yes">/);
   assert.match(pageSource, /registration\.addEventListener\('updatefound'/);
-  assert.match(pageSource, /beforeinstallprompt',event=>\{event\.preventDefault\(\);LIVE_RUNTIME\.installPrompt=event;render\(\);\}/);
+  assert.match(pageSource, /beforeinstallprompt',event=>\{event\.preventDefault\(\);LIVE_RUNTIME\.installPrompt=event;syncPwaInstallButton\(\);\}/);
   assert.match(pageSource, /if\(LIVE_RUNTIME\.installPrompt\).*await prompt\.prompt\(\)/);
-  assert.match(pageSource, /button\([^\n]*'install-app'/);
+  assert.match(pageSource, /action:'install-app',label,variant:'outline'/);
   assert.match(pageSource, /requestedLiveView/);
   assert.match(pageSource, /if\(!pwaUpdateRequested\|\|pwaReloading\)return/);
   assert.match(pageSource, /syncLiveViewUrl\(state\.liveView\)/);
