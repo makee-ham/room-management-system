@@ -44,6 +44,14 @@ await page.route('**/*',async route=>{
 
  const req=route.request(),url=new URL(req.url());if(url.origin===origin){if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:source.replace(boot,hook)});if(url.pathname==='/runtime-config.json')return route.fulfill({json:{mode:'demo'}});return route.continue();}
  const path=url.pathname.replace('/functions/v1/api',''),day=url.searchParams.get('serviceDate')||date;requests.push(path);
+ if(req.method()==='POST'&&path==='/v1/rooms/room-117/candles'){
+  const body=req.postDataJSON(),room=rooms.find(r=>r.roomNumber==='117');
+  assert.equal(body.expectedRoomVersion,room.stateVersion);
+  assert.equal(body.physicallyVerified,body.count<room.candleCount);
+  assert.equal(Math.abs(body.count-room.candleCount),1);
+  room.candleCount=body.count;room.stateVersion++;
+  return route.fulfill({json:{room}});
+ }
  if(req.method()==='GET'&&req.url().startsWith(api)){
   if(path==='/v1/rooms'){const snapshot=structuredClone(serverRooms);await new Promise(r=>setTimeout(r,delay));return route.fulfill({json:{rooms:snapshot.map(room=>({...room,serviceDate:day}))}});}
   if(path==='/v1/assignments')return route.fulfill(failWorkflow?{status:503,json:{error:{code:'QA_UNAVAILABLE'}}}:{json:{assignments:cards}});
@@ -71,6 +79,44 @@ try{
  if(before){console.log('[ok] Same synthetic rooms, date, role and viewports baseline');}
  else{
   assert.equal(await page.title(),'객실 현황 · CASTLE THE ART');assert.match(page.url(),/index.html/);
+  const reservationCard=page.locator('section.card').filter({has:page.getByRole('heading',{name:'예약·입퇴실',exact:true})});
+  const candles=page.getByRole('group',{name:'117호 촛불 수량'});
+  const up=candles.getByRole('button',{name:'촛불 1개 늘리기'}),down=candles.getByRole('button',{name:'촛불 1개 줄이기'});
+  const openRoom=async no=>{
+   await card(no).locator('[data-action="open-live-room-detail"]').click();
+   await page.getByRole('heading',{name:'촛불 현황'}).waitFor();
+   await page.waitForFunction(()=>document.activeElement===document.querySelector('#main-content'));
+  };
+  await openRoom('117');
+  assert(await reservationCard.getByText('예약 없음',{exact:true}).isVisible());
+  for(const width of [360,390,768,1440]){
+   await page.setViewportSize({width,height:900});
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+   assert(await up.evaluate(el=>el.offsetWidth>=44&&el.offsetHeight>=44));
+   assert(await down.isDisabled());
+   if(width===390){
+    await reservationCard.screenshot({path:output+'/room-reservation-empty-390.png'});
+    await candles.locator('..').screenshot({path:output+'/room-candle-control-390.png'});
+   }
+  }
+  await up.press('Enter');
+  await page.waitForFunction(()=>document.querySelector('.room-candle-control output')?.textContent==='1개');
+  await down.press('Enter');await page.getByRole('dialog').waitFor();
+  assert.equal(await page.locator('#live-room-candle-count').inputValue(),'0');
+  await page.locator('#live-room-candle-verified').check();
+  await page.getByRole('dialog').locator('[data-action="submit-live-room-candle"]').click();
+  await page.getByRole('dialog').waitFor({state:'hidden'});
+  await page.waitForFunction(()=>document.querySelector('.room-candle-control output')?.textContent==='0개');
+  assert(await down.isDisabled());
+  await action('back').click();
+  const emptyRoom=rooms.find(r=>r.roomNumber==='117');
+  emptyRoom.reservationPhase=null;
+  await openRoom('117');await reservationCard.getByText('예약 정보 확인 필요',{exact:true}).waitFor();
+  await action('back').click();emptyRoom.reservationPhase='none';
+  await openRoom('629');assert.equal(await reservationCard.getByText('예약 없음',{exact:true}).count(),0);
+  assert(await reservationCard.getByText('예정 체크아웃',{exact:true}).isVisible());
+  await action('back').click();await setup();
+  console.log('[ok] Confirmed empty vs unknown vs booked, candle 0 → 1 → verified recovery → 0, keyboard controls at four widths');
   const summaries=await page.evaluate(()=>Object.fromEntries(['occupied','vacant','arrival','checkout','cleaning','ready','blocked'].map(k=>[k,__axesQA.summary(k).count])));
   assert.deepEqual(summaries,{occupied:3,vacant:3,arrival:2,checkout:1,cleaning:4,ready:1,blocked:1});
   for(const no of ['211','516','762']){
@@ -85,7 +131,7 @@ try{
    assert(await shortcut('arrival').evaluate(e=>{const r=e.getBoundingClientRect();return r.width>=44&&r.height>=44&&!!e.getAttribute('aria-label');}));
    await action('live-room-export').click();await page.getByRole('dialog').waitFor();await page.keyboard.press('Tab');assert(await page.getByRole('dialog').evaluate(e=>e.contains(document.activeElement)));await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});await page.waitForFunction(()=>document.activeElement?.dataset.action==='live-room-export');
    await action('live-room-export').click();await page.getByRole('dialog').waitFor();await page.goBack();await page.getByRole('dialog').waitFor({state:'hidden'});assert.equal((await page.evaluate(()=>__axesQA.snapshot())).filter,'arrival');
-   await card('211').locator('[data-action="open-live-room-reservation-status"]').click();await page.getByRole('dialog').waitFor();assert.match(await page.getByRole('dialog').innerText(),/211호/);await page.keyboard.press('Escape');
+   await card('211').locator('[data-action="open-live-room-reservation-status"]').click();await page.getByRole('dialog').waitFor();await page.getByRole('dialog').getByText(/211호/).first().waitFor();await page.keyboard.press('Escape');
    await card('211').locator('[data-action="open-live-room-detail"]').click();await page.getByRole('heading',{name:/211호/}).first().waitFor();
    await page.waitForFunction(()=>document.activeElement===document.querySelector('#main-content'));
    const overview=page.locator('.room-stay-overview');
