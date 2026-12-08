@@ -145,6 +145,51 @@ async function setup(role,{expand=true}={}){currentRole=role;await page.goto(`${
 const passed=[];
 console.log('[qa] cleaning API browser regression');
 try{
+  if(process.env.RMS_QA_SCOPE==='rejected-rounds'){
+    const room='139';
+    const original={...assignmentFixture({room}),targetStatus:'rejected',attemptStatus:'rejected',submissionStatus:'rejected'};
+    const firstRetry={...original,assignmentId:queueAttemptId,cleaningTargetId:queueSlotId,cleaningKind:'reclean',feeSnapshot:0};
+    const nextRetry={...assignmentFixture({room,id:ids.assignment2,target:ids.target2}),cleaningKind:'reclean',sourceKind:'inspection_reclean',feeSnapshot:0};
+    assignments=[original,firstRetry,nextRetry];
+    const historyBase=historyItems[0];
+    historyItems.splice(0,1,...[original,firstRetry].map((row,index)=>({
+      ...historyBase,inspectionStatus:'rejected',roomNumber:room,cleaningTargetId:row.cleaningTargetId,
+      cleaningKind:row.cleaningKind,attemptId:index?ids.attemptOther:ids.attempt,submissionId:index?ids.photo2:ids.submission
+    })));
+    await setup('admin');
+    const tab=id=>page.locator('[data-action="cleaning-tab"][data-tab="'+id+'"]');
+    await tab('assignment-today').click();
+    const row=page.locator('[data-assignment-target="'+nextRetry.cleaningTargetId+'"]');
+    await row.waitFor();
+    assert.equal(await page.locator('tr[data-assignment-target]').count(),1);
+    assert.match(await row.innerText(),/139호/);
+    assert.match(await row.innerText(),/재청소/);
+    assert.match(await tab('assignment-today').innerText(),/1$/);
+    assert.equal(await page.locator('.assignment-history-row').count(),1);
+    for(const width of [360,390,768,1440]){
+      await page.setViewportSize({width,height:900});
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(width===1440){
+        await row.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+        await row.screenshot({path:resolve('WIREFRAME/QA/screenshots/active-reclean-board-1440.png')});
+      }
+    }
+    await tab('progress').click();
+    await page.locator('[data-cleaning-assignment="'+nextRetry.assignmentId+'"]').waitFor();
+    assert.equal(await page.locator('[data-cleaning-assignment]').count(),1);
+    await tab('done').click();
+    const search=page.locator('[data-control="cleaning-history-search"]');
+    await search.fill(room);
+    const cards=page.locator('[data-live-cleaning-history]');
+    await cards.first().waitFor();
+    assert.equal(await cards.count(),2);
+    for(const card of await cards.all())assert.match(await card.innerText(),/검수 반려/);
+    assert.equal(await cards.getByRole('heading',{name:'139호 · 퇴실 청소'}).count(),1);
+    assert.equal(await cards.getByRole('heading',{name:'139호 · 재청소'}).count(),1);
+    assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
+    console.log('PASS: one actionable reclean in planning and progress, two rejected rounds in room history, four widths');
+    await browser.close();process.exit(0);
+  }
   if(process.env.RMS_QA_SCOPE==='checkout-report'){
     const report=page.getByRole('button',{name:'고객 미퇴실 신고',exact:true});
     const confirm=page.getByRole('dialog').getByRole('button',{name:'미퇴실 신고',exact:true});
