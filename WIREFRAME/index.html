@@ -5628,7 +5628,7 @@
       function renderLiveMore(){
         const actor=state.remote.auth.user,sessionLabel=state.remote.auth.remember?'이 기기에서 로그인 유지':'이 탭에서만 로그인',pushActive=state.remote.push.status==='active'&&typeof Notification!=='undefined'&&Notification.permission==='granted',maidNotice=actor?.role==='maid'&&!cleaningWorkflowEnabled()?'<div class="live-role-note"><strong>청소 업무 연결이 비활성 상태입니다.</strong><br>관리자에게 운영 설정 확인을 요청하세요.</div>':'';
         if(actor?.role==='maid'&&state.remote.complaints.showList)return `${detailHeader('컴플레인·벌점','최근 31일 동안 내게 등록된 기록')}${renderLiveComplaints()}`;
-        const installAction=LIVE_RUNTIME.updateWaiting?button('새 버전 적용','apply-app-update','primary'):button(LIVE_RUNTIME.installed?'설치됨':LIVE_RUNTIME.installPrompt?'앱 설치':'설치 방법','install-app','outline',LIVE_RUNTIME.installed?'disabled':'');
+        const install=pwaInstallAction(),installAction=button(install.label,install.action,install.variant,'data-pwa-install'+(install.disabled?' disabled':''));
         const push=state.remote.push,previouslyRegistered=push.subscription?.status==='active',retry=push.status==='error'||push.status==='remembered';
         const permissionHelp=typeof Notification==='undefined'||Notification.permission==='denied';
         const pushAction=(pushActive?'':button(permissionHelp?'알림 설정 방법':retry?'등록 다시 확인':'알림 연결','notification-permission','outline',push.busy?'disabled':''))+
@@ -11800,13 +11800,24 @@
           if(!quiet)toast('이 기기의 푸시 해제 결과를 확인하지 못했습니다. 다시 시도해 주세요.','error');return false;
         }finally{slice.busy=false;if(currentActor()&&!quiet)render();}
       }
+      function pwaInstallAction(){
+        if(LIVE_RUNTIME.updateWaiting)return {action:'apply-app-update',label:'새 버전 적용',variant:'primary',disabled:false};
+        const label=LIVE_RUNTIME.installed?'설치됨':LIVE_RUNTIME.installPrompt?'앱 설치':'설치 방법';
+        return {action:'install-app',label,variant:'outline',disabled:LIVE_RUNTIME.installed};
+      }
+      function syncPwaInstallButton(){
+        const control=document.querySelector('#main-content [data-pwa-install]');if(!control)return;
+        const {action,label,variant,disabled}=pwaInstallAction();
+        control.dataset.action=action;control.className='btn btn-'+variant;
+        control.textContent=label;control.disabled=disabled;
+      }
       async function registerPwaSupport(){
         if(!('serviceWorker' in navigator)||location.protocol==='file:')return null;
         try{
-          const registration=await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});LIVE_RUNTIME.serviceWorkerRegistration=registration;LIVE_RUNTIME.updateWaiting=!!registration.waiting;
-          registration.addEventListener('updatefound',()=>{const worker=registration.installing;if(!worker)return;worker.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller){LIVE_RUNTIME.updateWaiting=true;render();toast('새 앱 버전이 준비됐습니다. 더보기에서 적용할 수 있습니다.');}});});
+          const registration=await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});LIVE_RUNTIME.serviceWorkerRegistration=registration;LIVE_RUNTIME.updateWaiting=!!registration.waiting;syncPwaInstallButton();
+          registration.addEventListener('updatefound',()=>{const worker=registration.installing;if(!worker)return;worker.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller){LIVE_RUNTIME.updateWaiting=true;syncPwaInstallButton();toast('새 앱 버전이 준비됐습니다. 더보기에서 적용할 수 있습니다.');}});});
           navigator.serviceWorker.addEventListener('message',event=>{
-            if(event.data?.type==='SW_ACTIVATED'){LIVE_RUNTIME.updateWaiting=false;render();}
+            if(event.data?.type==='SW_ACTIVATED'){LIVE_RUNTIME.updateWaiting=false;syncPwaInstallButton();}
             if(event.data?.type==='PUSH_RECEIVED'&&liveRoleAllowed('admin','maid'))queueAssignmentRefresh();
             if(event.data?.type==='OPEN_DEVICE_SETTINGS'&&liveMode()&&liveRoleAllowed('maid','admin'))document.querySelector('[data-action="nav"][data-view="more"]')?.click();
             if(event.data?.type==='PUSH_NOTIFICATION_OPEN'&&liveMode()){const id=event.data.notificationId;pendingPushNotice=PUSH_NOTICE_UUID.test(id||'')?id.toLowerCase():null;if(pendingPushNotice)void openPendingPushNotice();else if(state.remote.auth.status==='authenticated')void openLiveNotificationCenter();}
@@ -11816,13 +11827,13 @@
       }
       async function installPwa(trigger=document.activeElement){
         if(LIVE_RUNTIME.installed){toast('이미 설치된 앱으로 실행 중입니다.');return;}
-        if(LIVE_RUNTIME.installPrompt){const prompt=LIVE_RUNTIME.installPrompt;LIVE_RUNTIME.installPrompt=null;await prompt.prompt();const choice=await prompt.userChoice;if(choice?.outcome==='accepted'){LIVE_RUNTIME.installed=true;render();toast('앱 설치를 시작했습니다.');}else{render();toast('설치를 취소했습니다.');}return;}
+        if(LIVE_RUNTIME.installPrompt){const prompt=LIVE_RUNTIME.installPrompt;LIVE_RUNTIME.installPrompt=null;await prompt.prompt();const choice=await prompt.userChoice;if(choice?.outcome==='accepted'){LIVE_RUNTIME.installed=true;syncPwaInstallButton();toast('앱 설치를 시작했습니다.');}else{syncPwaInstallButton();toast('설치를 취소했습니다.');}return;}
         if(/iPad|iPhone|iPod/.test(navigator.userAgent)){showModal({title:'iPhone·iPad에 앱 설치',closeLabel:'닫기',subtitle:'Safari에서 홈 화면에 추가합니다.',trigger,body:'<ol class="timeline"><li><strong>Safari 공유 버튼</strong><span>화면 아래 또는 위의 공유 아이콘을 누릅니다.</span></li><li><strong>홈 화면에 추가</strong><span>메뉴에서 선택한 뒤 오른쪽 위 추가를 누릅니다.</span></li></ol>'});return;}
         showModal({title:'앱 설치 방법',closeLabel:'닫기',trigger,body:'<p>주소창에 설치 아이콘이 있으면 누르세요. 브라우저 메뉴에 ‘앱 설치’가 있으면 거기서도 설치할 수 있습니다.</p>'});
       }
       function applyPwaUpdate(){
         const waiting=LIVE_RUNTIME.serviceWorkerRegistration?.waiting;
-        if(!waiting){LIVE_RUNTIME.updateWaiting=false;render();toast('적용할 새 앱 버전을 찾지 못했습니다.');return;}
+        if(!waiting){LIVE_RUNTIME.updateWaiting=false;syncPwaInstallButton();toast('적용할 새 앱 버전을 찾지 못했습니다.');return;}
         pwaUpdateRequested=true;
         waiting.postMessage({type:'SKIP_WAITING'});
       }
@@ -15574,8 +15585,8 @@
       if(initialHistoryEntry)applyHistoryRoute(initialHistoryEntry.route);
       if(Array.isArray(history.state?.completedModalSessions))completedModalSessions.push(...history.state.completedModalSessions.filter(session=>typeof session?.modalSessionId==='string'&&session.route));
       window.addEventListener('pagehide',()=>{clearAllPinModalSecrets();clearLivePageSecretsForHide();});
-      window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();LIVE_RUNTIME.installPrompt=event;render();});
-      window.addEventListener('appinstalled',()=>{LIVE_RUNTIME.installed=true;LIVE_RUNTIME.installPrompt=null;render();});
+      window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();LIVE_RUNTIME.installPrompt=event;syncPwaInstallButton();});
+      window.addEventListener('appinstalled',()=>{LIVE_RUNTIME.installed=true;LIVE_RUNTIME.installPrompt=null;syncPwaInstallButton();});
       let pwaReloading=false,pwaUpdateRequested=false;
       navigator.serviceWorker?.addEventListener('controllerchange',()=>{if(!pwaUpdateRequested||pwaReloading)return;pwaReloading=true;location.reload();});
       window.addEventListener('storage',event=>{
