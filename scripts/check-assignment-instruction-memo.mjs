@@ -29,6 +29,11 @@ await page.route(api+'/**',async r=>{
   const fixedMemoFixture=emptyRoomFixedMemoFixture(r,api);if(fixedMemoFixture)return fixedMemoFixture;
 
  const req=r.request(),url=new URL(req.url()),path=url.pathname.replace('/functions/v1/api',''),method=req.method(),body=req.postDataJSON(),key=req.headers()['idempotency-key'];
+ if(method==='POST'&&path==='/v1/attempts/current/batch'){
+  assert.equal(role,'maid');
+  const own=assignments.filter(a=>a.isCurrent&&a.notifiedAt&&a.maidProfileId===maid&&body.assignmentIds.includes(a.assignmentId));
+  return json(r,{items:own.map(a=>({assignmentId:a.assignmentId,assignmentRevision:a.revision,attempt:a.attemptStatus===null?null:attempt(a)}))});
+ }
  requests.push({path,method,body,key});
  if(method==='POST'){
   assert(key,'mutation needs idempotency key');
@@ -52,6 +57,7 @@ await page.route(api+'/**',async r=>{
  if(path==='/v1/availability')return json(r,{availability:accounts.map(a=>({maidProfileId:a.profileId,weekStart:url.searchParams.get('weekStart'),current:true,status:'submitted',days:[]}))});
  if(path==='/v1/assignment-change-requests')return json(r,{requests:[],nextCursor:null});
  if(path==='/v1/inspections')return json(r,{submissions:[],nextCursor:null});
+ if(path==='/v1/notifications/unread-count')return json(r,{unreadCount:0});
  if(path==='/v1/notifications')return json(r,{notifications:[],nextCursor:null});
  if(path==='/v1/checkout-incidents')return json(r,{items:[],nextCursor:null});
  if(path==='/v1/attempts/lifecycle-impact'||path==='/v1/attempts/current'){
@@ -82,7 +88,7 @@ try{
   await setup('maid');for(const width of [390,1440]){await page.setViewportSize({width,height:900});await page.screenshot({path:resolve(evidence,`assignment-memo-compare-maid-${process.env.RMS_QA_COMPARE}-${width}.png`)});}
   assert.deepEqual(errors,[]);console.log('PASS: comparable admin/maid screenshots');await browser.close();process.exit(0);
  }
- reset();await setup('admin',false);assert(await field(0).isDisabled());await page.evaluate(id=>__memoQA.save(id),targets[0]);assert.equal(requests.filter(r=>r.method==='POST').length,0);assert((await page.locator('body').innerText()).includes('API 미제공'));
+ reset();await setup('admin',false);assert(await field(0).isDisabled());await page.evaluate(id=>__memoQA.save(id),targets[0]);assert.equal(requests.filter(r=>r.method==='POST').length,0);assert((await page.locator('body').innerText()).includes('메모 저장 불가'));
  await page.setViewportSize({width:390,height:900});await row(0).scrollIntoViewIfNeeded();await page.screenshot({path:resolve(evidence,'assignment-memo-unavailable-390.png')});
  // A notified assignment can have no attempt until the maid starts it. Tomorrow's
  // backlog preserves an older service date; it must still accept an admin memo.

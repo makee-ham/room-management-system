@@ -134,8 +134,8 @@ async function responsive(name){
 }
 async function checkPinMismatch(){
  const row=page.locator('[data-pin-room="'+id(1)+'"]');
- const show=row.getByRole('button',{name:'보기',exact:true});
- const edit=row.getByRole('button',{name:'수정',exact:true});
+ const show=row.getByRole('button',{name:/호 비밀번호 보기$/});
+ const edit=row.getByRole('button',{name:/호 비밀번호 수정$/});
  const status=(cached,projection=cached)=>page.evaluate(([a,b])=>__handoff.pinStatus(a,b),[cached,projection]);
  const pinState=()=>page.evaluate(()=>__handoff.pinState());
  const pinPaths=since=>calls.slice(since).filter(call=>call.path.startsWith('/v1/rooms/')||call.path.startsWith('/v1/reservations/')).map(call=>call.path);
@@ -276,11 +276,11 @@ assert s["C3"].data_type=="s" and s["C4"].data_type=="s"`,await download.path()]
  await setup();await page.evaluate(()=>__handoff.export());
  await page.getByRole('button',{name:'쓰기 · Drive → 앱'}).click();await page.getByRole('button',{name:'앱에 저장',exact:true}).waitFor();
  assert.equal(await page.locator('[data-pin-import]').getByText('1건',{exact:true}).count(),2);await responsive('pin-import');
- gate.pinApply='lost';await page.getByRole('button',{name:'앱에 저장',exact:true}).click();await page.getByRole('button',{name:'같은 요청 결과 확인'}).waitFor();
+ gate.pinApply='lost';await page.getByRole('button',{name:'앱에 저장',exact:true}).click();await page.getByRole('button',{name:'처리 결과 확인'}).waitFor();
  const firstApply=calls.filter(c=>c.path.endsWith('/pins/import/apply')).at(-1);
  await page.evaluate(()=>__handoff.close());await page.evaluate(()=>__handoff.export());await page.getByRole('button',{name:'쓰기 · Drive → 앱'}).click();
  await page.clock.setFixedTime(new Date('2026-10-13T17:20:00+09:00'));
- await page.getByRole('button',{name:'같은 요청 결과 확인'}).click();await page.getByText(/앱 저장 완료/).waitFor();
+ await page.getByRole('button',{name:'처리 결과 확인'}).click();await page.getByText(/앱 저장 완료/).waitFor();
  const secondApply=calls.filter(c=>c.path.endsWith('/pins/import/apply')).at(-1);
  assert.equal(secondApply.key,firstApply.key);assert.deepEqual(secondApply.body,firstApply.body);assert.equal((await snapshot()).hasPreview,false);
  gate.pinPreview='invalid';await page.getByRole('button',{name:'다시 미리보기'}).click();await page.getByText('5행 · 중복 객실',{exact:true}).waitFor();

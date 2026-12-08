@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Browser plugin not available: isolated Playwright fixtures; no operational writes.
 import assert from 'node:assert/strict';
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import {readFile,mkdir} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
@@ -22,10 +23,16 @@ const browser=await chromium.launch({headless:true}),context=await browser.newCo
 page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(['warning','error'].includes(m.type())&&m.text()!=='Service Worker registration blocked by Playwright')errors.push(m.text());});
 await page.route('**/*',async route=>{const req=route.request(),url=new URL(req.url());
  if(url.origin===origin){if(url.pathname==='/runtime-config.json')return route.fulfill({json:{mode:'demo'}});if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:source.replace(boot,hook+boot)});return route.continue();}
- requests.push(req.method()+' '+url.pathname);assert.equal(url.origin,new URL(api).origin);url.pathname=url.pathname.replace('/functions/v1/api','');assert.equal(req.method(),'GET','no writes during UI QA');
+ requests.push(req.method()+' '+url.pathname);assert.equal(url.origin,new URL(api).origin);url.pathname=url.pathname.replace('/functions/v1/api','');
+ if(url.pathname==='/v1/attempts/current/batch'&&req.method()==='POST'){
+  const {assignmentIds}=req.postDataJSON();
+  return route.fulfill({json:{items:assignments.filter(row=>assignmentIds.includes(row.assignmentId)).map(row=>({assignmentId:row.assignmentId,assignmentRevision:row.revision,attempt:attempt(row)}))}});
+ }
+ assert.equal(req.method(),'GET','no writes during UI QA');
+ const memo=emptyRoomFixedMemoFixture(route,api);if(memo)return memo;
  if(url.pathname==='/v1/assignments')return route.fulfill({json:{assignments}});
  if(url.pathname==='/v1/assignment-change-requests')return route.fulfill({json:{requests:[],nextCursor:null}});
- if(url.pathname==='/v1/attempts/current')return route.fulfill({json:{attempt:attempt(assignments.find(a=>a.assignmentId===url.searchParams.get('assignmentId')))}});
+ if(url.pathname==='/v1/notifications/unread-count')return route.fulfill({json:{unreadCount:0}});
  const a=assignments.find(a=>url.pathname.includes('attempt-'+a.assignmentId+'/'));
  if(a&&url.pathname.endsWith('/photo-slots'))return route.fulfill({json:{attemptId:attempt(a).attemptId,assignmentId:a.assignmentId,assignmentRevision:1,slots:[]}});
  if(a&&url.pathname.endsWith('/submissions'))return route.fulfill({json:{submissions:[]}});
@@ -39,9 +46,9 @@ try{
  await mkdir('WIREFRAME/QA/screenshots',{recursive:true});await page.goto(origin+'/index.html');await setup('maid');await page.evaluate(()=>__contextQA.load());
  assert.equal(await page.title(),'내 업무 · CASTLE THE ART');assert.equal(await page.locator('[data-maid-room-task]').count(),6);
  for(const [i,kind] of ['퇴실 청소','연박 청소','추가 청소','재청소'].entries())assert.match(await page.locator(`[data-maid-room-task="assignment-${i}"]`).innerText(),new RegExp(`${kind} · 베딩 수 ${i===3?2:1}개`));
- assert.match(await page.locator('[data-maid-room-task=snapshot]').innerText(),/베딩 수 2개/);assert.match(await page.locator('[data-maid-room-task=unknown]').innerText(),/종류 API 미제공 · 베딩 수 유형 확인 필요/);
+ assert.match(await page.locator('[data-maid-room-task=snapshot]').innerText(),/베딩 수 2개/);assert.match(await page.locator('[data-maid-room-task=unknown]').innerText(),/청소 종류 미확인 · 베딩 수 미확인/);
  for(const width of [360,390,768,1440]){await layout(width);if([390,1440].includes(width))await shot('maid-'+width);}
- await page.setViewportSize({width:390,height:900});const toggle=page.locator('[data-maid-room-task="assignment-1"] button').first();await toggle.click();await page.locator('[data-cleaning-assignment="assignment-1"]').waitFor();const detail=page.locator('[data-cleaning-assignment="assignment-1"]');assert.match(await detail.innerText(),/청소 유형\s*연박 청소/);assert.match(await detail.innerText(),/베딩 수\s*1개/);await shot('maid-detail-390');await toggle.click();assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+ await page.setViewportSize({width:390,height:900});const toggle=page.locator('[data-maid-room-task="assignment-1"] button').first();await toggle.click();await page.locator('[data-cleaning-assignment="assignment-1"]').waitFor();const detail=page.locator('[data-cleaning-assignment="assignment-1"]');assert.match(await toggle.innerText(),/연박 청소 · 베딩 수 1개/);assert.equal(await detail.getByText('시작 가능',{exact:true}).count(),1);assert(!/API 미제공/.test(await detail.innerText()));await shot('maid-detail-390');await toggle.click();assert.equal(await toggle.getAttribute('aria-expanded'),'false');
  console.log('[ok] 실제 AssignmentCard 조회 → 네 청소 종류·베딩 1/2개 · 스냅샷 우선 · 누락값 · 펼침/접힘 · 4개 폭');
  await setup('admin');await action('cleaning-add-review').click();const dialog=page.getByRole('dialog'),search=page.getByRole('searchbox',{name:'객실번호·유형 검색'});
  assert.deepEqual(await dialog.locator('h4').allTextContents(),names);
@@ -56,5 +63,5 @@ try{
  await action('cleaning-add-review').click();await page.goBack();await dialog.waitFor({state:'hidden'});
  await page.evaluate(()=>__contextQA.setup('admin',[]));await action('cleaning-add-review').click();assert(await action('cleaning-add-room').isDisabled());assert(await dialog.getByText('선택할 수 있는 객실이 없습니다.').isVisible());await page.keyboard.press('Escape');
  console.log('[ok] 유형 제목·호수 오름차순 · 유형/호수/공백 검색 · 빈 결과 · 라디오 키보드 · 원래 객실 요청 연결 · 포커스/ESC/Back');
- assert.deepEqual(errors,[]);assert(requests.every(r=>r.startsWith('GET ')));console.log('[ok] 페이지 식별·내용·콘솔 warning/error·넘침·오류 overlay 이상 없음 · 운영 쓰기 0');
+ assert.deepEqual(errors,[]);assert(requests.every(r=>r.startsWith('GET ')||r==='POST /functions/v1/api/v1/attempts/current/batch'));console.log('[ok] 페이지 식별·내용·콘솔 warning/error·넘침·오류 overlay 이상 없음 · 운영 쓰기 0');
 }finally{await browser.close();}

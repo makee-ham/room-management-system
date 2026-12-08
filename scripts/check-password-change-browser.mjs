@@ -71,13 +71,13 @@ try {
     await submit(page,next,true);await f.started;await page.keyboard.press('Enter');
     assert.equal(writes.length,1);assert.equal(await page.locator('#new-password').count(),0);
     f.releaseFirst();const retry=action(page,'retry-live-password-change');await retry.waitFor();
-    assert.match(await page.locator('#main-content').innerText(),/비밀번호 변경을 처리하고 있습니다/);
+    assert.match(await page.locator('#main-content').innerText(),/비밀번호를 변경하는 중입니다/);
     assert.match(await page.locator('#main-content').innerText(),/QA-271/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     await noPersistedCredentials(page);await retry.focus();
     if(width===390)await page.screenshot({path:new URL('../WIREFRAME/QA/screenshots/password-change-pending-390.png',import.meta.url).pathname});
     await page.keyboard.press('Enter');
-    await page.getByText('서버에서 비밀번호 변경 결과를 확인하지 못했습니다. 같은 요청의 결과를 다시 확인해 주세요.',{exact:false}).first().waitFor();
+    await page.getByText('비밀번호가 바뀌었는지 확인할 수 없습니다. 처리 결과를 다시 확인해 주세요.',{exact:false}).first().waitFor();
     assert.equal(writes.length,2);await retry.click();await confirmedLogin(f);
     assert.equal(writes.length,3);assert(writes[0].key);
     assert.equal(new Set(writes.map(w=>w.key)).size,1);assert.equal(new Set(writes.map(w=>w.body)).size,1);

@@ -133,8 +133,8 @@ async function pageFor(n){
   unexpected.push(method+' '+path);return err('QA_UNHANDLED',404);
  });
  await page.goto(origin+'/index.html');
- await page.getByLabel('로그인 아이디',{exact:true}).fill(['qaadmin','qamaida','qamaidb'][n]);
- await page.getByLabel('로그인 비밀번호',{exact:true}).fill('123456');
+ await page.getByLabel('아이디',{exact:true}).fill(['qaadmin','qamaida','qamaidb'][n]);
+ await page.getByLabel('비밀번호',{exact:true}).fill('123456');
  await page.getByRole('button',{name:'로그인',exact:true}).click();
  await page.waitForFunction(actor=>qa.actor()===actor,users[n].profileId);
  await page.waitForFunction(()=>__sockets.at(-1)?.topic&&qa.snapshot().pay.length>0);
@@ -166,11 +166,11 @@ try{
  await Promise.all(pages.map(p=>p.evaluate(()=>qa.pay())));await a.evaluate(()=>qa.detail());
  await admin.getByRole('button',{name:'급여 추가',exact:true}).click();
  await admin.getByLabel('메이드',{exact:true}).selectOption(id(2));await admin.getByLabel('추가 금액 (원)').fill('8000');await admin.getByLabel('지급 사유').fill('대청소 추가 지원');
- loseAddition=true;await admin.getByRole('button',{name:'추가 급여 저장'}).click();await admin.getByRole('button',{name:'같은 요청 결과 확인'}).click();await admin.getByRole('button',{name:'같은 요청 결과 확인'}).waitFor({state:'hidden'});
+ loseAddition=true;await admin.getByRole('button',{name:'추가 급여 저장'}).click();await admin.getByRole('button',{name:'처리 결과 확인'}).click();await admin.getByRole('button',{name:'처리 결과 확인'}).waitFor({state:'hidden'});
  const adds=writes.filter(w=>w.path==='/v1/payroll/manual-additions');assert.equal(adds.length,2);assert.equal(adds[0].key,adds[1].key);assert.deepEqual(adds[0].body,adds[1].body);assert.equal(additionCount,1);
  // Push-only signal: no socket broadcast, no refresh button.
  addNotice(1,'추가 급여 명세 변경');await a.evaluate(()=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:{type:'PUSH_RECEIVED'}})));
- await a.getByText('대청소 추가 지원',{exact:true}).waitFor();assert.match(await a.locator('#main-content').innerText(),/대상 주차 2026-11-30.*정산 가능 주차 2026-12-07.*미지급/);
+ await a.getByText('대청소 추가 지원',{exact:true}).waitFor();assert.match(await a.locator('#main-content').innerText(),/대상 주 2026-11-30.*정산 가능 주 2026-12-07.*미지급/);
  assert.equal((await a.evaluate(()=>qa.snapshot())).unread,1);assert.equal(cycles[1].lockedAmount,0);assert.equal(cycles[1].status,'paid');
  await admin.evaluate(()=>qa.adminDetail());await admin.getByText('대청소 추가 지원',{exact:true}).waitFor();
  for(const width of [360,390,768,1440]){await a.setViewportSize({width,height:900});assert(await a.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));if(width===390)await a.screenshot({path:'WIREFRAME/QA/screenshots/v1017-unpaid-addition-390.png'});}

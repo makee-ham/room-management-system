@@ -47,7 +47,7 @@ try{
   const row=id=>page.locator('[data-assignment-target="'+id+'"]');
   await page.goto(`${origin}/index.html`);await page.evaluate(()=>window.__assignmentQA.setup());await page.waitForFunction(()=>window.__assignmentQA.get().impact?.remainingUnassignedTargets?.length===4);
   assert.equal(await page.locator('.maid-order-unassigned button').count(),4);for(const room of ['350호','516호','629호','762호'])assert(await page.getByText(room,{exact:true}).first().isVisible());assert.equal(requests.filter(item=>item.method==='GET'&&item.path==='/v1/assignments/commit-impact').length,1);passed.push('미배정 4개 객실 · 담당 선택 · 기존 와이어프레임 요약');
-  assert.match(await page.locator('[data-assignment-fee-balance]').innerText(),/요금 균형 확인 불가/);
+  assert.match(await page.locator('[data-assignment-fee-balance]').innerText(),/총액을 비교할 수 없습니다/);
   await click('cleaning-preview');await settled();assert.equal(await row(ids.target2).locator('select').inputValue(),ids.maid1);assert.equal(await row(ids.target3).locator('select').inputValue(),ids.maid2);
   const balance=page.locator('[data-assignment-fee-balance]');assert(await page.locator('.maid-order-item .assignment-elevator').count()>0);assert.match(await page.locator('.maid-order-item .assignment-elevator').last().innerText(),/엘리베이터/);assert(await page.locator('.maid-order-item .assignment-elevator').filter({hasText:'C 엘리베이터'}).count()>0);assert(await page.locator('.maid-order-item .assignment-elevator').filter({hasText:'위치 미기재'}).count()>0);
   assert.match(await balance.innerText(),/총요금 차이 16,000원 · 목표 16,000원 이내 · 목표 충족/);
