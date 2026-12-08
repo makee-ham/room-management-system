@@ -88,6 +88,16 @@ try{
    await card('211').locator('[data-action="open-live-room-reservation-status"]').click();await page.getByRole('dialog').waitFor();assert.match(await page.getByRole('dialog').innerText(),/211호/);await page.keyboard.press('Escape');
    await card('211').locator('[data-action="open-live-room-detail"]').click();await page.getByRole('heading',{name:/211호/}).first().waitFor();
    await page.waitForFunction(()=>document.activeElement===document.querySelector('#main-content'));
+   const overview=page.locator('.room-stay-overview');
+   assert(await overview.getByText('현재 입실 불가',{exact:true}).isVisible());
+   assert.match(await overview.innerText(),/투숙 중/);
+   assert.match(await overview.innerText(),/다음 입실/);
+   const corrections=page.locator('details').filter({has:page.getByText('객실 상태 수정',{exact:true})});
+   await corrections.locator('summary').press('Enter');
+   assert(await corrections.getByRole('button',{name:'투숙 상태 수정'}).isVisible());
+   await corrections.locator('summary').press('Enter');
+   if(width===390){await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:output+'/work-room-summary-390.png'});}
+   await page.getByText('객실 변경 이력',{exact:true}).press('Enter');
    await page.getByText('변경 이력이 없습니다.',{exact:true}).waitFor();
    const scrolled=await page.evaluate(()=>{scrollTo({top:400,behavior:'instant'});return {y:scrollY,headerTop:document.querySelector('.topbar').getBoundingClientRect().top};});
    assert(scrolled.y>0,'room detail must be scrolled');
