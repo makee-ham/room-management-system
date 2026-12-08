@@ -15,7 +15,7 @@ const assignments=[0,1].map(i=>({assignmentId:id(10+i),cleaningTargetId:id(20+i)
 const attempts=assignments.map((a,i)=>({attemptId:id(40+i),assignmentId:a.assignmentId,assignmentRevision:1,executionVersion:1,status:i?'scheduled':'field_completed',startedAt:i?null:date+'T02:00:00Z',fieldCompletedAt:i?null:date+'T03:00:00Z'}));
 const slots=assignments.map((a,i)=>['cleaning-proof','issue-proof'].map((slotKey,j)=>({slotId:id(50+i*2+j),slotKey,maxPhotos:j?10:20,required:!j,collectionRevision:0,photos:[],photoCount:0,uploadStatus:'missing'})));
 const payload=i=>({attemptId:attempts[i].attemptId,assignmentId:assignments[i].assignmentId,assignmentRevision:1,slots:structuredClone(slots[i])});
-const boot=`window.__queueQA={setup:payloads=>{LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';LIVE_RUNTIME.authGeneration++;LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_qa_fixture_not_a_real_key_1234567890',featureFlags:{optionalCleaningWorkflow:true,photoUploadSnapshot:true}});state.remote=initialRemoteState();state.role='maid';state.liveView='my';state.remote.auth={...state.remote.auth,status:'authenticated',user:{profileId:'${id(1)}',role:'maid',displayName:'QA 메이드'},session:{accessToken:'qa-fixture',expiresAt:Date.now()+3600000}};for(const key of ['rooms','notifications','complaints','availability','cleaningHistory'])Object.assign(state.remote[key],{status:'ready',lastSuccessAt:new Date().toISOString()});Object.assign(cleaningState(),{status:'ready',assignments:${JSON.stringify(assignments)},attempts:new Map(${JSON.stringify(attempts.map((a,i)=>[assignments[i].assignmentId,a]))}),photoSlots:new Map(payloads.map(p=>[p.attemptId,p])),expandedMaidAssignments:new Set(${JSON.stringify(assignments.map(a=>a.assignmentId))}),maidAssignmentsInitialized:true});syncAuthState(state);render();},get:()=>({queue:LIVE_PHOTO_QUEUE.length,running:livePhotoQueueRunning,busy:cleaningState().busy,slots:[...cleaningState().photoSlots.values()],attempts:[...cleaningState().attempts.values()]}),reload:()=>loadLiveCleaning({quiet:true})};`;
+const boot=`window.__queueQA={setup:payloads=>{LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';LIVE_RUNTIME.authGeneration++;LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_qa_fixture_not_a_real_key_1234567890',featureFlags:{optionalCleaningWorkflow:true,photoUploadSnapshot:true}});state.remote=initialRemoteState();state.role='maid';state.liveView='my';state.remote.auth={...state.remote.auth,status:'authenticated',user:{profileId:'${id(1)}',role:'maid',displayName:'QA 메이드'},session:{accessToken:'qa-fixture',expiresAt:Date.now()+3600000}};for(const key of ['rooms','notifications','complaints','availability','cleaningHistory'])Object.assign(state.remote[key],{status:'ready',lastSuccessAt:new Date().toISOString()});Object.assign(cleaningState(),{status:'ready',assignments:${JSON.stringify(assignments)},attempts:new Map(${JSON.stringify(attempts.map((a,i)=>[assignments[i].assignmentId,a]))}),photoSlots:new Map(payloads.map(p=>[p.attemptId,p])),expandedMaidAssignments:new Set(${JSON.stringify(assignments.map(a=>a.assignmentId))}),maidAssignmentsInitialized:true});syncAuthState(state);render();},get:()=>({queue:LIVE_PHOTO_QUEUE.length,running:livePhotoQueueRunning,busy:cleaningState().busy,slots:[...cleaningState().photoSlots.values()],attempts:[...cleaningState().attempts.values()]}),refreshDetail:id=>typeof loadLiveMaidDetail==='function'?loadLiveMaidDetail(id,{force:true}):loadLiveCleaning({quiet:true})};`;
 const browser=await chromium.launch({headless:true});
 const helpers='window.__queueQA.merge=(incoming,current)=>mergeLivePhotoSlotRevisions(incoming,current);window.__queueQA.submit=id=>submitLiveCleaning(id);';
 const page=await browser.newPage({viewport:{width:390,height:900},serviceWorkers:'block'});
@@ -36,6 +36,8 @@ await page.route('**/*',async route=>{
   if(path==='/v1/notifications')return json(route,{notifications:[],nextCursor:null});
   if(path==='/v1/rooms/candles')return json(route,{items:assignments.map(a=>({roomId:a.roomId,count:0,roomStateVersion:1})),nextCursor:null});
   if(path==='/v1/complaints')return json(route,{complaints:[],nextCursor:null});
+  if(path==='/v1/notifications/unread-count')return json(route,{unreadCount:0});
+  if(path==='/v1/attempts/current/batch')return json(route,{items:assignments.filter(a=>request.postDataJSON().assignmentIds.includes(a.assignmentId)).map(a=>({assignmentId:a.assignmentId,assignmentRevision:a.revision,attempt:attempts.find(t=>t.assignmentId===a.assignmentId)}))});
   if(path==='/v1/attempts/current')return json(route,{attempt:attempts[assignments.findIndex(a=>a.assignmentId===url.searchParams.get('assignmentId'))]});
   if(path.startsWith('/v1/photos/'))return route.fulfill({contentType:'image/jpeg',body:jpeg});
   const i=attempts.findIndex(a=>path.startsWith('/v1/attempts/'+a.attemptId+'/'));
@@ -64,10 +66,12 @@ try{
   await page.evaluate(p=>__queueQA.setup(p),[payload(0),payload(1)]);
   await mkdir('WIREFRAME/QA/screenshots',{recursive:true});
   await page.screenshot({path:`WIREFRAME/QA/screenshots/photo-queue-idle-${process.env.RMS_QA_BASELINE?'before':'after'}-390.png`});
+  if(!process.env.RMS_QA_BASELINE)assert.equal(await page.locator('.live-strip:visible').count(),0);
   await gallery(0).setInputFiles(files(1));await until(()=>!!releaseUpload);
+  assert(await page.locator('[data-live-photo-queue-status]').isVisible());
   await page.locator(`[data-action="cleaning-start"][data-id="${assignments[1].assignmentId}"]`).click();
   await page.waitForFunction(()=>!__queueQA.get().busy);
-  holdRead=true;await page.evaluate(()=>{void __queueQA.reload();});
+  holdRead=true;await page.evaluate(id=>{void __queueQA.refreshDetail(id);},assignments[0].assignmentId);
   await until(()=>!!releaseRead);
   holdUploads=false;releaseUpload();releaseUpload=null;
   await page.waitForFunction(()=>!__queueQA.get().running);
@@ -120,10 +124,15 @@ try{
   await page.locator('[data-action="nav"][data-view="more"]:visible').first().click();
   assert((await page.locator('[data-live-photo-queue-status]').innerText()).includes('4장'));
   holdUploads=false;releaseUpload();releaseUpload=null;await settled();
+  if(!process.env.RMS_QA_BASELINE)assert.equal(await page.locator('.live-strip:visible').count(),0);
   assert.equal(slots[0][0].photos.length,4);assert.equal(slots[1][0].photos.length,2);assert.equal(maxActive,1);
   await page.locator('[data-action="nav"][data-view="my"]:visible').first().click();await settled();
   await page.waitForFunction(()=>__queueQA.get().slots.reduce((n,p)=>n+p.slots[0].photoCount,0)===6);
-  assert.equal(await page.locator('[data-cleaning-photo-item]').count(),6);
+  for(const assignment of assignments){
+    const toggle=page.locator(`[data-action="cleaning-maid-room-toggle"][data-id="${assignment.assignmentId}"]`);
+    if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
+  }
+  await page.waitForFunction(()=>document.querySelectorAll('[data-cleaning-photo-item]').length===6);
   assert.equal(await page.locator(`[data-action="cleaning-submit"][data-id="${assignments[1].assignmentId}"]`).isDisabled(),false);
   console.log('[ok] 2-room photo additions need no separate completion; navigation keeps serial uploads and submission guards');
 
@@ -159,4 +168,4 @@ try{
   console.log('[ok] another room submits in one click while an unrelated room uploads');
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
   console.log('[ok] 360/390/768/1440px, nonblank maid screen, no console/page errors; synthetic writes only');
-}finally{releaseUpload?.();releaseRead?.();await browser.close();}
+}catch(e){console.error({unexpected,errors});throw e;}finally{releaseUpload?.();releaseRead?.();await browser.close();}
