@@ -189,26 +189,31 @@ try{
   if(process.env.RMS_QA_SCOPE==='balanced'){
     await setup('admin');
     await page.locator('[data-action="cleaning-tab"][data-tab="assignment-today"]').click();
-    const select=page.locator('[data-control="assignment-preview-strategy"]');
-    assert.equal(await select.inputValue(),'balanced_zone_fee');
-    await click('cleaning-preview');
-    await settled();
-    for(const value of ['proximity','fee_balance','room_count_balance']){
-      await select.selectOption(value);await settled();
+    const card=page.getByRole('region',{name:'청소 자동 배정'});
+    await card.waitFor();
+    assert.equal(await card.getByRole('combobox').count(),0);
+    for(const width of [360,390,768,1440]){
+      await page.setViewportSize({width,height:900});
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(width===390){
+        await card.evaluate(element=>element.scrollIntoView({block:'center',behavior:'instant'}));
+        await card.screenshot({path:resolve('WIREFRAME/QA/screenshots/balanced-preview-390.png')});
+      }
     }
+    const preview=card.getByRole('button',{name:'미리보기',exact:true});
+    await preview.focus();
+    await preview.press('Enter');
+    await card.getByRole('button',{name:'다시 추천받기'}).click();
+    await settled();
     const manual=page.locator('[data-control="live-assignment-maid"]:enabled').filter({has:page.locator('option[value="'+ids.maid2+'"]')}).first();
     assert(await manual.isEnabled());
     await manual.selectOption('');
     await manual.selectOption(ids.maid2);
     const writes=requests.filter(r=>r.method==='POST');
-    assert.deepEqual(writes.map(r=>r.payload.strategy),['balanced_zone_fee','proximity','fee_balance','room_count_balance']);
+    assert.deepEqual(writes.map(r=>r.payload.strategy),['balanced_zone_fee','balanced_zone_fee']);
     assert(writes.every(r=>r.path==='/v1/assignments/preview'&&r.payload.serviceDate===date));
-    for(const width of [360,390,768,1440]){
-      await page.setViewportSize({width,height:900});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      if(width===390)await page.locator('#assignment-random-title').locator('..').screenshot({path:resolve('WIREFRAME/QA/screenshots/balanced-strategy-390.png')});
-    }
     assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
-    console.log('PASS four strategy selections, preview-only requests, four widths');await browser.close();process.exit(0);
+    console.log('PASS balanced previews, keyboard activation, manual assignment, preview-only requests, four widths');await browser.close();process.exit(0);
   }
   if(process.env.RMS_QA_SCOPE==='reclean'){
     const path='/v1/inspections/'+ids.submission+'/reject';
