@@ -30,6 +30,7 @@ const hook=`window.__axesQA={setup:rooms=>{
  state.remote.rooms.items=rooms;state.remote.roomProjection={date:'${date}',status:'ready',items:rooms,lastSuccessAt:new Date().toISOString()};Object.assign(state.remote.homeAssignments,{date:'2026-11-01',status:'ready',items:[]});cleaningState().status='ready';syncAuthState(state);rawCloseModal();render();
  },home:()=>{state.liveView='today';render();},snapshot:()=>({date:state.remote.roomProjection?.date,filter:state.remote.rooms.filter,view:state.liveView}),
  ${before?'':`quick:()=>{state.liveView='quickReservation';state.remote.operationalDate='2026-11-01';state.remote.roomProjection.date=state.remote.operationalDate;state.quickReservationAnchorDate=liveKstIsoDate();render();return loadLiveViewData();},
+ calendarStatus:status=>{const slice=state.remote.reservations;slice.calendarRangeKey=liveReservationCalendarRange().key;slice.calendarStatus=status;slice.calendarError=status==='stale'?{status:503}:null;render();},
  allocation:liveQuickAllocationStatus,refresh:()=>loadLiveRoomProjection(),axes:liveRoomAxes,nightDate:liveQuickNightDate,workflow:roomWorkflowFromRecords,primary:liveRoomPrimary,match:liveRoomMatchesFilter,normalize:normalizeRoomFilter,summary:roomAxisSummary,
  replace:rooms=>{state.remote.roomProjection.items=rooms;render();},date:date=>{state.remote.operationalDate=date;state.selectedDate=date;return loadLiveRoomProjection();},logout:()=>{LIVE_RUNTIME.authGeneration++;state.remote=initialRemoteState();render();},state:()=>state.remote.roomProjection,
  demoStages:()=>{const saved=state,room=ROOMS.find(r=>r.no==='211'),occupancy=room.occupancy,request=room.stayoverRequest;state=structuredClone(state);state.selectedDate='2026-08-15';state.time='10:00';state.reservations=[];state.manualAssignmentTargets=[];state.manualCleaningRequests={};state.cleaningTargets={};state.assignments={};state.cleaningSubmissions={};state.cleaningAttempts={qa:{id:'qa',room:'211',status:'upload',workDate:'2026-08-15',kind:'추가 청소'}};state.currentAttemptByRoom={'211':'qa'};room.occupancy='occupied';room.stayoverRequest=null;try{const result=[];for(const [job,status]of [['upload','upload'],['inspection','submitted'],['reclean','rejected'],['approved','approved']]){state.jobs['211']=job;state.cleaningAttempts.qa.status=status;result.push(demoRoomAxes('211'));}return result;}finally{state=saved;room.occupancy=occupancy;room.stayoverRequest=request;}},
@@ -168,6 +169,16 @@ try{
   await page.evaluate(input=>__axesQA.setup(input),serverRooms);
   await page.evaluate(()=>__axesQA.quick());
   const quickRow=no=>page.locator(`[data-quick-row="${no}"]`);
+  await page.evaluate(()=>__axesQA.calendarStatus('refreshing'));
+  assert(await quickRow('117').isVisible());
+  assert.equal(await page.locator('.quick-booking-page .notice-info').count(),0);
+  assert.equal(await page.locator('.live-strip:visible').count(),0);
+  await page.setViewportSize({width:390,height:900});
+  await page.screenshot({path:`${output}/quick-booking-refresh-390.png`});
+  await page.evaluate(()=>__axesQA.calendarStatus('stale'));
+  assert.match(await page.locator('.quick-booking-page [role="alert"]').innerText(),/이전 예약 일정/);
+  await page.evaluate(()=>__axesQA.calendarStatus('ready'));
+  assert.equal(await page.locator('.quick-booking-page [role="alert"]').count(),0);
   for(const [no,tone] of [['117','ready'],['211','scheduled'],['350','attention'],['516','attention'],['629','attention']]){
     const row=quickRow(no),header=row.getByRole('rowheader'),todayCell=row.locator(`[data-date="${date}"]`);
     assert.equal(await header.getAttribute('data-quick-status'),tone);
@@ -204,6 +215,11 @@ try{
   for(const width of [360,390,768,1440]){
     await page.setViewportSize({width,height:900});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    const help=page.getByRole('button',{name:'간편 예약 사용 안내'});
+    await help.click();
+    assert(await page.getByRole('tooltip').filter({hasText:'빈 날짜'}).isVisible());
+    await page.keyboard.press('Escape');
+    assert.equal(await help.getAttribute('aria-expanded'),'false');
     const colors=await page.locator('.quick-room-info[data-quick-status]').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor));
     assert.equal(new Set(colors).size,3);
     if(width===390||width===1440){
