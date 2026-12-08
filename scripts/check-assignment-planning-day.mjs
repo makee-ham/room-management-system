@@ -3,7 +3,8 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
 const html=readFileSync('WIREFRAME/index.html','utf8');
-const source=html.slice(html.indexOf('      function liveAssignmentCleaningDate('),html.indexOf('      function liveAssignmentScheduleBadges('));
+const rejectionSource=html.slice(html.indexOf('      function isRejectedAssignmentRound('),html.indexOf('      function assignmentRoomConflicts('));
+const source=rejectionSource+html.slice(html.indexOf('      function liveAssignmentCleaningDate('),html.indexOf('      function liveAssignmentScheduleBadges('));
 const today='2026-11-06',tomorrow='2026-11-07';
 let slice;
 const api=vm.runInNewContext(source+';({includes:liveAssignmentInPlanningDay,rows:liveAssignmentRows,date:liveAssignmentCleaningDate})',{
@@ -29,3 +30,12 @@ slice={serviceDate:tomorrow,assignments:[old],manualEdits:new Map(),draftSaveRes
 const rows=api.rows();assert.equal(rows.length,2);assert.equal(Math.abs(rows[0].feeSnapshot-rows[1].feeSnapshot),2000);assert.equal(slice.assignments[0],old,'source history is untouched');
 slice.serviceDate=today;assert.equal(api.rows().length,3,'today retains unresolved workflow');
 console.log('PASS: tomorrow physical-completion scope, unknown-status/date conservatism, actual fee totals and immutable history');
+
+// The server retains the current assignment revision of each rejected round for history.
+const rejected={...old,cleaningTargetId:'checkout',targetStatus:'rejected'};
+const rejectedReclean={...rejected,cleaningTargetId:'first-reclean',cleaningKind:'reclean',targetStatus:null,attemptStatus:'rejected'};
+const active={...rejectedReclean,cleaningTargetId:'next-reclean',targetStatus:'notified',attemptStatus:'scheduled'};
+slice={...slice,assignments:[active,rejected,rejectedReclean],preview:null,manualEdits:new Map([['checkout',{...rejected,serviceDate:today,targetStatus:'draft_assigned'}]])};
+assert.deepEqual(Array.from(api.rows(),row=>row.cleaningTargetId),['next-reclean']);
+assert.equal(slice.assignments.length,3);
+console.log('PASS: only the active round remains in planning after multiple rejections and stale local edits');
