@@ -12722,7 +12722,7 @@
         const eligible=slice.planningAvailability?.status==='ready'?slice.planningAvailability.candidates:null;
         const unavailable=!eligible?.length||(!active&&!loading&&!unassigned.length)||!!uncertainLiveMutation;
         const ruleText='가능한 한 많은 객실을 배정하면서 메이드별 총 청소요금 차이를 객실 한 건 요금 이내로 맞추는 것이 목표예요. 같은 엘리베이터와 가까운 층을 우선하고 요금 차이가 크면 가까운 구역도 함께 고려해요.';
-        const actions=button(active?'다시 추천받기':'미리보기','cleaning-preview',active?'outline':'primary',slice.busy||unavailable?'disabled':'')+(active?button('추천 취소','cleaning-preview-clear','outline',slice.busy?'disabled':''):'');
+        const actions=button(active?'다시 추천받기':'배정하기','cleaning-preview',active?'outline':'primary',slice.busy||unavailable?'disabled':'')+(active?button('추천 취소','cleaning-preview-clear','outline',slice.busy?'disabled':''):'');
         const proposals=slice.preview?.proposedAssignments||[];
         const summary={assigned:proposals.length,skipped:unassigned.length};
         return renderAssignmentRandomView({eligibleCount:eligible?.length??'—',unassigned,summary,active,actions,title:'청소 자동 배정',ruleText})+(active?'<div data-cleaning-preview-errors>'+(proposals.length?'':'<p class="room-action-reason">제안 0건</p>')+[...(slice.preview.blockedTargets||[]),...(slice.preview.remainingUnassignedTargets||[])].map(row=>'<p class="room-action-reason">'+esc(cleaningTargetLabel(row))+' · '+esc(cleaningTargetReason(row))+'</p>').join('')+'</div>':'')+(slice.commitImpactStatus==='error'?cleaningErrorMarkup(slice.commitImpactError):'');
@@ -13076,7 +13076,7 @@
         const ownsRequest=()=>slice===cleaningState()&&generation===LIVE_RUNTIME.authGeneration&&slice.previewRequest===request;
         const current=()=>ownsRequest()&&slice.serviceDate===request.serviceDate&&slice.loadRevision===revision&&!noticeLiveOperationalDay();
         slice.previewRequest=request;slice.preview=null;
-        slice.busy=true;slice.operation='배정 미리보기';slice.error=null;
+        slice.busy=true;slice.operation='자동 배정 중';slice.error=null;
         render();
         try{
           const {data}=await apiRequest('/v1/assignments/preview',{method:'POST',body:request});
