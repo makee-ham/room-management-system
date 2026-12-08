@@ -853,7 +853,7 @@ for (const contract of [
   '--quick-room-col:112px',
   'class="quick-room-link"',
   'tabindex="${rowIndex===0?',
-  '${room.no}호 객실 상세 열기',
+  '${esc(no)}호 객실 상세 열기 · 오늘 ${esc(status.label)}',
   "if(state.adminView==='quickReservation'&&!state.detail)rememberQuickGridViewport()",
   '검색어 또는 객실 유형 필터를 바꿔 주세요.',
   'rowIndex===0&&iso===focusDate',
