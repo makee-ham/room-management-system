@@ -18,7 +18,7 @@ const saved = [];
 const message = [];
 let slice = reset(today);
 function reset(date) {
-  return { serviceDate: date, loadRevision: 1, previewStrategy: 'balanced_zone_fee', previewRequest: null,
+  return { serviceDate: date, loadRevision: 1, previewRequest: null,
     preview: null, busy: false, error: null, assignments: [], manualEdits: new Map(),
     draftSaveResults: new Map(), draftIdempotencyKeys: new Map(), commitImpact: { committableDrafts: [] } };
 }
@@ -33,7 +33,7 @@ class FixtureError extends Error {
 const runtime = {authGeneration: 1};
 const bindings = {
   LIVE_RUNTIME: runtime, cleaningState: () => slice, cleaningActor: role => role !== 'maid',
-  document: {activeElement: null}, render() {}, toast: text => message.push(text),
+  render() {}, toast: text => message.push(text),
   apiErrorCopy: error => error.message, uncertainLiveMutation: null, noticeLiveOperationalDay: () => false,
   ApiRequestError: FixtureError, liveInstructionEdit: () => null,
   liveAssignmentRows: () => slice.preview?.proposedAssignments || [], liveAssignmentRoomsCanSave: () => true,
@@ -50,7 +50,6 @@ const bindings = {
   },
 };
 const api = vm.runInNewContext([
-  sourceBetween('const ASSIGNMENT_STRATEGIES =', 'function renderLiveRandomAssignmentCard'),
   sourceBetween('function assignmentRoomConflicts(', 'function liveAssignmentRoomsCanSave('),
   sourceBetween('async function previewLiveAssignments(', 'function demoInstructionEditor('),
   sourceBetween('async function saveAndNotifyLiveAssignments(', 'function openLiveAssignmentManagement('),
@@ -59,48 +58,42 @@ const api = vm.runInNewContext([
 ].join('\n'), bindings);
 const payloads = () => requests.map(r => ({...r.body}));
 
-// Three requests for the same date, including an A→B→A transition. Only the last A owns the state.
+// Repeated previews for the same day use the same strategy. Only the latest request owns the result.
 const first = api.preview();
-const second = api.preview('fee_balance');
-const third = api.preview('balanced_zone_fee');
-assert.deepEqual(payloads(), ['balanced_zone_fee','fee_balance','balanced_zone_fee'].map(strategy => ({serviceDate:today,strategy})));
+const second = api.preview();
+const third = api.preview();
+assert.deepEqual(payloads(), Array.from({length:3}, () => ({serviceDate:today,strategy:'balanced_zone_fee'})));
 await api.save();
 assert.deepEqual(saved, []);
-answer(requests[0], 'old-proximity');
+answer(requests[0], 'older');
 await first;
 assert.equal(slice.busy, true);
 assert.equal(slice.preview, null);
-answer(requests[2], 'new-proximity');
+answer(requests[2], 'latest');
 await third;
-requests[1].reject(new Error('stale fee failure'));
+requests[1].reject(new Error('stale preview failure'));
 await second;
 assert.equal(slice.error, null);
-assert.equal(slice.preview.proposedAssignments[0].maidProfileId, 'new-proximity');
+assert.equal(slice.preview.proposedAssignments[0].maidProfileId, 'latest');
 assert.equal(message.length, 0);
 
-// Changing the strategy drops unsaved auto suggestions immediately and can save only the newly reviewed rows.
-const nearby=api.preview('proximity');
-assert.deepEqual({...requests.at(-1).body},{serviceDate:today,strategy:'proximity'});
-answer(requests.at(-1),'nearby');
-await nearby;
-const countRequest = api.preview('room_count_balance');
+// Recalculating discards unsaved suggestions. Saving uses only the newly reviewed rows.
+const recalculated = api.preview();
 assert.equal(slice.preview, null);
 await api.save();
 assert.deepEqual(saved, []);
-answer(requests.at(-1), 'count-recommendation');
-await countRequest;
-assert.deepEqual({...requests.at(-1).body}, {serviceDate:today,strategy:'room_count_balance'});
+answer(requests.at(-1), 'reviewed');
+await recalculated;
 assert.equal(saved.length, 0);
 await api.save();
-assert.deepEqual(saved, ['count-recommendation']);
+assert.deepEqual(saved, ['reviewed']);
 
 // Switching days releases an in-flight read; its failure must not unlock or overwrite tomorrow's new read.
-const previousDay = api.preview('fee_balance');
+const previousDay = api.preview();
 const previous = requests.at(-1);
 api.date(tomorrow);
-assert.equal(slice.previewStrategy, 'balanced_zone_fee');
 assert.equal(slice.busy, false);
-const nextDay = api.preview('fee_balance');
+const nextDay = api.preview();
 previous.reject(new Error('old day failure'));
 await previousDay;
 assert.equal(slice.busy, true);
@@ -108,7 +101,7 @@ assert.equal(slice.error, null);
 answer(requests.at(-1), 'tomorrow');
 await nextDay;
 assert.equal(slice.preview.serviceDate, tomorrow);
-assert.deepEqual({...requests.at(-1).body}, {serviceDate:tomorrow,strategy:'fee_balance'});
+assert.deepEqual({...requests.at(-1).body}, {serviceDate:tomorrow,strategy:'balanced_zone_fee'});
 
 // A mismatched server day, a failed read, and an account switch all fail closed.
 const wrongDay = api.preview();
@@ -128,8 +121,7 @@ answer(requests.at(-1), 'other user');
 await oldSession;
 assert.equal(slice.preview, null);
 const numberOfRequests = requests.length;
-await api.preview('invalid strategy');
 slice.busy = true;
-await api.preview('fee_balance');
+await api.preview();
 assert.equal(requests.length, numberOfRequests);
-console.log('PASS: four strategies, stale success/failure, A→B→A, switching days/accounts, retry, reviewed-only save');
+console.log('PASS: fixed balanced strategy, repeated previews, stale success/failure, switching days/accounts, retry, reviewed-only save');
