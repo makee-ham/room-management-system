@@ -2146,7 +2146,7 @@ if (currentAdminTodayStart < 0 || currentAdminTodayEnd < 0) {
 const currentAdminToday = html.slice(currentAdminTodayStart, currentAdminTodayEnd);
 for (const required of [
   "renderAccordion('assignment','내일 청소 배정'",
-  "renderAccordion('inspection','청소 검수'",
+  "inspectionQueueShortcut(",
 ]) {
   if (!currentAdminToday.includes(required)) throw new Error(`Admin-home core item missing: ${required}`);
 }
@@ -2214,7 +2214,7 @@ console.log('Maid pay ledger notification regression contracts: passed');
 
 const inspectionWordingContracts = [
   "cleaningTabButton('inspection','검수 대상 목록',tabCounts.inspection)",
-  "button('검수 대상 목록 열기','go-inspection','outline')",
+  'data-action="go-inspection"><strong>검수 대기</strong>',
   "inspection:'검수 요청됨'",
   "next:'검수 대상 목록 탭에서 639호 전체 제출을 검수하세요.'",
   '관리자에게 처리해야 할 업무 큐는 `검수 대상 목록`',
