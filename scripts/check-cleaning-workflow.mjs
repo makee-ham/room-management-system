@@ -326,7 +326,7 @@ try{
         await card.screenshot({path:resolve('WIREFRAME/QA/screenshots/balanced-preview-390.png')});
       }
     }
-    const preview=card.getByRole('button',{name:'미리보기',exact:true});
+    const preview=card.getByRole('button',{name:'배정하기',exact:true});
     await preview.focus();
     await preview.press('Enter');
     await card.getByRole('button',{name:'다시 추천받기'}).click();
