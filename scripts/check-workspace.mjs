@@ -1858,7 +1858,7 @@ for (const contract of [
   'data-type="${item.id}" aria-pressed="${state.roomTypeFilter===item.id}"',
   "typeId==='all'||ROOM_TYPES[typeId]",
   'id="quick-grid-mobile-header"',
-  '.quick-grid-mobile-header { position:sticky; top:var(--topbar);',
+  '.quick-grid-mobile-header { position:sticky; top:var(--header-bottom);',
   '.quick-grid-scroller .quick-grid-header { display:none; }',
   'function syncQuickGridHorizontalScroll(source)',
   "['quick-grid-scroller','quick-grid-mobile-header'].includes(target?.id)",

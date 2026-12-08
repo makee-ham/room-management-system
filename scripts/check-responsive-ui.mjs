@@ -99,7 +99,14 @@ try{
   await modal('room-metadata',()=>action('edit-room-info').click());
   await action('back').click();await action('room-detail').waitFor();
   await nav('quickReservation');await check('quick-reservation');
-  await action('quick-reservation-enter-fullscreen').click();await check('calendar-fullscreen');await page.keyboard.press('Escape');
+  await action('quick-reservation-enter-fullscreen').click();await check('calendar-fullscreen');
+  const fullscreen=page.locator('.quick-grid-shell.is-fullscreen');
+  await fullscreen.locator('.quick-date-cell[tabindex="0"]').focus();
+  await page.keyboard.press('Tab');
+  assert(await fullscreen.evaluate(shell=>shell.contains(document.activeElement)),'Tab escaped fullscreen reservation grid');
+  await page.keyboard.press('Shift+Tab');
+  assert(await fullscreen.locator('.quick-date-cell[tabindex="0"]').evaluate(cell=>cell===document.activeElement),'Shift+Tab did not return to the selected date');
+  await page.keyboard.press('Escape');
   await nav('cleaning');await action('cleaning-tab','[data-tab="assignment-today"]').click();await check('assignment-today');
   await modal('new-cleaning',()=>action('new-cleaning').click());
   for(const tab of ['assignment-tomorrow','progress','inspection','done']){await action('cleaning-tab',`[data-tab="${tab}"]`).click();await check('cleaning-'+tab);}
