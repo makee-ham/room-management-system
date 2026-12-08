@@ -1564,7 +1564,7 @@ for (const contract of [
   "notificationAudienceKey('maid',signedInMaidId())",
   'renderNotificationListMarkup({key',
   'notificationUnreadCount(key)',
-  '배정·검수 결과·취소·마감·주급 업데이트를 시간순으로 확인합니다.',
+  'filter:state.notificationFilter,includeActivity:true',
 ]) {
   if (!maidAlertsSource.includes(contract)) throw new Error(`Maid event notification contract missing: ${contract}`);
 }
@@ -2177,7 +2177,7 @@ const notificationContracts = [
   "data-action=\"notification-mark-all-read\"",
   "data-action=\"notification-toggle-push\"",
   'NOTIFICATION_BUNDLE_WINDOW_MINUTES=10',
-  '서비스 워커',
+  'aria-label="알림 필터"',
   "const alertCount=notificationUnreadCount(notificationAudienceKey())",
   "if(actorRole==='maid')",
   "if(/청소 전체 제출|검수 요청|재검수 요청/.test(text))",
@@ -2671,7 +2671,7 @@ for(const contract of [
   'function liveReservationCalendarSnapshot(',
   'function scheduleLiveReservationRoomSelection(',
   "_syncState:'saving'",
-  '화면에 먼저 반영하고 서버에 저장하고 있습니다.',
+  'role="status">예약 변경 중</span>',
   'async function loadLiveViewData(view=currentView()',
   "if(view==='today'){add(liveLoaderTask('payroll'",
   'function renderLiveSurface()',
