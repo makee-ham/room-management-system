@@ -151,27 +151,24 @@ try{
     photoSlots=['issue-proof','bomb-proof','cleaning-proof'].map((slotKey,i)=>({...collectionSlot(),slotId:[ids.slot3,ids.slot2,ids.slot1][i],slotKey,displayOrder:i,required:i===2,maxPhotos:i===2?20:10}));
     await setup('maid');
     const task=page.locator('[data-maid-room-task]').first();
-    const camera=task.locator('[data-slot-kind="cleaning-proof"] [data-upload-source="camera"]');
-    const candle=task.getByLabel('확인한 촛불 수량');
+    const overview=task.locator('.maid-work-overview');
+    const report=task.locator('.maid-report-actions');
     const submit=task.getByRole('button',{name:'검수 요청 제출'});
-    assert(await task.getByRole('button',{name:'고객 미퇴실 신고'}).isVisible());
-    assert.equal(await task.getByRole('button',{name:'담당 취소 요청'}).count(),0);
+    const send=report.getByRole('button',{name:'폭탄방 신고',exact:true});
+    assert(await report.getByRole('button',{name:'고객 미퇴실 신고'}).isVisible());
+    assert(await report.getByRole('button',{name:'담당 취소 요청'}).isDisabled());
     assert(await submit.isDisabled());
     for(const width of [360,390,768,1440]){
       await page.setViewportSize({width,height:900});
-      const y=async el=>(await el.boundingBox()).y;
-      assert(await y(camera)<await y(candle)&&await y(candle)<await y(submit));
-      assert(await task.locator('[data-slot-kind="bomb-proof"]').isHidden());
-      assert(await task.locator('[data-slot-kind="issue-proof"]').isHidden());
+      assert(await overview.isVisible());
+      for(const slot of ['cleaning-proof','issue-proof','bomb-proof'])assert(await task.locator('[data-slot-kind="'+slot+'"]').isVisible());
+      assert(await overview.evaluate(el=>el.compareDocumentPosition(document.querySelector('[data-flat-cleaning-photos]'))&Node.DOCUMENT_POSITION_FOLLOWING));
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       if(width===390){
-        await task.locator('[data-slot-kind="cleaning-proof"]').evaluate(el=>window.scrollBy(0,el.getBoundingClientRect().top-76));
+        await overview.evaluate(el=>window.scrollBy(0,el.getBoundingClientRect().top-76));
         await page.screenshot({path:'WIREFRAME/QA/screenshots/work-maid-submit-390.png'});
       }
     }
-    const bomb=task.locator('summary').filter({hasText:'폭탄방 신고'});
-    await bomb.press('Enter');
-    const send=task.getByRole('button',{name:'폭탄방 신고 제출'});
     assert(await send.isDisabled());
     await task.locator('[data-slot-kind="bomb-proof"] [data-upload-source="gallery"]').setInputFiles({name:'proof.png',mimeType:'image/jpeg',buffer:fixtureImage});
     await page.waitForFunction(()=>!document.querySelector('[data-action="cleaning-bomb-review"]').disabled);
@@ -179,7 +176,7 @@ try{
     await send.click();await page.getByRole('dialog').waitFor();await page.keyboard.press('Escape');
     assert(await submit.isDisabled(),'Optional evidence cannot satisfy the required cleaning photo');
     assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
-    console.log('PASS: required photo first, candle and submit next, optional reports closed, evidence upload enables report only, four widths');
+    console.log('PASS: restored work overview, report actions and all photo slots visible, evidence enables report only, four widths');
     await browser.close();process.exit(0);
   }
   if(process.env.RMS_QA_SCOPE==='rejected-rounds'){
@@ -234,13 +231,13 @@ try{
     for(const kind of ['reclean','stayover','additional']){
       resetMaid();assignments[0].cleaningKind=kind;
       await setup('maid');
-      await page.locator('summary').filter({hasText:'폭탄방 신고'}).first().waitFor();
+      await page.getByRole('button',{name:'폭탄방 신고',exact:true}).waitFor();
       assert.equal(await report.count(),0);
       if(kind==='reclean'){
         for(const width of [360,390,768,1440]){
           await page.setViewportSize({width,height:900});
           assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-          if(width===390)await page.locator('details').filter({has:page.locator('summary').filter({hasText:'폭탄방 신고'})}).last().screenshot({path:resolve('WIREFRAME/QA/screenshots/maid-reclean-report-actions-390.png')});
+          if(width===390)await page.locator('.maid-report-actions').screenshot({path:resolve('WIREFRAME/QA/screenshots/maid-reclean-report-actions-390.png')});
         }
       }
     }
@@ -568,7 +565,6 @@ try{
   assert.equal(await general().evaluate(input=>input.multiple),true,'mobile gallery supports one multi-image selection');
   assert.equal(await general().getAttribute('capture'),null,'gallery is not forced into single-shot camera mode');
   const issueMemo=()=>page.locator(`#cleaning-issue-memo-${ids.attempt}`);
-  await page.getByText('특이사항 신고',{exact:true}).filter({visible:true}).first().click();
   await issueMemo().fill('QA draft survives photo selection');
   failCollectionAfter=1;
   await general().setInputFiles(files(3));await settled();
@@ -593,7 +589,6 @@ try{
   await general().setInputFiles(files(13));await settled();assert.equal(photoSlots[0].photos.length,20,'existing seven plus one selection of thirteen is allowed');
   assert.equal(await issueMemo().inputValue(),'QA draft survives photo selection');
   await page.locator(`[data-photo-slot="${ids.slot1}"] [data-action="cleaning-photo-delete"]`).first().click();await settled();assert.equal(photoSlots[0].photos.length,19);assert.equal(await general().isDisabled(),false);
-  await page.locator('summary').filter({hasText:'폭탄방 신고'}).click();
   await page.locator(`[data-slot="${ids.slot2}"][data-upload-source="gallery"]`).setInputFiles(files(1));await settled();
   await click('cleaning-bomb-review');await page.locator('#cleaning-bomb-memo').fill('QA bomb report');await click('cleaning-bomb-save');await settled();
   assert.deepEqual(requests.filter(item=>item.path.endsWith('/bomb-room-reports')).at(-1).payload.evidencePhotoIds,photoSlots[1].photos.map(photo=>photo.photoId));
