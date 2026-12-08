@@ -86,7 +86,13 @@ try{
    await action('live-room-export').click();await page.getByRole('dialog').waitFor();await page.keyboard.press('Tab');assert(await page.getByRole('dialog').evaluate(e=>e.contains(document.activeElement)));await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});await page.waitForFunction(()=>document.activeElement?.dataset.action==='live-room-export');
    await action('live-room-export').click();await page.getByRole('dialog').waitFor();await page.goBack();await page.getByRole('dialog').waitFor({state:'hidden'});assert.equal((await page.evaluate(()=>__axesQA.snapshot())).filter,'arrival');
    await card('211').locator('[data-action="open-live-room-reservation-status"]').click();await page.getByRole('dialog').waitFor();assert.match(await page.getByRole('dialog').innerText(),/211호/);await page.keyboard.press('Escape');
-   await card('211').locator('[data-action="open-live-room-detail"]').click();await page.getByRole('heading',{name:/211호/}).first().waitFor();await action('back').click();await card('211').waitFor();assert.deepEqual(await shown(),['211','629']);
+   await card('211').locator('[data-action="open-live-room-detail"]').click();await page.getByRole('heading',{name:/211호/}).first().waitFor();
+   await page.waitForFunction(()=>document.activeElement===document.querySelector('#main-content'));
+   await page.evaluate(()=>scrollTo({top:400,behavior:'instant'}));
+   const header=await page.locator('.topbar').boundingBox();
+   assert(await page.evaluate(()=>scrollY>0),'room detail must be scrolled');
+   assert.equal(header.y,0,'no banner: the scrolled header must meet the top edge');
+   await action('back').click();await card('211').waitFor();assert.deepEqual(await shown(),['211','629']);
    if([390,1440].includes(width)){await page.evaluate(()=>scrollTo(0,0));await shot(`filtered-${width}`);await card('211').scrollIntoViewIfNeeded();await shot(`turnover-${width}`);}
    await page.evaluate(()=>__axesQA.home());assert.equal(await page.locator('.today-summary > button').count(),4);assert.match(await shortcut('arrival').innerText(),/입실 예정 2개/);assert.match(await shortcut('checkout-due').innerText(),/퇴실 예정 1개/);
    if([390,1440].includes(width)){await page.evaluate(()=>scrollTo(0,0));await shot(`home-${width}`);}
