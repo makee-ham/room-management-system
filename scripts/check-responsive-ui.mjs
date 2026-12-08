@@ -87,7 +87,7 @@ try{
   await page.locator('#login-form').waitFor();await check('login');
   assert((await page.title()).includes('CASTLE THE ART'));assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
   await login('admin');await page.waitForTimeout(3500);
-  await check('admin-today');await page.locator('[data-action=toggle-section]:visible').filter({hasText:'청소 검수'}).first().click();await action('go-inspection').click();await page.waitForFunction(()=>document.querySelector('[data-action=cleaning-tab][data-tab=inspection]')?.getAttribute('aria-selected')==='true');
+  await check('admin-today');await action('go-inspection').click();await page.waitForFunction(()=>document.querySelector('[data-action=cleaning-tab][data-tab=inspection]')?.getAttribute('aria-selected')==='true');
   await nav('rooms');await check('rooms',{evidence:true});
   await page.locator('#room-search').fill('99999');await page.locator('#room-search').press('Enter');await check('room-empty');await page.locator('#room-search').fill('');await page.locator('#room-search').press('Enter');
   await modal('calendar',()=>action('open-calendar').click(),{keyboard:true});

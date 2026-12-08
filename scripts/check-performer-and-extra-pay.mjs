@@ -92,7 +92,7 @@ try{
   assert(await page.getByRole('button',{name:'추가 급여 저장'}).isDisabled());
 
   await setup('admin',false);await page.evaluate(()=>qa.history());
-  await page.getByRole('button',{name:'담당자·주급 정정'}).click();assert(await page.getByRole('button',{name:'주급 변동 확인'}).isDisabled());assert.equal(writes.length,0);
+  await page.getByText('담당자 관리',{exact:true}).click();await page.getByRole('button',{name:'담당자·주급 정정'}).click();assert(await page.getByRole('button',{name:'주급 변동 확인'}).isDisabled());assert.equal(writes.length,0);
   await setup('admin',true);await page.getByRole('button',{name:'급여 추가',exact:true}).click();
   await page.getByLabel('메이드',{exact:true}).selectOption(id(2));await page.getByLabel('지급 사유').fill('대청소 지원');
   await page.getByLabel('추가 금액 (원)').fill('0');await page.getByRole('button',{name:'추가 급여 저장'}).click();assert.equal(writes.length,0);
@@ -111,7 +111,7 @@ try{
   assert.equal(await page.locator('#cleaning-lifecycle-maid option').count(),2);
   await page.getByRole('button',{name:'담당 변경',exact:true}).click();await page.waitForFunction(()=>!document.getElementById('cleaning-handover-form'));
   const handover=writes.find(w=>w.path.endsWith('/lifecycle'));assert.equal(handover.body.action,'interrupt_handover');assert.equal(handover.body.payload.maidProfileId,id(2));assert.equal(handover.body.payload.deactivateOld,false);assert(handover.key);
-  await setup('admin',true);await page.evaluate(()=>qa.history());await page.getByRole('button',{name:'담당자·주급 정정'}).click();
+  await setup('admin',true);await page.evaluate(()=>qa.history());await page.getByText('담당자 관리',{exact:true}).click();await page.getByRole('button',{name:'담당자·주급 정정'}).click();
   await page.getByLabel('실제 담당자').selectOption(id(2));await page.getByLabel('변경 사유').fill('교대 확인');await page.getByRole('button',{name:'주급 변동 확인'}).click();
   await page.getByText(/이전 담당.*20,000/).waitFor();
   await page.evaluate(()=>qa.expire());const beforeExpiry=writes.length;
@@ -133,7 +133,7 @@ try{
   for(const stage of ['in_progress','submitted','approved','paid']){
     await setup('admin',true);correctionStage=stage;historyStatus=stage==='paid'?'approved':stage;
     if(stage==='in_progress')await page.evaluate(()=>qa.manage());
-    else {await page.evaluate(status=>qa.history(status),historyStatus);await page.getByRole('button',{name:'담당자·주급 정정'}).click();}
+    else {await page.evaluate(status=>qa.history(status),historyStatus);await page.getByText('담당자 관리',{exact:true}).click();await page.getByRole('button',{name:'담당자·주급 정정'}).click();}
     await page.getByLabel('실제 담당자').selectOption(id(2));await page.getByLabel('변경 사유').fill(stage+' 교대');
     await page.getByRole('button',{name:'주급 변동 확인'}).click();
     await page.getByText(new RegExp('이전 담당.*'+(['in_progress','submitted'].includes(stage)?'0원':'20,000'))).waitFor();

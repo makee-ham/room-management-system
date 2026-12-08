@@ -106,7 +106,7 @@ try{
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   for(const button of await card().locator('button').all()){const box=await button.boundingBox();if(box)assert(box.width>=44&&box.height>=44);assert(await button.getAttribute('aria-label')||await button.innerText());}
   await sleep(1900);
-  await card().locator('[data-action="open-live-room-detail"]').click();await page.getByText('350호 현재 상태',{exact:true}).waitFor();
+  await card().locator('[data-action="open-live-room-detail"]').click();await page.locator('.room-detail-page[data-room-number="350"]').waitFor();
   await page.getByRole('button',{name:'예약 관리',exact:true}).first().click();await page.getByText('350호 예약 상세·변경',{exact:true}).waitFor();
   await page.getByRole('button',{name:'예약 인원수 1명 늘리기'}).click();await page.getByText('350호 선택 기간 예약 가능',{exact:true}).waitFor();
   await action('submit-live-reservation-update').click();await page.getByRole('dialog').waitFor({state:'hidden'});
