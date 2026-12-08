@@ -61,6 +61,7 @@ await page.route('**/*',async r=>{
   if(path==='/v1/availability')return reply(r,{availability:[]});
   if(path==='/v1/assignment-change-requests')return reply(r,{requests:[]});
   if(path==='/v1/inspections')return reply(r,{submissions:[]});
+  if(path==='/v1/notifications/unread-count')return reply(r,{unreadCount:0});
   if(path==='/v1/checkout-incidents'||path==='/v1/notifications')return reply(r,{items:[],notifications:[],nextCursor:null});
   if(path==='/v1/assignments/drafts'){
     assert.equal(body.cleaningTargetId,replacement);assert.equal(body.expectedAssignmentVersion,1);assert.equal(body.maidProfileId,nextMaid);stage='draft';return reply(r,{assignment:draft});
@@ -89,13 +90,13 @@ try{
   mode='conflict';await button('배정 관리').click();await button('강제 회수').click();await button('강제 회수').click();
   await dialog.getByRole('heading',{name:'211호 배정 관리'}).waitFor();await settle();assert.equal(await button('강제 회수').count(),0);assert.equal(posts().length,1);
   await page.keyboard.press('Escape');
-  mode='lost';await button('배정 관리').click();await button('강제 회수').click();await button('강제 회수').click();await button('같은 요청 결과 확인').waitFor();
-  await button('같은 요청 결과 확인').click();await button('새 담당 지정').waitFor();await settle();
+  mode='lost';await button('배정 관리').click();await button('강제 회수').click();await button('강제 회수').click();await button('처리 결과 확인').waitFor();
+  await button('처리 결과 확인').click();await button('새 담당 지정').waitFor();await settle();
   assert.equal(posts().length,3);assert.equal(posts()[1].key,posts()[2].key);assert.notEqual(posts()[0].key,posts()[1].key);
   failRead=true;await button('새 담당 지정').click();await page.locator('#toast-region').getByText('배정 목록을 다시 조회해 주세요. 회수는 완료됐습니다.').waitFor();assert.equal(posts().length,3);
   failRead=false;await button('새 담당 지정').click();await page.locator('#cleaning-manual-draft-maid').waitFor();
   assert.deepEqual(await page.locator('#cleaning-manual-draft-maid option').evaluateAll(opts=>opts.map(o=>o.value)),['',nextMaid]);
-  await page.locator('#cleaning-manual-draft-maid').selectOption(nextMaid);await button('이 대상 초안 저장').click();await settle();assert.equal(stage,'draft');
+  await page.locator('#cleaning-manual-draft-maid').selectOption(nextMaid);await button('담당자 저장').click();await settle();assert.equal(stage,'draft');
   await page.locator('[data-action="cleaning-save-notify"]:visible').first().click();await settle();assert.equal(stage,'notified');
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
   console.log('PASS admin-only / null / read retry / 4 widths / Escape / submit race / same-key replay / replacement ID+version / partial failure / distinct successor / draft then notify');

@@ -67,7 +67,7 @@ await page.route('**/*',async route=>{
   if(path==='/v1/accounts')return reply(route,{accounts:[maid]});
   missing.push(method+' '+path);return reply(route,{error:{code:'QA_UNEXPECTED'}},400);
 });
-const setup=async(role='maid',view='done')=>page.evaluate(data=>__fixQA.setup(data),{role,view,assignment,attempt,payload:slots(),historyItem});
+const setup=async(role='maid',view='done',record=historyItem)=>page.evaluate(data=>__fixQA.setup(data),{role,view,assignment,attempt,payload:slots(),historyItem:record});
 const click=action=>page.locator(`[data-action="${action}"]:visible`).first().click();
 const settled=()=>page.waitForFunction(()=>{const s=__fixQA.state();return !s.busy&&!s.queue&&!s.running;});
 const shot=async name=>{await wait(150);await page.locator('#toast-region').evaluate(el=>el.replaceChildren());await page.evaluate(async()=>{document.activeElement?.blur();scrollTo({top:0,behavior:'instant'});await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});if(name.startsWith('submission-'))await page.locator('[data-cleaning-submission]').scrollIntoViewIfNeeded();await page.screenshot({path:`WIREFRAME/QA/screenshots/maid-fixes-${name}.png`,fullPage:!name.startsWith('submission-')});};
@@ -76,9 +76,18 @@ try{
   await setup('admin','more');assert.equal(await page.locator('[data-action="live-accounts-open"]').count(),0);await page.evaluate(()=>__fixQA.blocked());assert.equal(await page.getByRole('heading',{name:'계정 관리',exact:true}).count(),0);assert.equal(await page.evaluate(()=>__fixQA.accountRender()),'');
   const before=requests.length;for(const action of ['live-accounts-open','open-live-account-create','confirm-live-account-role','confirm-live-account-status','confirm-live-account-unlock','confirm-live-account-reset-password'])await page.evaluate(({action,id})=>{const b=document.createElement('button');b.dataset.action=action;b.dataset.id=id;b.dataset.role='admin';b.dataset.status='inactive';document.body.append(b);b.click();b.remove();},{action,id:maid.id});assert.equal(requests.length,before);assert.equal(await page.getByRole('dialog').count(),0);
   await shot('admin-more-390');await setup('developer','accounts');assert(await page.getByRole('heading',{name:'계정 관리',exact:true,level:2}).isVisible());await click('open-live-account-create');assert(await page.getByRole('dialog').isVisible());await page.keyboard.press('Escape');console.log('[ok] 계정 관리 개발자 전용 · 관리자 메뉴/직접 액션/구 이력 차단');
+  for(const [status,submissionId,timing] of [
+    ['not_submitted',null,'미제출 · 결정 전'],
+    ['pending',submission.id,'제출 시각 미확인 · 결정 전'],
+    ['approved',submission.id,'제출 시각 미확인 · 검수 시각 미확인'],
+    ['rejected',submission.id,'제출 시각 미확인 · 검수 시각 미확인']
+  ]){
+    await setup('maid','done',{...historyItem,inspectionStatus:status,submissionId,submittedAt:null,decidedAt:null});
+    assert(await page.locator('[data-live-cleaning-history]').getByText(timing,{exact:true}).isVisible());
+  }
   await setup();detailDelay=650;photoDelay=450;failPhoto=id(21);await click('live-cleaning-history-detail');assert(await page.getByText('제출 내역을 불러오는 중입니다.',{exact:true}).isVisible());assert.equal(await page.title(),'청소 상세 · CASTLE THE ART');await page.getByRole('heading',{name:'청소 사진',exact:true}).waitFor();assert.equal(await page.locator('.inspection-gallery img').count(),0);await page.locator('.inspection-gallery img').first().waitFor();assert(await page.getByText('불러오는 중',{exact:true}).count()>0);await page.locator('[data-action="live-inspection-photo-retry"]').waitFor();await page.waitForFunction(()=>!document.querySelector('.inspection-gallery')?.textContent.includes('불러오는 중'));assert.equal(photoMax,4);assert.equal(requests.filter(r=>r.path.includes(id(27))).length,0,'expired photo never fetched');
   failPhoto=null;await click('live-inspection-photo-retry');await page.waitForFunction(()=>document.querySelectorAll('.inspection-gallery img').length===7);assert.equal(await page.locator('.inspection-gallery img').evaluateAll(imgs=>imgs.every(img=>img.complete&&img.naturalWidth>0)),true);assert.equal(await page.locator('.candle-stepper-value strong').innerText(),'1개','do not restore an old submission over recovered candles');
-  await click('live-inspection-photo');await page.locator('.photo-viewer-visual img').waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});await click('back');await page.getByRole('button',{name:'사진·제출 상세',exact:true}).waitFor();assert.equal(await page.evaluate(()=>__fixQA.state().photoUrls),0);
+  await click('live-inspection-photo');await page.locator('.photo-viewer-visual img').waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});await click('back');await page.getByRole('button',{name:'제출 내역 보기',exact:true}).waitFor();assert.equal(await page.evaluate(()=>__fixQA.state().photoUrls),0);
   failDetail=true;await click('live-cleaning-history-detail');await page.getByRole('button',{name:'다시 불러오기'}).waitFor();failDetail=false;detailDelay=0;photoDelay=0;await click('live-cleaning-history-detail');await page.getByRole('heading',{name:'청소 사진',exact:true}).waitFor();await page.waitForFunction(()=>!document.querySelector('.inspection-gallery')?.textContent.includes('불러오는 중'));await shot('history-390');console.log('[ok] 내역 버튼 즉시 진입 · 4개 제한 점진 표시 · 실패 재시도 · 만료/확대/뒤로가기');
   await setup('maid','my');
   const section=page.locator('[data-cleaning-submission]');
@@ -114,7 +123,7 @@ try{
   candle.roomStateVersion++;assignedToMaid=false;
   const beforeRevocation=requests.length;
   await click('cleaning-submit-confirm');await settled();
-  await page.getByRole('heading',{name:'통보된 업무가 없습니다'}).waitFor();
+  await page.getByRole('heading',{name:'배정된 청소가 없습니다'}).waitFor();
   const afterRevocation=requests.slice(beforeRevocation);
   assert(afterRevocation.some(row=>row.path==='/v1/assignments'));
   assert(!afterRevocation.some(row=>row.path.startsWith('/v1/attempts/')));

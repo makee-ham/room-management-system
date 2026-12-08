@@ -126,7 +126,7 @@ try{
   }
   passed.push('후속 페이지 실패·중복·반복 cursor에 합계 확정 금지 · 송금 조회 실패는 해당 카드 GET만 재시도');
   for(const mode of ['', 'summary-mismatch']){
-    const f=await fixture({count:1,mode}),p=f.page;await p.evaluate(()=>window.__dataQA.start());await p.waitForFunction(()=>window.__dataQA.get().done);await sleep(40);await p.locator('[data-action="live-payroll-detail"]').click();await p.getByText('주급 산출 내역을 불러오는 중',{exact:true}).waitFor();await p.waitForFunction(()=>window.__dataQA.get().detail&&!window.__dataQA.get().detail.loading);const d=(await p.evaluate(()=>window.__dataQA.get())).detail;assert.equal(d.error,mode?'STALE_VERSION':undefined);const detailReads=f.requests.filter(r=>r.path==='/v1/payroll/entries'||r.path==='/v1/payroll/work-details');assert.equal(detailReads.length,5);assert(Math.max(...detailReads.map(r=>r.at))-Math.min(...detailReads.map(r=>r.at))<100);await f.close();
+    const f=await fixture({count:1,mode}),p=f.page;await p.evaluate(()=>window.__dataQA.start());await p.waitForFunction(()=>window.__dataQA.get().done);await sleep(40);await p.locator('[data-action="live-payroll-detail"]').click();await p.getByText('주급 내역을 불러오는 중',{exact:true}).waitFor();await p.waitForFunction(()=>window.__dataQA.get().detail&&!window.__dataQA.get().detail.loading);const d=(await p.evaluate(()=>window.__dataQA.get())).detail;assert.equal(d.error,mode?'STALE_VERSION':undefined);const detailReads=f.requests.filter(r=>r.path==='/v1/payroll/entries'||r.path==='/v1/payroll/work-details');assert.equal(detailReads.length,5);assert(Math.max(...detailReads.map(r=>r.at))-Math.min(...detailReads.map(r=>r.at))<100);await f.close();
   }
   passed.push('산출 상세 즉시 진입 · 독립 조회 병행 · 금액 summary 불일치 차단');
   {

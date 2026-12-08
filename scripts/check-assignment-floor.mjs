@@ -39,7 +39,7 @@ loads={a:[item('101'),item('102'),item('103')],b:[item('130')]};assert.equal(tri
 const balanceSource=source.slice(source.indexOf('      function assignmentFeeBalanceMarkup('),source.indexOf('      function renderAssignmentSummaryView('));
 const balance=vm.runInNewContext(balanceSource+';assignmentFeeBalanceMarkup',{money:n=>n+'원',assignmentPayStats:totals=>({gap:Math.max(...totals)-Math.min(...totals)})});
 assert.match(balance([{roomKey:'101',maidId:'a',fee:20000},{roomKey:'102',maidId:'a',fee:20000},{roomKey:'350',fee:900000},{roomKey:'350',fee:900000}],['a','b']),/총요금 차이 40000원 · 목표 20000원 이내 · 목표 초과/,'duplicate blocked fees cannot inflate the limit');
-assert.match(balance([{maidId:'a',fee:null}],['a','b']),/확인 불가/,'missing API fee is not zero');
+assert.match(balance([{maidId:'a',fee:null}],['a','b']),/총액을 비교할 수 없습니다/,'missing API fee is not zero');
 assert.match(balance([{maidId:'a',fee:20000,blocked:true},{maidId:'b',fee:20000}],['a','b']),/총요금 차이 0원/,'manual resolution of an old blocked preview counts actual ownership');
 loads={a:[],b:[],c:[]};
 const elevatorRooms=[item('556',{elevatorSnapshot:'C'}),item('639',{elevatorSnapshot:'C'}),item('623',{elevatorSnapshot:'A'}),item('720',{elevatorSnapshot:'A'}),item('657',{elevatorSnapshot:'B'}),item('662',{elevatorSnapshot:'B'})];
@@ -67,7 +67,7 @@ try{
   await page.locator('#login-id').fill('admin');await page.locator('#login-password').fill('admin1234');await page.locator('#login-form').press('Enter');await action('logout').waitFor();await page.locator('#toast-region .toast').waitFor({state:'hidden'});
   await action('nav','[data-view="cleaning"]').click();await action('cleaning-tab','[data-tab="assignment-tomorrow"]').click();
   assert.match(await page.title(),/CASTLE THE ART/);assert.match(page.url(),/^http:\/\/127\.0\.0\.1:/);
-  const trigger=page.getByRole('button',{name:'랜덤 배정 기준 사용 안내',exact:true}),tip=page.locator('#info-tip-random-assignment-rule');
+  const trigger=page.getByRole('button',{name:'자동 배정 기준 사용 안내',exact:true}),tip=page.locator('#info-tip-random-assignment-rule');
   for(const width of [360,390,768,1440]){
     await page.setViewportSize({width,height:900});await page.waitForTimeout(230);await trigger.scrollIntoViewIfNeeded();await trigger.click();await tip.waitFor({state:'visible'});
     assert.match(await tip.innerText(),/가장 비싼 객실 1건 요금 이내/);assert.match(await tip.innerText(),/같은 엘리베이터 → 가까운 층 → 가까운 호수/);

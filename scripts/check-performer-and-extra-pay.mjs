@@ -98,14 +98,14 @@ try{
   await page.getByLabel('추가 금액 (원)').fill('0');await page.getByRole('button',{name:'추가 급여 저장'}).click();assert.equal(writes.length,0);
   loseAddition=true;await page.getByLabel('추가 금액 (원)').fill('8000');await page.getByRole('button',{name:'추가 급여 저장'}).click();
   await page.waitForFunction(()=>!document.getElementById('payroll-addition-form'));
-  await page.getByRole('button',{name:'같은 요청 결과 확인'}).click();
-  await page.getByRole('button',{name:'같은 요청 결과 확인'}).waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'처리 결과 확인'}).click();
+  await page.getByRole('button',{name:'처리 결과 확인'}).waitFor({state:'hidden'});
   const additions=writes.filter(row=>row.path==='/v1/payroll/manual-additions');
   assert.equal(additions.length,2);assert.equal(additions[0].key,additions[1].key);assert.deepEqual(additions[0].body,additions[1].body);
   assert.equal(writes[0].body.amount,8000);assert.equal(writes[0].body.maidProfileId,id(2));assert(writes[0].key);
   const adjustment=await page.evaluate(()=>qa.adjustment());
-  assert.match(adjustment,/추가 급여.*8,000.*대청소 지원.*대상 주차 2026-11-23.*정산 가능 주차 2026-11-30.*미지급/s);
-  assert.match(adjustment,/담당 변경 · 가산.*실제 지급 주차 2026-11-30/s);
+  assert.match(adjustment,/추가 급여.*8,000.*대청소 지원.*대상 주 2026-11-23.*정산 가능 주 2026-11-30.*미지급/s);
+  assert.match(adjustment,/담당 변경으로 추가.*지급 주 2026-11-30/s);
   assert.match(await page.evaluate(()=>qa.totals()),/지급 대상.*19,000.*확정 청소비.*11,000.*예상 청소비.*16,000/s);
   await setup('admin',false);await page.evaluate(()=>qa.manage());await page.getByLabel('새 담당',{exact:true}).selectOption(id(2));
   assert.equal(await page.locator('#cleaning-lifecycle-maid option').count(),2);
@@ -144,7 +144,7 @@ try{
     await page.getByRole('button',{name:'주급 변동 확인'}).click();
     const start=writes.length,receiptsBefore=correctionReceipts.size;
     loseCorrection=true;await page.getByRole('button',{name:'변경 확정'}).click();
-    await page.getByRole('button',{name:'같은 요청 결과 확인'}).click();await page.getByRole('button',{name:'같은 요청 결과 확인'}).waitFor({state:'hidden'});
+    await page.getByRole('button',{name:'처리 결과 확인'}).click();await page.getByRole('button',{name:'처리 결과 확인'}).waitFor({state:'hidden'});
     const confirms=writes.slice(start).filter(row=>row.path==='/v1/cleaning/performer-corrections');
     assert.equal(confirms.length,2);assert.equal(confirms[0].key,confirms[1].key);assert.deepEqual(confirms[0].body,confirms[1].body);
     assert.equal(correctionReceipts.size,receiptsBefore+1,'synthetic server sees one correction for an identical retry');
