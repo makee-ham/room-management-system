@@ -157,8 +157,11 @@ try{
   // Enter quick booking from another service date. Use the real loader with synthetic records.
   delay=0;
   serverRooms=rooms.map(room=>({...room,occupied:false,arrival:{status:'NONE'},allocationReady:true,allocationBlocked:false,
-    pinSyncStatus:'verified',blockingReasonCodes:[],readinessReasonCodes:[],nextCheckInAt:null,displayCheckInAt:null,
-    reservationPhase:'none',detailConditionCodes:room.roomNumber==='350'?['ROOM_ISSUE_PRESENT']:[],cleaningRequired:['211','350','516','629'].includes(room.roomNumber)}));
+    pinSyncStatus:'unconfigured',blockingReasonCodes:[],readinessReasonCodes:[],nextCheckInAt:null,displayCheckInAt:null,
+    reservationPhase:'none',detailConditionCodes:room.roomNumber==='350'?['PIN_SYNC_WARNING','ROOM_ISSUE_PRESENT']:['PIN_SYNC_WARNING'],
+    cleaningRequired:['211','350','516','629'].includes(room.roomNumber)}));
+  Object.assign(serverRooms.find(room=>room.roomNumber==='762'),{allocationBlocked:true,allocationReady:false,
+    blockingReasonCodes:['OPERATION_BLOCKED'],readinessReasonCodes:['OPERATION_BLOCKED']});
   cards=['211','350'].map(no=>target(no,'notified',{maidProfileId:'qa-maid',planningDate:date}));
   cards.push(target('516','notified',{maidProfileId:'qa-maid',planningDate:'2026-11-01'}),target('629','cancelled'));
   unassigned=[];
@@ -180,6 +183,20 @@ try{
   assert.equal(await toneFor({...turnover,displayCheckOutAt:'2026-11-02T11:00:00+09:00'}),'attention');
   assert.equal(await toneFor({...turnover,roomWorkflow:{...turnover.roomWorkflow,scheduledKinds:['stayover']}}),'attention');
   assert.equal(await toneFor({...serverRooms[0],roomWorkflow:{complete:true,scheduledKinds:['checkout'],unscheduled:true}}),'attention');
+  const labelFor=(room,reserved=false)=>page.evaluate(({room,date,reserved})=>__axesQA.allocation(room,date,reserved).label,{room,date,reserved});
+  const pinTurnover={...turnover,allocationReady:false,readinessReasonCodes:['PIN_UNCONFIGURED']};
+  assert.equal(await labelFor(pinTurnover),'오늘 청소 후 가능');
+  assert.equal(await labelFor({...pinTurnover,displayCheckOutAt:'2026-11-02T11:00:00+09:00'}),'투숙 중');
+  assert.equal(await labelFor(pinTurnover,true),'오늘 입실 예약');
+  const vacant={...serverRooms.find(room=>room.roomNumber==='117'),roomWorkflow:{complete:true,scheduledKinds:[],unscheduled:false}};
+  assert.equal(await labelFor(vacant),'바로 배정 가능');
+  assert.equal(await labelFor({...vacant,allocationReady:false,readinessReasonCodes:['PIN_MISMATCH']}),'입실 전 PIN 확인');
+  for(const [code,label] of [['OPERATION_BLOCKED','객실 운영 중지'],['CANDLE_PRESENT','객실 내 촛불 미회수'],['ROOM_ISSUE_BLOCKED','객실 특이사항'],['DATA_UNCONFIRMED','객실 기준정보 확인 필요']]){
+    assert.equal(await labelFor({...pinTurnover,allocationBlocked:true,blockingReasonCodes:[code]}),label);
+  }
+  assert.equal(await labelFor({...vacant,allocationBlocked:true}),'배정 제한 확인');
+  assert.equal(await labelFor({...vacant,allocationBlocked:undefined}),'상태 확인 필요');
+  assert.match(await quickRow('762').getByRole('rowheader').innerText(),/객실 운영 중지/);
   const headerTone=()=>quickRow('117').getByRole('rowheader').getAttribute('data-quick-status');
   failWorkflow=true;await page.evaluate(()=>__axesQA.quick());assert.equal(await headerTone(),'unknown');
   failWorkflow=false;await page.evaluate(()=>__axesQA.quick());
@@ -189,8 +206,13 @@ try{
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     const colors=await page.locator('.quick-room-info[data-quick-status]').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor));
     assert.equal(new Set(colors).size,3);
-    if(width===390||width===1440)await page.locator('#quick-grid-scroller').evaluate(el=>{el.scrollLeft=el.querySelector('.quick-day-header.today').offsetLeft-el.querySelector('.quick-room-header').offsetWidth;});
-    if(width===390||width===1440)await page.locator('.quick-grid-shell').screenshot({path:`${output}/quick-room-status-${width}.png`});
+    if(width===390||width===1440){
+      await quickRow('117').evaluate((row,date)=>{
+        const cell=row.querySelector(`[data-date="${date}"]`),header=row.querySelector('[role="rowheader"]');
+        row.closest('#quick-grid-scroller').scrollBy({left:cell.getBoundingClientRect().left-header.getBoundingClientRect().right,behavior:'instant'});
+      },date);
+      await page.locator('.quick-grid-shell').screenshot({path:`${output}/quick-room-status-${width}.png`});
+    }
   }
   await quickRow('211').getByRole('button',{name:/객실 상세 열기/}).focus();
   await page.keyboard.press('ArrowDown');
