@@ -17,7 +17,7 @@ let submission={id:id(6),attemptId:attempt.attemptId,version:1,currentRevision:1
 const historyItem={submissionId:submission.id,attemptId:attempt.attemptId,roomId:room.id,roomNumber:'211',roomTypeName:'스탠다드',performerProfileId:maid.id,performerDisplayName:maid.displayName,fieldCompletedAt:date+'T03:00:00Z',serviceDate:date,inspectionStatus:'approved',photoCount:8,mediaAvailability:'available',baseFeeSnapshot:16000,earningTotalAmount:16000};
 let slot={slotId:id(7),slotKey:'cleaning-proof',maxPhotos:20,required:true,collectionRevision:0,photoCount:0,photos:[],uploadStatus:'missing'};
 const slots=()=>({attemptId:attempt.attemptId,assignmentId:assignment.assignmentId,assignmentRevision:1,slots:[slot]});
-let candle={roomId:room.id,roomNumber:'211',count:1,roomStateVersion:1},submitted=false;
+let candle={roomId:room.id,roomNumber:'211',count:1,roomStateVersion:1},submitted=false,assignedToMaid=true;
 let detailDelay=0,photoDelay=0,failPhoto=null,failDetail=false,failCandle=false,photoActive=0,photoMax=0,uploadsActive=0,uploadsMax=0;
 const requests=[],errors=[],warnings=[],missing=[];
 const source=await readFile('WIREFRAME/index.html','utf8');
@@ -48,9 +48,12 @@ await page.route('**/*',async route=>{
   if(path.endsWith('/supplemental-room-issues'))return reply(route,{source:{sourceSubmissionId:submission.id,sourceStatus:submission.status},reports:[]});
   if(path==='/v1/rooms/candles')return reply(route,{items:[candle],nextCursor:null});
   if(path===`/v1/rooms/${room.id}/candles`){assert.equal(body.expectedRoomVersion,candle.roomStateVersion);if(failCandle)return reply(route,{error:{code:'STALE_VERSION'}},409);if(body.count<candle.count)assert.equal(body.physicallyVerified,true);candle={...candle,count:body.count,roomStateVersion:candle.roomStateVersion+1};return reply(route,{operation:{roomId:room.id,roomStateVersion:candle.roomStateVersion}});}
-  if(path==='/v1/assignments')return reply(route,{assignments:[assignment]});
+  if(path==='/v1/assignments')return reply(route,{assignments:assignedToMaid?[assignment]:[]});
   if(path==='/v1/assignment-change-requests')return reply(route,{requests:[],nextCursor:null});
-  if(path==='/v1/attempts/current')return reply(route,{attempt});
+  if(method==='POST'&&path==='/v1/attempts/current/batch'){
+    assert.deepEqual(body.assignmentIds,[assignment.assignmentId]);
+    return reply(route,{items:[{assignmentId:assignment.assignmentId,assignmentRevision:assignment.revision,attempt}]});
+  }
   if(path===`/v1/attempts/${attempt.attemptId}/photo-slots`)return reply(route,slots());
   if(path.endsWith('/upload')){
     uploadsActive++;uploadsMax=Math.max(uploadsMax,uploadsActive);await wait(20);uploadsActive--;assert.equal(url.searchParams.get('expectedCollectionRevision'),String(slot.collectionRevision));
@@ -59,6 +62,7 @@ await page.route('**/*',async route=>{
   if(path===`/v1/attempts/${attempt.attemptId}/complete-field-work`){attempt={...attempt,status:'field_completed',executionVersion:attempt.executionVersion+1,fieldCompletedAt:new Date().toISOString()};return reply(route,{attempt});}
   if(path===`/v1/attempts/${attempt.attemptId}/submissions`){if(method==='GET')return reply(route,{submissions:submitted?[submission]:[]});assert.equal(body.candleCount,candle.count);submitted=true;submission={...submission,status:'submitted',candleCount:body.candleCount,photos:slot.photos};attempt.status='submitted';return reply(route,{submission});}
   if(path==='/v1/cleaning-history')return reply(route,{items:[historyItem],fromDate:date,toDate:date,nextCursor:null});
+  if(path==='/v1/notifications/unread-count')return reply(route,{unreadCount:0});
   if(path==='/v1/notifications')return reply(route,{notifications:[],nextCursor:null});
   if(path==='/v1/accounts')return reply(route,{accounts:[maid]});
   missing.push(method+' '+path);return reply(route,{error:{code:'QA_UNEXPECTED'}},400);
@@ -105,6 +109,17 @@ try{
   console.log('[ok] 검수 요청 한 번으로 완료 후 제출 · 촛불 초안 유지 · 제출/현재 수량 3개 동기화 · 4개 폭');
   submitted=false;attempt.status='field_completed';await setup('maid','my');await input.fill('1');await click('cleaning-submit');await page.getByRole('heading',{name:'촛불을 회수했나요?',exact:true}).waitFor();assert.equal(submitted,false);candle.roomStateVersion++;await click('cleaning-submit-confirm');await settled();assert.equal(submitted,false,'stale confirmation cannot submit');await click('cleaning-submit');await page.getByRole('heading',{name:'촛불을 회수했나요?',exact:true}).waitFor();await click('cleaning-submit-confirm');await settled();assert.equal(submitted,true);assert.equal(candle.count,1);
   submitted=false;attempt.status='field_completed';await setup('maid','my');await input.fill('3');failCandle=true;await click('cleaning-submit');await settled();assert.equal(submitted,false);assert.equal(candle.count,1);failCandle=false;console.log('[ok] 촛불 감소 물리 확인 · stale CAS/저장 실패 시 제출 차단');
+  await setup('maid','my');await input.fill('0');await click('cleaning-submit');
+  await page.getByRole('heading',{name:'촛불을 회수했나요?',exact:true}).waitFor();
+  candle.roomStateVersion++;assignedToMaid=false;
+  const beforeRevocation=requests.length;
+  await click('cleaning-submit-confirm');await settled();
+  await page.getByRole('heading',{name:'통보된 업무가 없습니다'}).waitFor();
+  const afterRevocation=requests.slice(beforeRevocation);
+  assert(afterRevocation.some(row=>row.path==='/v1/assignments'));
+  assert(!afterRevocation.some(row=>row.path.startsWith('/v1/attempts/')));
+  assert(!submitted);assignedToMaid=true;
+  console.log('[ok] 수량 충돌 중 배정이 회수되면 목록에서 제거하고 해당 업무 조회·제출 중단');
   await setup();detailDelay=300;await click('live-cleaning-history-detail');await page.locator('[data-action="nav"][data-view="more"]:visible').first().click();await wait(800);assert.equal(await page.locator('.inspection-gallery').count(),0);assert.equal(await page.evaluate(()=>__fixQA.state().photoUrls),0);assert(!JSON.stringify(await page.evaluate(()=>history.state)).includes('blob:'));
   assert.deepEqual(missing,[]);assert.deepEqual(errors,[]);assert.deepEqual(warnings,[]);console.log('[ok] 조회 중 이동·늦은 응답 차단 · history 사진 원문 없음 · console/page error 없음');
 }finally{await browser.close();}

@@ -118,6 +118,14 @@ try{
     await page.setViewportSize({width,height:900});await page.evaluate(()=>scrollTo(0,0));
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     await page.screenshot({path:`WIREFRAME/QA/screenshots/photo-queue-handoff-${width}.png`});
+    if(!process.env.RMS_QA_BASELINE){
+      await page.evaluate(()=>scrollTo({top:400,behavior:'instant'}));
+      const banner=await page.locator('.live-strip').boundingBox();
+      const header=await page.locator('.topbar').boundingBox();
+      assert(await page.evaluate(()=>scrollY>0),'maid work must be scrolled');
+      assert.equal(banner.y,0,'active upload status stays at the top');
+      assert.equal(header.y,banner.y+banner.height,'header follows the visible upload status without overlap or a gap');
+    }
   }
   const writeCount=writes.length;await page.evaluate(id=>__queueQA.submit(id),assignments[0].assignmentId);
   assert.equal(writes.length,writeCount,'pending uploads must block submission in the command handler too');
