@@ -3690,3 +3690,12 @@ Chromium의 합성 업무로 공백 입력 시 POST 0회, 여러 줄·특수문�
 - 화면 너비 360·390·768·1440px에서 가로 넘침과 확인 버튼의 접근성 이름을 점검했습니다. 합성 계정·모의 API로 확인했으며 실제 직원 휴대전화나 운영 데이터는 사용하지 않았습니다. 재현 스크립트는 `node scripts/check-unified-operations.mjs`입니다. 설치된 Chromium 경로는 `RMS_QA_CHROMIUM_EXECUTABLE`로 지정할 수 있습니다.
 
 [객실 준비 확인](QA/screenshots/unified-readiness-390.png) · [재청소 조정](QA/screenshots/unified-reclean-390.png) · [제한 업무 사진·제출](QA/screenshots/unified-limited-390.png)
+
+
+## 2026-12-10 객실 카드와 간편 예약 상태 통일
+
+- 합성 637호의 예약과 기존 계획 청소 한 건을 연결했다. 퇴실 전 객실 카드와 간편 예약 모두 ‘투숙 중’과 ‘퇴실 대기’를 표시했다. [객실 카드](QA/screenshots/room-status-checkout-before.png) · [간편 예약](QA/screenshots/reservation-status-checkout-before.png)
+- 객실 카드의 예약 현황에서 활성 예약 상세와 수동 체크아웃을 열었다. 최초 버전, 사유, 멱등키를 보내는 요청이 한 건 발생했다. 응답을 받은 뒤 예약 현황에는 체크아웃 완료가, 두 화면에는 ‘청소 배정 확인’이 표시됐다. 기존 청소 ID는 한 건만 유지됐다. [객실 카드](QA/screenshots/room-status-checkout-after.png) · [간편 예약](QA/screenshots/reservation-status-checkout-after.png)
+- 운영 API v1.0.21의 격리 DB 검증에서는 수동 체크아웃이 실제 퇴실을 기록하고 예약을 종료하며 같은 예약의 계획 청소를 재사용했다. [운영 배포본 CI](https://github.com/wrongstory/room-management-system-backend/actions/runs/48413909638/job/148696645636)
+- `node scripts/check-room-state-axes.mjs`에서 360·390·768·1440px, 예약 가능 기간, 키보드, 모달, 포커스, 가로 넘침과 콘솔을 검증했다. [입실한 예약 상세 복구 PR](https://github.com/makee-ham/room-management-system/pull/446)의 변경을 합친 소스로도 동일 검사를 통과했고 입실 전 예약 가능성 조회를 건너뛰는 것을 확인했다.
+- 별도 퇴실 예정 바로가기 검사 `check-checkout-due.mjs`는 예약 현황 조회 중에 객실번호를 단정하는 기존 검사에서 기본 브랜치와 수정본 모두 실패했다. 운영 637호를 직접 퇴실 처리하는 검증은 실행하지 않았다.

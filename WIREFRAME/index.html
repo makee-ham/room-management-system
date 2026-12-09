@@ -1145,7 +1145,7 @@
     .room-reservation-highlights .schedule-priority-badge.guests,
     .room-list-badges .schedule-priority-badge.guests { color:#684400; background:#fff0bf; border-color:#d7ad45; box-shadow:none; }
     .room-list-cell.room-list-status { padding:0; }
-    .room-list-status .concept-status-panel { width:100%; min-height:100%; padding:12px 13px; border:0; border-radius:0; }
+    .room-list-status .concept-status-panel { flex:1 1 auto; width:100%; min-height:0; padding:12px 13px; border:0; border-radius:0; }
     .room-list-status .status-symbol { width:38px; height:38px; }
     .room-list-status .concept-status-copy strong { font-size:1rem; }
     .room-list-badges { display:flex; align-items:center; flex-wrap:wrap; justify-content:flex-start; gap:5px; margin-top:7px; }
@@ -1416,7 +1416,6 @@
       .room-list-schedule { grid-area:schedule; flex-direction:row; flex-wrap:wrap; gap:8px 18px; min-height:54px; }
       .room-list-status { grid-area:status; border-left:1px solid var(--line); }
       .room-list-pin { grid-area:pin; min-height:58px; border-bottom:0; }
-      .room-list-status .concept-status-panel { min-height:100%; }
       .room-list-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
       .room-list-actions .btn:first-child { grid-column:auto; }
       .room-list-actions .btn:nth-child(2) { border-right:0; }
@@ -5157,21 +5156,21 @@
         const cleaning=roomCleaningIncomplete(room,workflow?.stages,workflow?.complete);
         let ready=typeof room?.allocationReady==='boolean'?room.allocationReady:null;
         if(stay.ready!==null)ready=stay.ready;
-        else if(occupied===null||blocked===null||cleaning===null)ready=null;
+        if(ready===true&&(occupied===null||blocked===null||cleaning===null||workflow?.complete===false))ready=null;
         if(occupied===true||blocked===true||cleaning===true)ready=false;
         const blockReasons=restrictionCodes.map(code=>LIVE_ROOM_REASON_LABELS[code]||'기타 운영 제한');
-        return {stay,blockReasons,candleCount:room?.candleCount,occupied,vacant:occupied===null?null:!occupied,arrival:arrival.due,arrivalAt:arrival.at,arrivalId:arrival.id,checkout:liveRoomCheckoutDue(room),cleaning,blocked,ready,stages:cleaning===true?workflow?.stages||[]:[],stageNotice:workflow?.notice||''};
+        return {stay,blockReasons,candleCount:room?.candleCount,occupied,vacant:occupied===null?null:!occupied,arrival:arrival.due,arrivalAt:arrival.at,arrivalId:arrival.id,checkout:liveRoomCheckoutDue(room),cleaning,blocked,ready,awaitingAssignment:workflow?.awaitingAssignment===true,awaitingCheckout:workflow?.awaitingCheckout===true,stages:cleaning===true?workflow?.stages||[]:[],stageNotice:workflow?.notice||''};
       }
       const roomDisplayChoices={BLOCKED:['운영 제한','red','blocked'],OCCUPIED:['투숙 중','neutral','occupied'],ARRIVAL_PENDING:['입실 예정','blue','arrival'],RESERVATION_PRESENT:['예약 있음','blue','reservation'],CLEANING_REQUIRED:['청소 필요','amber','cleaning'],READY:['입실 가능','green','ready']};
-      function liveRoomPrimary(room){
-        const axes=liveRoomAxes(room);
+      function liveRoomPrimary(room,axes=liveRoomAxes(room)){
         if(axes.blocked===true)return {label:'운영 제한',tone:'red',key:'blocked'};
+        if(axes.occupied===true)return {label:'투숙 중',tone:'neutral',key:'occupied'};
+        if(axes.cleaning===true&&axes.awaitingAssignment)return {label:'청소 배정 확인',tone:'amber',key:'cleaning'};
         if(axes.stay.label==='입실 대기')return {label:axes.stay.label,tone:'amber',key:'checkin-pending'};
         if(axes.cleaning===true)return {label:'청소 미완료',tone:'amber',key:'cleaning'};
         if(axes.stay.label==='입실 예정'||axes.stay.label==='객실 이동 예정')return {label:axes.stay.label,tone:'blue',key:'arrival'};
         if(axes.ready===true)return {label:'입실 가능',tone:'green',key:'ready'};
-        if(axes.occupied===true)return {label:'투숙 중',tone:'neutral',key:'occupied'};
-        if(axes.cleaning===null||axes.blocked===null||axes.occupied===null)return {label:'상태 확인',tone:'neutral',key:'verification'};
+        if(axes.ready===null||axes.cleaning===null||axes.blocked===null||axes.occupied===null)return {label:'상태 확인',tone:'neutral',key:'verification'};
         return {label:'공실',tone:'neutral',key:'vacant'};
       }
       function roomAxisSummary(key){
@@ -5190,6 +5189,7 @@
           ...(axes.occupied===false?[]:[{label:axes.occupied===null?'점유 확인 필요':'투숙 중',tone:'neutral'}]),
           ...(candleLabel?[{label:candleLabel,tone:'candle'}]:[]),
           ...(axes.cleaning===true?(axes.stages.length?axes.stages:['청소 미완료 · 단계 확인 필요']):axes.cleaning===null?['청소 상태 확인 필요']:[]).map(label=>({label,tone:'cleaning'})),
+          ...(axes.occupied===true&&axes.awaitingCheckout?[{label:'퇴실 대기',tone:'cleaning'}]:[]),
           ...(axes.blocked===true?(axes.blockReasons?.length?axes.blockReasons:['제한 사유 확인 필요']):[]).filter(label=>!candleLabel||!label.includes('촛불')).map(label=>({label,tone:label.includes('촛불')?'candle':'blocked'}))
         ].filter(({label},index,items)=>label!==primary.label&&label!==primary.status&&items.findIndex(item=>item.label===label)===index);
         return badges.length?`<div class="room-list-badges">${badges.map(({label,tone})=>`<span class="room-detail-badge room-axis-${tone}">${tone==='candle'?icon('candle','icon-sm'):tone==='blocked'?icon('alert','icon-sm'):''}${esc(label)}</span>`).join('')}</div>`:'';
@@ -5211,15 +5211,11 @@
       function roomWorkflowFromRecords(room,records,{complete=false,notice=''}={}){
         const date=room.serviceDate,pivot=Date.parse(room.evaluatedAt),byTarget=new Map();
         for(const record of records){if(!record||record.roomId!==room.id||!record.cleaningTargetId||record.isCurrent===false||record.endedAt)continue;const prior=byTarget.get(record.cleaningTargetId);if(!prior||Number(record.revision||0)>Number(prior.revision||0))byTarget.set(record.cleaningTargetId,record);}
-        const stages=[],scheduledKinds=[];
-        let unscheduled=false;
+        const stages=[];
+        let awaitingAssignment=false,awaitingCheckout=false;
         for(const row of byTarget.values()){
           const status=row.targetStatus||row.status,attempt=row.attemptStatus,submission=row.submissionStatus,serviceDate=row.effectiveServiceDate||row.serviceDate;
           const planned=row.planningDate||serviceDate;
-          if(planned<=date&&!['approved','cancelled','rejected'].includes(status)&&!['approved','rejected','superseded','interrupted'].includes(attempt)&&!['approved','rejected'].includes(submission)){
-            if(planned===date&&row.maidProfileId&&!row.quickPlanBlocked&&['draft_assigned','notified','in_progress','upload_pending','inspection_pending'].includes(status))scheduledKinds.push(row.cleaningKind);
-            else unscheduled=true;
-          }
           if(serviceDate>date||['approved','cancelled'].includes(status)||status==null&&(submission==='approved'||attempt==='approved'))continue;
           // A rejected round is history. Only a pending successor is current work.
           if(status==='rejected'||attempt==='rejected'||submission==='rejected')continue;
@@ -5229,10 +5225,13 @@
           if(status==='in_progress'||attempt==='in_progress'){stages.push('청소 중');continue;}
           if(!['unassigned','draft_assigned','notified'].includes(status)&&attempt!=='scheduled'){stages.push('청소 미완료 · 단계 확인 필요');continue;}
           const departure=row.currentDeparture?.actualRoomDepartureAt||row.currentDeparture?.actualCheckoutAt||row.scheduleSnapshot?.actualRoomDepartureAt||row.scheduleSnapshot?.actualCheckoutAt;
-          stages.push(row.cleaningKind==='checkout'&&!departure&&Number.isFinite(Date.parse(row.availableFrom||''))&&Date.parse(row.availableFrom)>pivot?'퇴실 대기':'청소 대기');
+          const waitingForDeparture=row.cleaningKind==='checkout'&&!departure&&(room.occupied===true||Date.parse(row.availableFrom||'')>pivot);
+          if(waitingForDeparture)awaitingCheckout=true;
+          else if(status==='unassigned'&&planned<=date&&!['approved','superseded','interrupted'].includes(attempt)&&submission!=='approved')awaitingAssignment=true;
+          stages.push(waitingForDeparture?'퇴실 대기':'청소 대기');
         }
         const incomplete=roomCleaningIncomplete(room,stages,complete);
-        return {incomplete,stages:incomplete?[...new Set(stages)]:[],notice,scheduledKinds,unscheduled,complete};
+        return {incomplete,stages:incomplete?[...new Set(stages)]:[],notice,awaitingAssignment,awaitingCheckout,complete};
       }
       function checkoutDueAt(checkInAt,checkOutAt,date,evaluatedAt){
         const start=Date.parse(checkInAt||''),end=Date.parse(checkOutAt||''),pivot=Date.parse(evaluatedAt||'');
@@ -5420,9 +5419,9 @@
       const LIVE_ROOM_TYPE_ORDER=Object.freeze(['standard','premium','oceanPremium','oceanFamily']);
       const LIVE_ROOM_TYPE_LABELS=Object.freeze({standard:'스탠다드',premium:'프리미어',oceanPremium:'파셜 오션뷰',oceanFamily:'패밀리 투룸'});
       function liveRoomVisualTone(primary){return primary.key==='blocked'?'red':['cleaning','checkin-pending'].includes(primary.key)?'amber':primary.key==='ready'?'green':primary.key==='arrival'||primary.key==='reservation'?'blue':'neutral';}
-      function correctedRoomCardLabel(room,primary){
+      function roomDisplayCorrectionLabel(room){
         const choice=roomDisplayChoices[room.displayStatusOverride];
-        return choice?choice[0]+' · 표시 정정':primary.label;
+        return choice?'표시 정정 · '+choice[0]:'';
       }
       function liveRoomById(roomId){return (state.remote.rooms.items||[]).find(room=>room.id===roomId)||null;}
       function liveReservationStatusLabel(status){return status==='active'?'활성':status==='checked_out'?'체크아웃 완료':status==='cancelled'?'취소':'상태 확인';}
@@ -5610,14 +5609,15 @@
       }
       customElements.define('room-card-results',RoomCardResults);
       function liveRoomListRow(room){
-        const axes=liveRoomAxes(room),primary=liveRoomPrimary(room),tone=liveRoomVisualTone(primary),statusIcon=primary.key==='occupied'?'user':primary.key==='cleaning'?'briefcase':primary.key==='ready'?'check':primary.key==='arrival'||primary.key==='reservation'?'calendar':'alert',typeLabel=LIVE_ROOM_TYPE_LABELS[room.roomTypeCode]||room.roomTypeName,reservation=livePrimaryReservation(room),reservationReady=(room.dateOnly?room.dateStatus:state.remote.reservations.status)==='ready',allocationReady=axes.ready===true,activeReservationCount=liveReservationsForRoom(room.id,{activeOnly:true}).length;
+        const axes=liveRoomAxes(room),primary=liveRoomPrimary(room,axes),tone=liveRoomVisualTone(primary),statusIcon=primary.key==='occupied'?'user':primary.key==='cleaning'?'briefcase':primary.key==='ready'?'check':primary.key==='arrival'||primary.key==='reservation'?'calendar':'alert',typeLabel=LIVE_ROOM_TYPE_LABELS[room.roomTypeCode]||room.roomTypeName,reservation=livePrimaryReservation(room),reservationReady=(room.dateOnly?room.dateStatus:state.remote.reservations.status)==='ready',allocationReady=axes.ready===true,activeReservationCount=liveReservationsForRoom(room.id,{activeOnly:true}).length;
         const schedule=reservation
           ?`<span>${icon('clock','icon-sm')}체크인 <strong>${esc(liveKstDateTimeLabel(reservation.checkInAt))}</strong></span><span>${icon('clock','icon-sm')}체크아웃 <strong>${esc(liveKstDateTimeLabel(reservation.checkOutAt))}</strong>${checkoutDueBadge(liveRoomCheckoutDue(room)===true)}</span>`
           :!reservationReady
             ?'<span>체크인 <strong>조회 중</strong></span><span>체크아웃 <strong>조회 중</strong></span>'
             :'<span>체크인 <strong>일정 없음</strong></span><span>체크아웃 <strong>일정 없음</strong></span>';
+        const correctionLabel=roomDisplayCorrectionLabel(room);
         const reservationLabel=activeReservationCount?`예약 현황 · ${activeReservationCount}건`:'예약 현황',cleaningButton=axes.cleaning===true?`<button class="btn btn-ghost" type="button" data-action="live-room-cleaning" data-id="${esc(room.id)}">${icon('briefcase')}청소 진행 보기</button>`:axes.occupied===true?`<button class="btn btn-ghost" type="button" data-action="open-live-cleaning-request" data-room="${esc(room.id)}">${icon('briefcase')}청소 요청</button>`:`<button class="btn btn-ghost" type="button" disabled>${icon('briefcase')}청소 작업 없음</button>`;
-        return `<article class="room-list-item tone-${tone}" data-live-room="${esc(room.roomNumber)}" data-card-room-id="${esc(room.id)}" data-allocation-ready="${allocationReady}"><div class="room-list-main"><div class="room-list-cell room-list-identity"><strong>${esc(room.roomNumber)}호</strong></div><div class="room-list-cell room-list-type"><strong>${esc(typeLabel)}</strong><span class="room-location-line">${icon('mapPin','icon-sm')}${esc(room.elevatorZone||'미기재')} 엘리베이터</span><span class="room-card-memo"></span></div><div class="room-list-cell room-list-schedule" aria-label="${esc(room.roomNumber)}호 체크인과 체크아웃 일정">${schedule}${axes.arrivalAt&&axes.arrivalId!==reservation?.id?`<span>${icon('calendar','icon-sm')}다음 입실 <strong>${esc(liveKstDateTimeLabel(axes.arrivalAt))}</strong>${axes.arrival?'<small class="checkout-due-badge">입실 예정</small>':''}</span>`:axes.arrival?'<small class="checkout-due-badge">입실 예정</small>':''}${roomReservationHighlights(liveRoomReservationSummary(room))}</div><div class="room-list-cell room-list-status"><div class="concept-status-panel ${tone}"><span class="status-symbol">${icon(statusIcon)}</span><div class="concept-status-copy"><strong>${esc(correctedRoomCardLabel(room,primary))}</strong>${roomAxisBadges(axes,primary)}${!room.dateOnly&&room.pinSyncStatus!=='verified'?`<div class="room-list-badges"><span class="room-detail-badge">비밀번호 ${room.pinSyncStatus==='mismatch'?'불일치':'미설정'}</span></div>`:''}</div></div></div><div class="room-list-cell room-list-pin">${renderLiveRoomPinManager(room)}</div></div><div class="room-list-actions" aria-label="${esc(room.roomNumber)}호 작업"><button class="btn btn-ghost" type="button" data-action="open-live-room-reservation-status" data-id="${esc(room.id)}">${icon('calendar')}${esc(reservationLabel)}</button><button class="btn btn-ghost" type="button" data-action="live-room-operations" data-id="${esc(room.id)}" aria-label="${esc(room.roomNumber)}호 현재 운영 상태">${icon('shield')}${room.dateOnly?'현재 운영 상태':'운영 상태'}</button>${room.dateOnly?'':cleaningButton}<button class="btn btn-ghost" type="button" data-action="open-live-room-detail" data-id="${esc(room.id)}">${icon('list')}${room.dateOnly?'현재 객실 상세':'객실 상세'}</button></div></article>`;
+        return `<article class="room-list-item tone-${tone}" data-live-room="${esc(room.roomNumber)}" data-card-room-id="${esc(room.id)}" data-allocation-ready="${allocationReady}"><div class="room-list-main"><div class="room-list-cell room-list-identity"><strong>${esc(room.roomNumber)}호</strong></div><div class="room-list-cell room-list-type"><strong>${esc(typeLabel)}</strong><span class="room-location-line">${icon('mapPin','icon-sm')}${esc(room.elevatorZone||'미기재')} 엘리베이터</span><span class="room-card-memo"></span></div><div class="room-list-cell room-list-schedule" aria-label="${esc(room.roomNumber)}호 체크인과 체크아웃 일정">${schedule}${axes.arrivalAt&&axes.arrivalId!==reservation?.id?`<span>${icon('calendar','icon-sm')}다음 입실 <strong>${esc(liveKstDateTimeLabel(axes.arrivalAt))}</strong>${axes.arrival?'<small class="checkout-due-badge">입실 예정</small>':''}</span>`:axes.arrival?'<small class="checkout-due-badge">입실 예정</small>':''}${roomReservationHighlights(liveRoomReservationSummary(room))}</div><div class="room-list-cell room-list-status"><div class="concept-status-panel ${tone}"><span class="status-symbol">${icon(statusIcon)}</span><div class="concept-status-copy"><strong>${esc(primary.label)}</strong>${roomAxisBadges(axes,primary)}${correctionLabel?`<div class="room-list-badges"><span class="room-detail-badge">${esc(correctionLabel)}</span></div>`:''}${!room.dateOnly&&room.pinSyncStatus!=='verified'?`<div class="room-list-badges"><span class="room-detail-badge">비밀번호 ${room.pinSyncStatus==='mismatch'?'불일치':'미설정'}</span></div>`:''}</div></div></div><div class="room-list-cell room-list-pin">${renderLiveRoomPinManager(room)}</div></div><div class="room-list-actions" aria-label="${esc(room.roomNumber)}호 작업"><button class="btn btn-ghost" type="button" data-action="open-live-room-reservation-status" data-id="${esc(room.id)}">${icon('calendar')}${esc(reservationLabel)}</button><button class="btn btn-ghost" type="button" data-action="live-room-operations" data-id="${esc(room.id)}" aria-label="${esc(room.roomNumber)}호 현재 운영 상태">${icon('shield')}${room.dateOnly?'현재 운영 상태':'운영 상태'}</button>${room.dateOnly?'':cleaningButton}<button class="btn btn-ghost" type="button" data-action="open-live-room-detail" data-id="${esc(room.id)}">${icon('list')}${room.dateOnly?'현재 객실 상세':'객실 상세'}</button></div></article>`;
       }
       function roomNumberSortControl(){
         return `<label class="room-number-sort"><span class="sr-only">객실번호 정렬</span><select class="select-control" data-control="room-number-sort">
@@ -5697,29 +5697,17 @@
         if(pinCheckNeeded)return {tone:'attention',label:'입실 전 PIN 확인'};
         return {tone:'attention',label:'배정 전 확인'};
       }
-      function liveQuickAllocationStatus(room,today,reservedTonight){
-        if(!room||room.serviceDate!==today||room.projectionMode!=='LIVE')return {tone:'unknown',label:'상태 확인 필요'};
-        const conditions=room.detailConditionCodes,workflow=room.roomWorkflow;
-        const blocking=room.blockingReasonCodes,readiness=room.readinessReasonCodes;
-        if(!Array.isArray(conditions)||!Array.isArray(blocking)||!Array.isArray(readiness)||typeof room.allocationBlocked!=='boolean')return {tone:'unknown',label:'상태 확인 필요'};
-        const hasReason=code=>blocking.includes(code)||readiness.includes(code);
-        const nextArrival=liveQuickNightDate(room.nextCheckInAt||(room.reservationPhase==='upcoming'?room.displayCheckInAt:null));
-        const departure=liveQuickNightDate(room.displayCheckOutAt)===today;
-        let restriction='';
-        if(conditions.includes('ROOM_ISSUE_PRESENT')||hasReason('ROOM_ISSUE_BLOCKED'))restriction='객실 특이사항';
-        else if(hasReason('OPERATION_BLOCKED'))restriction=LIVE_ROOM_REASON_LABELS.OPERATION_BLOCKED;
-        else if(conditions.includes('CANDLE_PRESENT')||hasReason('CANDLE_PRESENT'))restriction=LIVE_ROOM_REASON_LABELS.CANDLE_PRESENT;
-        else if(conditions.includes('DATA_VERIFICATION_REQUIRED')||hasReason('DATA_UNCONFIRMED'))restriction='객실 기준정보 확인 필요';
-        else if(room.allocationBlocked||blocking.length)restriction='배정 제한 확인';
-        else if((reservedTonight&&(!room.occupied||departure))||nextArrival===today||room.arrival?.status==='CHECKIN_PENDING')restriction='오늘 입실 예약';
-        return quickAllocationStatus({restriction,occupied:room.occupied,departure,
-          scheduledKinds:workflow?.scheduledKinds,unscheduled:workflow?.unscheduled,needsCleaning:room.cleaningRequired,
-          ready:room.allocationReady,complete:workflow?.complete&&typeof room.occupied==='boolean',
-          pinCheckNeeded:room.allocationReady===false&&readiness.some(code=>code==='PIN_UNCONFIGURED'||code==='PIN_MISMATCH')});
+      function liveQuickAllocationStatus(room,today){
+        if(!room||room.serviceDate!==today||room.projectionMode!=='LIVE')return {tone:'unknown',label:'상태 확인'};
+        const axes=liveRoomAxes(room),primary=liveRoomPrimary(room,axes);
+        const tones={ready:'ready',blocked:'attention',cleaning:'scheduled',arrival:'scheduled','checkin-pending':'scheduled'};
+        const detail=primary.key==='blocked'?axes.blockReasons[0]:axes.occupied===true&&axes.awaitingCheckout?'퇴실 대기':'';
+        return {tone:tones[primary.key]||'unknown',label:primary.label,detail};
       }
       function quickRoomHeader(no,type,elevator,status,action,id,rowIndex){
         const toneIcon={ready:'check',scheduled:'clock',attention:'alert',unknown:'info'}[status.tone];
-        return `<div class="quick-room-info" role="rowheader" data-quick-status="${status.tone}"><button class="quick-room-link" type="button" tabindex="${rowIndex===0?'0':'-1'}" data-action="${action}" data-id="${esc(id)}" aria-label="${esc(no)}호 객실 상세 열기 · 오늘 ${esc(status.label)}"><span class="quick-room-number">${esc(no)}호</span><span class="quick-room-copy"><strong>${esc(type)} · ${esc(elevator||'미기재')}</strong><span class="quick-allocation-label">${icon(toneIcon,'icon-sm')}${esc(status.label)}</span></span></button></div>`;
+        const detail=status.detail?` · ${status.detail}`:'';
+        return `<div class="quick-room-info" role="rowheader" data-quick-status="${status.tone}"><button class="quick-room-link" type="button" tabindex="${rowIndex===0?'0':'-1'}" data-action="${action}" data-id="${esc(id)}" aria-label="${esc(no)}호 객실 상세 열기 · 오늘 ${esc(status.label+detail)}"><span class="quick-room-number">${esc(no)}호</span><span class="quick-room-copy"><strong>${esc(type)} · ${esc(elevator||'미기재')}</strong><span class="quick-allocation-label">${icon(toneIcon,'icon-sm')}${esc(status.label+detail)}</span></span></button></div>`;
       }
       function quickTodayCellStatus(status,iso,today){return iso===today?` data-quick-status="${status.tone}" title="${esc(status.label)}"`:'';}
       function liveQuickCellMarkup(room,iso,rowIndex,dayIndex,todayIso,status){
@@ -5733,10 +5721,9 @@
         const actualToday=refreshQuickReservationActualToday({rerender:false}),dates=quickWindowDates(),query=state.quickReservationSearch.trim(),allRooms=[...(roomSlice.items||[])].sort((left,right)=>Number(left.roomNumber)-Number(right.roomNumber)),rooms=allRooms.filter(room=>(!query||String(room.roomNumber).includes(query))&&(state.quickReservationType==='all'||room.roomTypeCode===state.quickReservationType)),windowReservations=liveQuickActiveReservations().filter(item=>liveQuickReservationInWindow(item)),bookedRooms=new Set(windowReservations.map(item=>item.roomId)),bookedNights=windowReservations.reduce((total,reservation)=>total+dates.filter(date=>liveQuickReservationContainsNight(reservation,date)).length,0),windowLabel=quickWindowLabel();
         const headers=dates.map((iso,dayIndex)=>{const value=dateObject(iso),meta=calendarDayMeta(iso),today=iso===actualToday,isPast=iso<actualToday,isMonthStart=dayIndex===0||value.getDate()===1;return `<div class="quick-day-header ${meta.classes} ${today?'today':''} ${isPast?'is-past':''} ${isMonthStart?'is-month-start':''}" role="columnheader" data-quick-date="${iso}" aria-label="${esc(calendarDateAriaLabel(iso,{today}))}" ${meta.holiday?`title="${esc(meta.holiday.name)}"`:''}><strong>${quickHeaderDateLabel(iso,dayIndex)}</strong><span>${meta.weekdayLabel}</span>${meta.holiday?'<small class="calendar-holiday-mark" aria-hidden="true">휴</small>':''}</div>`;}).join(''),headerRow=`<div class="quick-grid-row quick-grid-header" role="row"><div class="quick-room-header" role="columnheader">객실 · 오늘 배정 상태</div>${headers}</div>`;
         const projection=state.remote.roomProjection;
-        const reservedTonight=new Set(liveQuickActiveReservations().filter(item=>liveQuickReservationContainsNight(item,actualToday)).map(item=>item.roomId));
         const todayRooms=new Map(projection?.date===actualToday&&projection.status==='ready'?projection.items.map(room=>[room.id,room]):[]);
         const rows=rooms.map((room,rowIndex)=>{
-          const todayRoom=todayRooms.get(room.id),status=liveQuickAllocationStatus(todayRoom&&todayRoom.stateVersion>=room.stateVersion?todayRoom:null,actualToday,reservedTonight.has(room.id));
+          const todayRoom=todayRooms.get(room.id),status=liveQuickAllocationStatus(todayRoom&&todayRoom.stateVersion>=room.stateVersion?todayRoom:null,actualToday);
           const header=quickRoomHeader(room.roomNumber,LIVE_ROOM_TYPE_LABELS[room.roomTypeCode]||room.roomTypeName,room.elevatorZone,status,'open-live-room-detail',room.id,rowIndex);
           return `<div class="quick-grid-row quick-grid-data-row" role="row" aria-rowindex="${rowIndex+2}" data-quick-row="${esc(room.roomNumber)}">${header}${dates.map((iso,dayIndex)=>liveQuickCellMarkup(room,iso,rowIndex,dayIndex,actualToday,status)).join('')}</div>`;
         }).join('');
@@ -7061,7 +7048,11 @@
         queueMicrotask(()=>{if(root.hasChildNodes()&&history.state?.layer==='modal')captureCurrentModalHistory();});
         requestAnimationFrame(()=>root.querySelector('button, input, select, textarea')?.focus({preventScroll:true}));return true;
       }
-      function setModalBackgroundLocked(locked){const app=document.getElementById('app');if(!app)return;app.inert=locked;if(locked)app.setAttribute('aria-hidden','true');else app.removeAttribute('aria-hidden');}
+      function setModalBackgroundLocked(locked){
+        const app=document.getElementById('app'),focused=document.activeElement;if(!app)return;
+        if(locked&&app.contains(focused))focused.blur?.();
+        app.inert=locked;if(locked)app.setAttribute('aria-hidden','true');else app.removeAttribute('aria-hidden');
+      }
       function closeModal() {
         const root=document.getElementById('modal-root'),hadModal=!!root?.hasChildNodes(),entry=history.state,modalEntryId=entry?.modalEntryId,triggerFocus=historyFocusDescriptor(modalTrigger);
         historyReturnFocus=historyReturnFocus||triggerFocus;
