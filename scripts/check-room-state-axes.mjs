@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const origin=process.env.RMS_QA_ORIGIN||'http://127.0.0.1:4179',api='https://aodikrxcczbogjpsjwjt.supabase.co/functions/v1/api';
-const date='2026-10-31',now=date+'T10:00:00+09:00',before=process.env.RMS_QA_BASE_REF,output='WIREFRAME/QA/screenshots';
+const date='2026-10-31',now=date+'T10:00:00+09:00',before=process.env.RMS_QA_BASE_REF,output=process.env.RMS_QA_SCREENSHOTS||'WIREFRAME/QA/screenshots';
 const source=before?execFileSync('git',['show',before+':WIREFRAME/index.html'],{encoding:'utf8',maxBuffer:8*1024*1024}):await readFile('WIREFRAME/index.html','utf8');
 const boot='      void bootApplication();';assert.equal(source.split(boot).length,2);
 const base={serviceDate:date,projectionMode:'LIVE',evaluatedAt:now,serverTime:now,reservationPhase:'none',occupied:false,roomTypeCode:'standard',roomTypeName:'스탠다드',elevatorZone:'A',dataStatus:'verified',stateVersion:1,cleaningRequired:false,candleCount:0,pinSyncStatus:'verified',primaryDisplayStatus:'READY',allocationReady:true,allocationBlocked:false,blockingReasonCodes:[],readinessReasonCodes:[],reasonCodes:[],displayReservationId:null,displayGuestCount:2,displayBaseOccupancy:2,displayCheckInAt:null,displayCheckOutAt:null,nextReservationId:null,nextCheckInAt:null,nextCheckOutAt:null,detailConditionCodes:[]};
@@ -21,7 +21,8 @@ const rooms=[
 ].map(r=>({...base,arrival:{status:r.occupied?'CHECKED_IN':r.displayReservationId?'SCHEDULED':'NONE',checkInReady:null,reasonCodes:null,actualCheckInAt:r.occupied?r.displayCheckInAt:null,recordedAt:null},...(r.occupied?{pinSyncStatus:'unconfigured',readinessReasonCodes:['PIN_UNCONFIGURED']}:{}),id:'room-'+r.roomNumber,...r}));
 const target=(no,status,extra={})=>({roomId:'room-'+no,cleaningTargetId:'target-'+no,serviceDate:date,effectiveServiceDate:date,cleaningKind:'checkout',targetStatus:status,revision:1,isCurrent:true,endedAt:null,availableFrom:date+'T11:00:00+09:00',...extra});
 let cards=[target('350','inspection_pending'),target('516','in_progress',{cleaningKind:'stayover'}),target('629','upload_pending')];
-let unassigned=[target('211','unassigned')],serverRooms=rooms,failWorkflow=false,delay=0;
+let unassigned=[target('211','unassigned')],serverRooms=rooms,failWorkflow=false,delay=0,checkoutReservation=null;
+let checkoutWrites=0;
 const hook=`window.__axesQA={setup:rooms=>{
  LIVE_RUNTIME.authGeneration++;LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_abcdefghijklmnopqrstuvwxyz1234',featureFlags:{optionalCleaningWorkflow:true}});
  state.remote=initialRemoteState();state.role='admin';state.liveView='rooms';state.detail=null;liveRoomDetail=null;state.remote.operationalDate='${date}';state.selectedDate='${date}';
@@ -44,6 +45,17 @@ await page.route('**/*',async route=>{
 
  const req=route.request(),url=new URL(req.url());if(url.origin===origin){if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:source.replace(boot,hook)});if(url.pathname==='/runtime-config.json')return route.fulfill({json:{mode:'demo'}});return route.continue();}
  const path=url.pathname.replace('/functions/v1/api',''),day=url.searchParams.get('serviceDate')||date;requests.push(path);
+ if(req.method()==='POST'&&path==='/v1/reservations/qa-turnover/manual-checkout'){
+  assert.equal(++checkoutWrites,1);
+  assert.deepEqual(req.postDataJSON(),{expectedVersion:3,reasonCode:'ADMIN_MANUAL_CHECKOUT'});
+  assert(req.headers()['idempotency-key']);
+  const room=serverRooms.find(r=>r.id===checkoutReservation.roomId);
+  checkoutReservation={...checkoutReservation,status:'checked_out',actualCheckoutAt:now,version:4};
+  Object.assign(room,{occupied:false,reservationPhase:'none',arrival:{status:'NONE'},cleaningRequired:true,
+    allocationReady:false,readinessReasonCodes:['CLEANING_REQUIRED'],displayReservationId:null,stateVersion:2});
+  unassigned=unassigned.map(row=>({...row,availableFrom:now,currentDeparture:{actualCheckoutAt:now}}));
+  return route.fulfill({json:{reservation:checkoutReservation}});
+ }
  if(req.method()==='POST'&&path==='/v1/rooms/room-117/candles'){
   const body=req.postDataJSON(),room=rooms.find(r=>r.roomNumber==='117');
   assert.equal(body.expectedRoomVersion,room.stateVersion);
@@ -53,12 +65,14 @@ await page.route('**/*',async route=>{
   return route.fulfill({json:{room}});
  }
  if(req.method()==='GET'&&req.url().startsWith(api)){
+  if(path==='/v1/reservations/qa-turnover')return route.fulfill({json:{reservation:checkoutReservation}});
+  if(path==='/v1/room-types')return route.fulfill({json:{items:[{id:'standard',code:'standard',baseOccupancy:2,maxOccupancy:4}]}});
   if(path==='/v1/rooms'){const snapshot=structuredClone(serverRooms);await new Promise(r=>setTimeout(r,delay));return route.fulfill({json:{rooms:snapshot.map(room=>({...room,serviceDate:day,projectionMode:day===date?'LIVE':day<date?'PAST':'FUTURE',...(day<date&&room.roomNumber==='211'?{cleaningRequired:false}:{})}))}});}
   if(path==='/v1/assignments')return route.fulfill(failWorkflow?{status:503,json:{error:{code:'QA_UNAVAILABLE'}}}:{json:{assignments:cards}});
   if(path==='/v1/assignments/commit-impact')return route.fulfill(failWorkflow?{status:503,json:{error:{code:'QA_UNAVAILABLE'}}}:{json:{impact:{serviceDate:day,committableDrafts:[],blockedDrafts:[],remainingUnassignedTargets:unassigned}}});
   if(path==='/v1/room-pin-sheet-sync/status')return route.fulfill({json:{sync:{version:1,pending:0,failed:0,operatorBlocked:false,lastSuccessAt:now}}});
   if(path==='/v1/notifications/unread-count')return route.fulfill({json:{unreadCount:0}});
-  if(path==='/v1/reservations')return route.fulfill({json:{reservations:[],nextCursor:null}});
+  if(path==='/v1/reservations')return route.fulfill({json:{reservations:checkoutReservation?[checkoutReservation]:[],nextCursor:null}});
   if(path==='/v1/assignment-change-requests')return route.fulfill({json:{requests:[],nextCursor:null}});
   if(path==='/v1/inspections')return route.fulfill({json:{submissions:[],nextCursor:null}});
   const match=path.match(/^\/v1\/rooms\/(room-\d+)(?:\/(events|operation-blocks|issues|reports|candle-events|pin-sync))?$/);
@@ -261,7 +275,7 @@ try{
   for(const no of ['332','211','455']){
    const room={...occupiedPinRoom,id:'regression-'+no,roomNumber:no,displayCheckOutAt:(no==='332'?'2026-11-03':date)+'T11:00:00+09:00',cleaningRequired:no!=='332',roomWorkflow:{incomplete:no!=='332',stages:no==='332'?[]:['퇴실 대기']}};
    const result=await page.evaluate(room=>({axes:__axesQA.axes(room),primary:__axesQA.primary(room)}),room);
-   assert.equal(result.axes.blocked,false);assert.deepEqual(result.axes.blockReasons,[]);assert.equal(result.axes.ready,false);assert.equal(result.axes.checkout,no!=='332');assert.equal(result.primary.key,no==='332'?'occupied':'cleaning');
+   assert.equal(result.axes.blocked,false);assert.deepEqual(result.axes.blockReasons,[]);assert.equal(result.axes.ready,false);assert.equal(result.axes.checkout,no!=='332');assert.equal(result.primary.key,'occupied');
   }
   for(const code of ['CANDLE_PRESENT','OPERATION_BLOCKED','ROOM_ISSUE_BLOCKED','DATA_UNCONFIRMED','PIN_MISMATCH']){
    const result=await page.evaluate(room=>__axesQA.axes(room),{...occupiedPinRoom,readinessReasonCodes:['PIN_UNCONFIGURED',code]});
@@ -325,39 +339,33 @@ try{
   assert.match(await page.locator('.quick-booking-page [role="alert"]').innerText(),/이전 예약 일정/);
   await page.evaluate(()=>__axesQA.calendarStatus('ready'));
   assert.equal(await page.locator('.quick-booking-page [role="alert"]').count(),0);
-  for(const [no,tone] of [['117','ready'],['211','scheduled'],['350','attention'],['516','attention'],['629','attention']]){
+  for(const [no,tone] of [['117','ready'],['211','scheduled'],['350','scheduled'],['516','scheduled'],['629','scheduled'],['762','attention']]){
     const row=quickRow(no),header=row.getByRole('rowheader'),todayCell=row.locator(`[data-date="${date}"]`);
     assert.equal(await header.getAttribute('data-quick-status'),tone);
     assert.equal(await todayCell.getAttribute('data-quick-status'),tone);
     assert.equal(await todayCell.getAttribute('data-bookable'),'true');
     assert.equal(await row.locator('[data-date="2026-11-01"]').getAttribute('data-quick-status'),null);
   }
-  const turnover={...serverRooms[0],occupied:true,displayCheckOutAt:date+'T11:00:00+09:00',
-    roomWorkflow:{complete:true,scheduledKinds:['checkout'],unscheduled:false}};
-  const toneFor=(room,reserved=false)=>page.evaluate(({room,date,reserved})=>__axesQA.allocation(room,date,reserved).tone,{room,date,reserved});
-  assert.equal(await toneFor(turnover),'scheduled');
-  assert.equal(await toneFor(turnover,true),'attention');
-  assert.equal(await toneFor({...turnover,displayCheckOutAt:'2026-11-02T11:00:00+09:00'}),'attention');
-  assert.equal(await toneFor({...turnover,roomWorkflow:{...turnover.roomWorkflow,scheduledKinds:['stayover']}}),'attention');
-  assert.equal(await toneFor({...serverRooms[0],roomWorkflow:{complete:true,scheduledKinds:['checkout'],unscheduled:true}}),'attention');
-  const labelFor=(room,reserved=false)=>page.evaluate(({room,date,reserved})=>__axesQA.allocation(room,date,reserved).label,{room,date,reserved});
-  const pinTurnover={...turnover,allocationReady:false,readinessReasonCodes:['PIN_UNCONFIGURED']};
-  assert.equal(await labelFor(pinTurnover),'오늘 청소 후 가능');
-  assert.equal(await labelFor({...pinTurnover,displayCheckOutAt:'2026-11-02T11:00:00+09:00'}),'투숙 중');
-  assert.equal(await labelFor(pinTurnover,true),'오늘 입실 예약');
-  const vacant={...serverRooms.find(room=>room.roomNumber==='117'),roomWorkflow:{complete:true,scheduledKinds:[],unscheduled:false}};
-  assert.equal(await labelFor(vacant),'바로 배정 가능');
-  assert.equal(await labelFor({...vacant,allocationReady:false,readinessReasonCodes:['PIN_MISMATCH']}),'입실 전 PIN 확인');
-  for(const [code,label] of [['OPERATION_BLOCKED','객실 운영 중지'],['CANDLE_PRESENT','객실 내 촛불 미회수'],['ROOM_ISSUE_BLOCKED','객실 특이사항'],['DATA_UNCONFIRMED','객실 기준정보 확인 필요']]){
-    assert.equal(await labelFor({...pinTurnover,allocationBlocked:true,blockingReasonCodes:[code]}),label);
+  const sharedStatus=room=>page.evaluate(({room,date})=>({card:__axesQA.primary(room).label,quick:__axesQA.allocation(room,date)}),{room,date});
+  const vacant={...serverRooms.find(room=>room.roomNumber==='117'),roomWorkflow:{complete:true}};
+  const turnover={...vacant,occupied:true,arrival:{status:'CHECKED_IN'},allocationReady:false,
+    displayCheckOutAt:date+'T11:00:00+09:00',readinessReasonCodes:['PIN_UNCONFIGURED'],roomWorkflow:{complete:true,awaitingCheckout:true}};
+  assert.deepEqual(await sharedStatus(turnover),{card:'투숙 중',quick:{tone:'unknown',label:'투숙 중',detail:'퇴실 대기'}});
+  const needed={...vacant,cleaningRequired:true,roomWorkflow:{complete:true,awaitingAssignment:true}};
+  assert.equal((await sharedStatus(needed)).quick.label,'청소 배정 확인');
+  assert.equal((await sharedStatus(vacant)).quick.label,'입실 가능');
+  for(const [room,label] of [[needed,'청소 배정 확인'],[vacant,'입실 가능'],
+    [{...vacant,allocationReady:false,readinessReasonCodes:['PIN_MISMATCH']},'운영 제한'],
+    [{...vacant,allocationBlocked:true},'운영 제한'],[{...vacant,allocationBlocked:undefined},'상태 확인']]){
+    const result=await sharedStatus(room);
+    assert.equal(result.card,label);
+    assert.equal(result.quick.label,label);
   }
-  assert.equal(await labelFor({...vacant,allocationBlocked:true}),'배정 제한 확인');
-  assert.equal(await labelFor({...vacant,allocationBlocked:undefined}),'상태 확인 필요');
   assert.match(await quickRow('762').getByRole('rowheader').innerText(),/객실 운영 중지/);
   const headerTone=()=>quickRow('117').getByRole('rowheader').getAttribute('data-quick-status');
   failWorkflow=true;await page.evaluate(()=>__axesQA.quick());assert.equal(await headerTone(),'unknown');
   failWorkflow=false;await page.evaluate(()=>__axesQA.quick());
-  assert.match(await quickRow('350').getByRole('rowheader').innerText(),/특이사항/);
+  assert.match(await quickRow('350').getByRole('rowheader').innerText(),/청소 미완료/);
   for(const width of [360,390,768,1440]){
     await page.setViewportSize({width,height:900});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
@@ -382,7 +390,45 @@ try{
   await action('quick-reservation-enter-fullscreen').click();
   await page.getByRole('dialog').waitFor();await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('dialog').count(),0);
-  console.log('[ok] Quick booking same-day colors, issue precedence, cancelled and deferred cleaning, responsive layout and keyboard');
+  console.log('[ok] Shared room labels, restrictions, current-date cells, responsive layout and keyboard');
+
+  const room637={...base,id:'room-637',roomNumber:'637',occupied:true,arrival:{status:'CHECKED_IN'},
+    reservationPhase:'current',displayReservationId:'qa-turnover',displayCheckInAt:'2026-10-30T16:00:00+09:00',
+    displayCheckOutAt:date+'T11:00:00+09:00',allocationReady:false,displayStatusOverride:'READY'};
+  checkoutReservation={id:'qa-turnover',roomId:room637.id,status:'active',version:3,guestCount:2,checkInAt:room637.displayCheckInAt,
+    checkOutAt:room637.displayCheckOutAt,actualCheckInAt:room637.displayCheckInAt,actualCheckoutAt:null};
+  serverRooms=[room637];cards=[];unassigned=[target('637','unassigned')];
+  const statusTitle=()=>card('637').locator('.concept-status-copy > strong').innerText();
+  const bookingStatus=()=>quickRow('637').getByRole('rowheader').locator('.quick-allocation-label').innerText();
+  await page.evaluate(rooms=>__axesQA.setup(rooms),serverRooms);
+  await page.evaluate(()=>__axesQA.refresh());
+  assert.equal(await statusTitle(),'투숙 중');
+  assert.match(await card('637').innerText(),/퇴실 대기/);
+  await card('637').screenshot({path:`${output}/room-status-checkout-before.png`});
+  await page.evaluate(()=>__axesQA.quick());
+  assert.match(await bookingStatus(),/투숙 중 · 퇴실 대기/);
+  await quickRow('637').getByRole('rowheader').screenshot({path:`${output}/reservation-status-checkout-before.png`});
+  await page.evaluate(rooms=>__axesQA.setup(rooms),serverRooms);
+  const dialog=page.getByRole('dialog');
+  const openReservationStatus=()=>card('637').locator('[data-action="open-live-room-reservation-status"]').click();
+  await openReservationStatus();
+  await dialog.getByRole('button',{name:/현재 투숙 일정 예약 상세/}).click();
+  await dialog.locator('[data-action="live-reservation-checkout-review"]').click();
+  await page.getByRole('dialog').getByRole('button',{name:'수동 체크아웃',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('[data-live-room="637"] .concept-status-copy > strong')?.textContent==='청소 배정 확인');
+  assert.equal(checkoutReservation.status,'checked_out');
+  assert.equal(checkoutReservation.actualCheckoutAt,now);
+  assert.deepEqual(unassigned.map(item=>item.cleaningTargetId),['target-637']);
+  await card('637').screenshot({path:`${output}/room-status-checkout-after.png`});
+  await openReservationStatus();
+  await dialog.getByRole('button',{name:/체크아웃 완료 예약 상세/}).waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  await page.evaluate(()=>__axesQA.quick());
+  assert.equal(await bookingStatus(),'청소 배정 확인');
+  await quickRow('637').getByRole('rowheader').screenshot({path:`${output}/reservation-status-checkout-after.png`});
+  assert.equal(checkoutWrites,1);
+  console.log('[ok] Actual checkout command and revalidation use the same synthetic reservation and planned cleaning ID');
   assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);console.log('[ok] console warnings/errors, page exceptions, unexpected requests: 0');
  }
 }catch(e){console.error({body:(await page.locator('#main-content').innerText()).slice(0,2200),errors,unexpected});await page.screenshot({path:'/tmp/rms-axes-failure.png'});throw e;}finally{await browser.close();}
