@@ -79,6 +79,44 @@ try{
  if(before){console.log('[ok] Same synthetic rooms, date, role and viewports baseline');}
  else{
   assert.equal(await page.title(),'객실 현황 · CASTLE THE ART');assert.match(page.url(),/index.html/);
+  const sort=page.getByRole('combobox',{name:'객실번호 정렬',exact:true});
+  const orderedNumbers=()=>page.locator('[data-live-room]').evaluateAll(rows=>rows.map(row=>row.dataset.liveRoom));
+  const types={standard:['762','350','553'],premium:['135','117','139'],oceanPremium:['641','536','639'],oceanFamily:['1010','211','142']};
+  const sortRooms=Object.entries(types).flatMap(([roomTypeCode,numbers])=>numbers.map(roomNumber=>({
+   ...rooms[4],id:'room-'+roomNumber,roomNumber,roomTypeCode,roomWorkflow:{incomplete:false,stages:[]}
+  })));
+  const chooseType=key=>page.locator(`[data-action="filter-room-type"][data-type="${key}"]`).click();
+  const beforeSortRequests=requests.length;
+  await page.evaluate(items=>__axesQA.setup(items),sortRooms);
+  const original=await orderedNumbers();
+  for(const width of [360,390,768,1440]){
+   await page.setViewportSize({width,height:900});
+   await sort.focus();await page.keyboard.press('ArrowDown');
+   await page.waitForFunction(()=>document.activeElement?.dataset.control==='room-number-sort'&&document.activeElement.value==='asc');
+   assert(await sort.evaluate(el=>el.offsetHeight>=44&&el.offsetWidth>=44));
+   for(const [key,numbers] of Object.entries({all:sortRooms.map(room=>room.roomNumber),...types})){
+    await chooseType(key);
+    const ascending=[...numbers].sort((a,b)=>Number(a)-Number(b));
+    assert.deepEqual(await orderedNumbers(),ascending);
+    await sort.selectOption('desc');
+    assert.deepEqual(await orderedNumbers(),ascending.reverse());
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    if(key==='standard'&&[390,1440].includes(width)){
+     await page.evaluate(()=>scrollTo(0,0));await shot(`number-sort-${width}`);
+    }
+    await sort.selectOption('asc');
+   }
+   await chooseType('all');await sort.selectOption('desc');
+   await page.locator('#live-room-search').fill('13');
+   await page.waitForFunction(()=>document.querySelectorAll('[data-live-room]').length===2);
+   assert.deepEqual(await orderedNumbers(),['139','135']);
+   await page.locator('[data-control="live-room-filter"]').selectOption('vacant');
+   assert.deepEqual(await orderedNumbers(),['139','135']);
+   await chooseType('all');await sort.selectOption('default');assert.deepEqual(await orderedNumbers(),original);
+  }
+  assert.equal(requests.length,beforeSortRequests);
+  await setup();
+  console.log('[ok] Room number sort for all rooms and four types, search, filters, default order, keyboard and no API calls');
   const reservationCard=page.locator('section.card').filter({has:page.getByRole('heading',{name:'예약·입퇴실',exact:true})});
   const candles=page.getByRole('group',{name:'117호 촛불 수량'});
   const up=candles.getByRole('button',{name:'촛불 1개 늘리기'}),down=candles.getByRole('button',{name:'촛불 1개 줄이기'});
