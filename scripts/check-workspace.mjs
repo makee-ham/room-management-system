@@ -10,6 +10,7 @@ const required = [
   'AGENTS.md',
   'manifest.json',
   'SHA256SUMS.txt',
+  'vercel.json',
   'DOCS/FINAL_UX_AUDIT.md',
   'DOCS/14_CLICKABLE_WIREFRAME_HANDOFF.md',
   'DOCS/15_TWO_PASS_AUDIT_RESULT.md',
@@ -1786,6 +1787,14 @@ const checksums = Object.fromEntries(checksumLines.map((line) => {
   if (!match) throw new Error(`Invalid SHA256SUMS entry: ${line}`);
   return [match[2], match[1]];
 }));
+const vercelConfigBytes = readFileSync(resolve(root, 'vercel.json'));
+const { buildCommand } = JSON.parse(vercelConfigBytes.toString('utf8'));
+if (typeof buildCommand !== 'string' || buildCommand.trim() === '' || buildCommand.length > 256) {
+  throw new Error('Vercel buildCommand must be a nonempty string of at most 256 characters.');
+}
+if (checksums['vercel.json'] !== createHash('sha256').update(vercelConfigBytes).digest('hex')) {
+  throw new Error('Vercel configuration hash does not match SHA256SUMS.txt.');
+}
 if (auditHash !== expectedAuditHash || indexHash !== expectedIndexHash || privacyHash !== expectedPrivacyHash || checksums['DOCS/FINAL_UX_AUDIT.md'] !== auditHash || checksums['WIREFRAME/index.html'] !== indexHash || checksums['WIREFRAME/privacy.html'] !== privacyHash) {
   throw new Error([
     'Canonical file hash mismatch.',
