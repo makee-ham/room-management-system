@@ -4999,19 +4999,26 @@
           ready:typeof arrival.checkInReady==='boolean'?arrival.checkInReady:null,
           actualAt:arrival.status==='CHECKED_IN'?arrival.actualCheckInAt:null,recordedAt:arrival.recordedAt};
       }
+      // A current assignment revision can belong to a finished round. The live room decides whether work remains.
+      function roomCleaningIncomplete(room,stages,complete){
+        if(room?.cleaningRequired===true)return true;
+        if(room?.projectionMode==='LIVE'&&room.cleaningRequired===false)return false;
+        if(stages?.length)return true;
+        return complete&&room?.cleaningRequired===false?false:null;
+      }
       function liveRoomAxes(room){
         const matching=state.remote.roomProjection?.date===liveOperationalDate()&&state.remote.roomProjection?.status==='ready'?state.remote.roomProjection.items.find(item=>item.id===room?.id&&item.stateVersion===room?.stateVersion&&item.serviceDate===room?.serviceDate):null;if(!room?.roomWorkflow&&matching?.roomWorkflow)room={...room,roomWorkflow:matching.roomWorkflow};
         const stay=liveRoomArrivalFacts(room),occupied=stay.occupied,arrival=liveRoomArrival(room),workflow=room?.roomWorkflow;
         // 이미 투숙 중인 객실의 앱 PIN 미설정은 조회 경고이며 현재 운영 제한이 아니다.
         const restrictionCodes=[...new Set([...(room?.blockingReasonCodes||[]),...(room?.readinessReasonCodes||[])].filter(code=>code!=='CLEANING_REQUIRED'&&!(occupied===true&&code==='PIN_UNCONFIGURED')))];
         const blocked=room?.allocationBlocked===true||restrictionCodes.length>0?true:room?.allocationBlocked===false&&Array.isArray(room?.readinessReasonCodes)?false:null;
-        const cleaning=workflow?workflow.incomplete:room?.cleaningRequired===true?true:null;
+        const cleaning=roomCleaningIncomplete(room,workflow?.stages,workflow?.complete);
         let ready=typeof room?.allocationReady==='boolean'?room.allocationReady:null;
         if(stay.ready!==null)ready=stay.ready;
         else if(occupied===null||blocked===null||cleaning===null)ready=null;
         if(occupied===true||blocked===true||cleaning===true)ready=false;
         const blockReasons=restrictionCodes.map(code=>LIVE_ROOM_REASON_LABELS[code]||'기타 운영 제한');
-        return {stay,blockReasons,candleCount:room?.candleCount,occupied,vacant:occupied===null?null:!occupied,arrival:arrival.due,arrivalAt:arrival.at,arrivalId:arrival.id,checkout:liveRoomCheckoutDue(room),cleaning,blocked,ready,stages:workflow?.stages||[],stageNotice:workflow?.notice||''};
+        return {stay,blockReasons,candleCount:room?.candleCount,occupied,vacant:occupied===null?null:!occupied,arrival:arrival.due,arrivalAt:arrival.at,arrivalId:arrival.id,checkout:liveRoomCheckoutDue(room),cleaning,blocked,ready,stages:cleaning===true?workflow?.stages||[]:[],stageNotice:workflow?.notice||''};
       }
       const roomDisplayChoices={BLOCKED:['운영 제한','red','blocked'],OCCUPIED:['투숙 중','neutral','occupied'],ARRIVAL_PENDING:['입실 예정','blue','arrival'],RESERVATION_PRESENT:['예약 있음','blue','reservation'],CLEANING_REQUIRED:['청소 필요','amber','cleaning'],READY:['입실 가능','green','ready']};
       function liveRoomPrimary(room){
@@ -5072,7 +5079,9 @@
             else unscheduled=true;
           }
           if(serviceDate>date||['approved','cancelled'].includes(status)||status==null&&(submission==='approved'||attempt==='approved'))continue;
-          if(status==='rejected'||attempt==='rejected'||submission==='rejected'){stages.push('재청소');continue;}
+          // A rejected round is history. Only a pending successor is current work.
+          if(status==='rejected'||attempt==='rejected'||submission==='rejected')continue;
+          if(row.cleaningKind==='reclean')stages.push('재청소');
           if(status==='inspection_pending'||attempt==='submitted'||submission==='submitted'){stages.push('검수 대기');continue;}
           if(status==='upload_pending'||['field_completed','upload_pending'].includes(attempt)){stages.push('업로드 대기');continue;}
           if(status==='in_progress'||attempt==='in_progress'){stages.push('청소 중');continue;}
@@ -5080,8 +5089,8 @@
           const departure=row.currentDeparture?.actualRoomDepartureAt||row.currentDeparture?.actualCheckoutAt||row.scheduleSnapshot?.actualRoomDepartureAt||row.scheduleSnapshot?.actualCheckoutAt;
           stages.push(row.cleaningKind==='checkout'&&!departure&&Number.isFinite(Date.parse(row.availableFrom||''))&&Date.parse(row.availableFrom)>pivot?'퇴실 대기':'청소 대기');
         }
-        const unique=[...new Set(stages)],incomplete=room.cleaningRequired===true||unique.length>0?true:complete&&room.cleaningRequired===false?false:null;
-        return {incomplete,stages:unique,notice,scheduledKinds,unscheduled,complete};
+        const incomplete=roomCleaningIncomplete(room,stages,complete);
+        return {incomplete,stages:incomplete?[...new Set(stages)]:[],notice,scheduledKinds,unscheduled,complete};
       }
       function checkoutDueAt(checkInAt,checkOutAt,date,evaluatedAt){
         const start=Date.parse(checkInAt||''),end=Date.parse(checkOutAt||''),pivot=Date.parse(evaluatedAt||'');
@@ -10693,7 +10702,9 @@
         }catch(error){toast(`${apiErrorCopy(error,'PIN 변경 확인을 완료하지 못했습니다.')}${error?.requestId?` · 문의 번호 ${error.requestId}`:''}`,'error');}
       }
       function liveRoomCleaningContext(room){
-        const assignment=(cleaningState().assignments||[]).find(item=>item.roomId===room.id&&item.isCurrent)||null;
+        if(room.cleaningRequired===false)return {assignment:null,attempt:null,submission:null};
+        const assignment=(cleaningState().assignments||[]).find(item=>item.roomId===room.id&&item.isCurrent&&!item.endedAt&&
+          ![item.targetStatus,item.attemptStatus,item.submissionStatus].some(status=>['rejected','approved','cancelled','superseded','interrupted'].includes(status)))||null;
         const attempt=assignment?cleaningState().attempts.get(assignment.assignmentId)||null:null;
         const submission=attempt?cleaningCurrentSubmission(attempt.attemptId):null;
         return {assignment,attempt,submission};

@@ -211,17 +211,20 @@ try{
     await tab('progress').click();
     await page.locator('[data-cleaning-assignment="'+nextRetry.assignmentId+'"]').waitFor();
     assert.equal(await page.locator('[data-cleaning-assignment]').count(),1);
+    historyItems.push({...historyBase,roomNumber:room,cleaningKind:'reclean',inspectionStatus:'approved',
+      cleaningTargetId:nextRetry.cleaningTargetId,attemptId:queueAttemptId,submissionId:ids.photo3});
     await tab('done').click();
     const search=page.locator('[data-control="cleaning-history-search"]');
     await search.fill(room);
     const cards=page.locator('[data-live-cleaning-history]');
     await cards.first().waitFor();
-    assert.equal(await cards.count(),2);
-    for(const card of await cards.all())assert.match(await card.innerText(),/검수 반려/);
+    assert.equal(await cards.count(),3);
+    assert.equal(await cards.filter({hasText:'검수 반려'}).count(),2);
+    assert.equal(await cards.filter({hasText:'검수 승인'}).count(),1);
     assert.equal(await cards.getByRole('heading',{name:'139호 · 퇴실 청소'}).count(),1);
-    assert.equal(await cards.getByRole('heading',{name:'139호 · 재청소'}).count(),1);
+    assert.equal(await cards.getByRole('heading',{name:'139호 · 재청소'}).count(),2);
     assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
-    console.log('PASS: one actionable reclean in planning and progress, two rejected rounds in room history, four widths');
+    console.log('PASS: one actionable reclean in planning and progress, two rejected rounds and final approval in room history, four widths');
     await browser.close();process.exit(0);
   }
   if(process.env.RMS_QA_SCOPE==='checkout-report'){

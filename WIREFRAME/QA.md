@@ -1,5 +1,13 @@
 # 클릭형 와이어프레임 QA
 
+## 2026-12-09 반려 이력이 남은 객실의 현재 청소 상태
+
+합성 관리자 객실에서 대상별로 최신 배정인 반려 2건과 최종 승인 1건을 함께 반환했다. 변경 전 운영 코드에서 ‘청소 미완료 · 재청소’를 재현했다. 변경 후 서버가 청소 불필요·입실 가능으로 판정한 객실의 [모바일 카드](QA/screenshots/room-readiness-card-390.png)와 [데스크톱 카드](QA/screenshots/room-readiness-card-1440.png)에 ‘입실 가능’이 표시됐다. [청소 작업 상세](QA/screenshots/room-readiness-detail.png)에는 지난 재청소나 담당자, 요금이 남지 않았다.
+
+- Chromium 158과 합성 응답으로 360·390·768·1440px에서 객실 상태, 필터와 집계, 상세 이동, 뒤로가기, 키보드와 포커스, 가로 넘침, 접근성 이름과 콘솔을 확인했다. 실제 진행 중인 재청소, 운영 제한, 입실 준비 승인 대기, 일부 조회 실패, 간편 예약 색상도 검증했다.
+- `node scripts/check-room-state-axes.mjs`, `RMS_QA_SCOPE=rejected-rounds node scripts/check-cleaning-workflow.mjs`, `node scripts/check-assignment-planning-day.mjs`를 통과했다. 청소 완료 목록에서 해당 객실의 반려 2건과 승인 1건을 함께 확인했다.
+- 운영 로그인과 실기기 화면은 검증하지 않았다. 운영 예약·입실·청소 기록은 변경하지 않았다.
+
 ## 2026-12-09 관리자 객실 카드 고정 메모와 검색
 
 연결된 브라우저에서 로컬 주소가 ERR_CONNECTION_REFUSED로 열리지 않아 저장소의 Playwright 검사와 Chromium 158을 사용했다. 합성 관리자 24개 객실에서 변경 전후 390·1440px 화면을 비교했다. 기존 객실 유형·위치 아래에 메모가 들어가고 카드 버튼과 상태는 유지된다. [390px](QA/screenshots/room-card-memo-390.png) · [1440px](QA/screenshots/room-card-memo-1440.png)
