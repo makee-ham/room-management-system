@@ -205,6 +205,7 @@ Generated from the initial Git staging set. `.codex-remote-attachments/`, secret
 # 2026-10-30 reservation card refresh
 
 - scripts/check-reservation-card-refresh.mjs
+- scripts/check-checked-in-reservation-detail.mjs
 - WIREFRAME/QA/screenshots/reservation-refresh-before-390.png
 - WIREFRAME/QA/screenshots/reservation-refresh-before-1440.png
 - WIREFRAME/QA/screenshots/reservation-refresh-after-390.png
