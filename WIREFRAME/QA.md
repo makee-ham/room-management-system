@@ -1,5 +1,13 @@
 # 클릭형 와이어프레임 QA
 
+## 2026-12-09 관리자 근무표와 퇴사자 이력
+
+합성 관리자 화면에서 활성 메이드 2명과 그 외 상태 8명을 함께 반환했다. 변경 전 [390px 근무표](QA/screenshots/maid-roster-before-390.png)의 9/10명이 변경 후 [390px](QA/screenshots/maid-roster-390.png)과 [1440px](QA/screenshots/maid-roster-1440.png)에서 1/2명으로 바뀌었다. 퇴사자의 가능일 변경 요청은 사라졌다.
+
+- [근무 기록](QA/screenshots/maid-history-1440.png)에서 퇴사자의 실근무가 있는 주와 완료 기록이 없는 경우를 비교했다. 선택 목록과 요약도 같은 기준을 따르고, 선택한 퇴사자가 빠지면 전체 보기로 돌아간다.
+- [주급 정산](QA/screenshots/maid-payroll-1440.png)에서 빈 항목은 사라지고 청소비, 합계 0원인 조정, 음수 이월, 송금 기록이 남았다. 급여 추가 대상에는 활성 2명만 표시했다. 메이드 본인 조회와 활성 0명 상태도 확인했다.
+- 연결된 브라우저가 로컬 서버에 접근할 때 ERR_CONNECTION_REFUSED를 반환해 Chromium 158과 저장소의 Playwright 환경에서 `node scripts/check-active-maid-roster.mjs`를 실행했다. 360·390·768·1440px에서 탭 이동, 키보드, 대화상자, 포커스 복귀, 뒤로가기, 가로 넘침과 콘솔 검사를 통과했다. 운영 데이터 쓰기와 실제 송금은 하지 않았다.
+
 ## 2026-12-09 객실 상태 배경 여백
 
 합성 관리자 화면에서 캡처와 같은 스탠다드 350호, C 엘리베이터, 입실 가능 상태를 재현했다. [수정 전 485px](QA/screenshots/room-status-before-485.png) · [수정 후 485px](QA/screenshots/room-status-after-485.png) · [수정 후 390px](QA/screenshots/room-status-after-390.png)
