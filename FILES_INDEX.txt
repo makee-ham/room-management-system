@@ -73,6 +73,7 @@ Generated from the initial Git staging set. `.codex-remote-attachments/`, secret
 - HISTORY/castle_the_art_room_manager_wireframe_v9.html
 - HISTORY/README.md
 - manifest.json
+- vercel.json
 - OVERVIEW.png
 - QA/extended_v13/castle_the_art_v13_extended_qa_report.json
 - QA/extended_v13/qa_castle_v13_handoff.py
@@ -168,6 +169,7 @@ Generated from the initial Git staging set. `.codex-remote-attachments/`, secret
 - DOCS/36_FRONTEND_RELEASE_READINESS.md
 - contracts/backend-openapi.json
 - contracts/backend-openapi.manifest.json
+- contracts/reviewed-breaking-changes.json
 - package-lock.json
 - package.json
 - scripts/check-backend-breaking-diff.mjs
@@ -311,3 +313,12 @@ Generated from the initial Git staging set. `.codex-remote-attachments/`, secret
 - WIREFRAME/QA/screenshots/maid-roster-1440.png
 - WIREFRAME/QA/screenshots/maid-history-1440.png
 - WIREFRAME/QA/screenshots/maid-payroll-1440.png
+- scripts/check-unified-operations.mjs
+- WIREFRAME/QA/screenshots/unified-limited-1440.png
+- WIREFRAME/QA/screenshots/unified-limited-390.png
+- WIREFRAME/QA/screenshots/unified-readiness-1440.png
+- WIREFRAME/QA/screenshots/unified-readiness-390.png
+- WIREFRAME/QA/screenshots/unified-reclean-1440.png
+- WIREFRAME/QA/screenshots/unified-reclean-390.png
+- WIREFRAME/QA/screenshots/assignment-tomorrow-fee-before-1440.png
+- WIREFRAME/QA/screenshots/assignment-tomorrow-fee-before-390.png

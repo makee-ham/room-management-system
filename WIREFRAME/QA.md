@@ -45,17 +45,17 @@
 
 [배정표 1440px](QA/screenshots/active-reclean-board-1440.png)
 
-## 청소 자동 배정 미리보기
-
-관리자 합성 세션으로 청소 관리 → 오늘 배정에 진입했다. 360·390·768·1440px에서 방식 선택칸이 없는 카드와 가로 넘침 여부를 확인했다. 키보드 Enter로 미리보기를 연 뒤 다시 추천을 요청하고 객실별 담당자를 수동으로 선택했다. 두 POST 모두 `/v1/assignments/preview`에 같은 날짜와 `balanced_zone_fee`를 전달했고 저장·통보 요청은 0건이었다. [390px 화면](QA/screenshots/balanced-preview-390.png)
-
-요청 단위 회귀에서는 날짜·계정 전환, 늦게 도착한 성공·오류 응답, 재추천 중 저장 방지와 최종 결과 저장을 확인했다. 브라우저 검증에는 합성 객실과 메이드를 사용했다.
-
 ## 2026-12-08 메이드 고객 미퇴실 신고
 
 - 합성 메이드 계정에서 재청소·연박·추가 청소의 신고 항목을 확인했다. 세 종류 모두 고객 미퇴실 버튼이 숨겨지고 폭탄방 신고 버튼이 표시됐다. [재청소 신고 영역 390px](QA/screenshots/maid-reclean-report-actions-390.png)
 - 퇴실 청소의 시작 전과 진행 중에는 키보드로 확인창을 열고 Escape로 닫으면 포커스가 돌아왔다. 다시 열어 확정하면 모의 서버에 현재 배정과 수행 버전을 담은 신고가 한 번씩 전달됐다. 확인 중 수행 버전이 바뀌면 안내가 표시됐고 신고 요청은 0건이었다.
 - Chromium에서 360·390·768·1440px 가로 넘침과 페이지 오류를 점검했다. 실행 명령은 `RMS_QA_SCOPE=checkout-report node scripts/check-cleaning-workflow.mjs`다. 실제 객실의 신고 생성과 관리자 알림 수신은 미검증이다.
+
+## 청소 자동 배정 미리보기
+
+관리자 합성 세션으로 청소 관리 → 오늘 배정에 진입했다. 360·390·768·1440px에서 방식 선택칸이 없는 카드와 가로 넘침 여부를 확인했다. 키보드 Enter로 미리보기를 연 뒤 다시 추천을 요청하고 객실별 담당자를 수동으로 선택했다. 두 POST 모두 `/v1/assignments/preview`에 같은 날짜와 `balanced_zone_fee`를 전달했고 저장·통보 요청은 0건이었다. [390px 화면](QA/screenshots/balanced-preview-390.png)
+
+요청 단위 회귀에서는 날짜·계정 전환, 늦게 도착한 성공·오류 응답, 재추천 중 저장 방지와 최종 결과 저장을 확인했다. 브라우저 검증에는 합성 객실과 메이드를 사용했다.
 
 ## 2026-12-08 관리자 화면 조회 및 로딩 점검
 
@@ -178,6 +178,14 @@ Chromium 158과 합성 이미지·API에서 청소 사진 모음에 1·5·20장�
 - 대표 PNG: `QA/screenshots/cleaning-date-admin-{before,after}-{390,1440}.png`, `cleaning-date-maid-active-{before,after}-390.png`, `cleaning-date-maid-planned-after-390.png`. 원본/수정본의 카드·버튼 구조를 유지하고 청소일·당일 수행만 보정했다.
 - 한계: 실제 운영26건의 날짜는 읽기로 확인했으며, 운영 날짜 전환 worker·실계정 청소시작·메이드 실기기 수신·Safari/Android는 미실행이다. 운영 배포 완료는 후속 기록으로 구분한다.
 
+### 실제 청소일 기준 운영 배포 완료
+
+- 개발 PR334/운영 PR335를 각각 필수 CI 통과·미해결 review thread 없음 확인 후 squash 병합했다. 운영 main `6d539d6d7b93379970bb6c1a130929c1bc41d3f5`; main API contract run42221373250/Pages run42221373295도 PASS.
+- Vercel `dpl_FzsXWsBPorTytWGZbTp7WtkgdaSg` READY. 배포 `https://room-management-system-prod-1hhbnksr6.vercel.app`, 운영 alias `https://room-management-system-prod.vercel.app`. HTML SHA256 `9d27e99483a3fb1d9617acff50670032474edda97305817bdd89f3c389fa4d4d`, SW `2026-11-06-13`.
+- index/sw/runtime/build-info4개가 main artifact와 byte 일치하고 기존 운영 runtime 설정/feature flags는 모두 유지했다. 실제 익명 로그인·새 SW shell5개/runtime 비캐시·4개 폭·콘솔 PASS. 업로드26개 파일에 환경정보/QA 파일이 없는 것을 사전 확인했다.
+- 배포 origin의 실제 HTML로10/8퇴실→11/6배정→11/7청소 합성 회귀를 재실행해 관리자/메이드 계획일 표시·알림 이동·당일 시작·역사적 날짜 보존 PASS. 배포본 관리자6개/메이드4개 화면(데모 runtime),360/390/768/1440px 넘침·콘솔0건 PASS.
+- 운영 DB 날짜는 이미11/7로 저장돼 있어 변경하지 않았다. 실제 업무 시작·메모/통보 쓰기0회이며 운영 날짜전환 worker·실기기는 미실행이다. 이 기록은 dev 문서만 갱신하고 운영 코드를 재배포하지 않는다.
+
 ## 2026-11-06 · 통보 후 수행 생성 전 작업 메모 저장 오류
 
 - 재현: 관리자 청소 관리 → 내일 배정의 과거 업무일 객실 → 통보 완료·`attemptStatus=null` → 메모 입력 → 저장·통보. 이전 main에서는 관리자 `GET /v1/attempts/lifecycle-impact`가403 `ATTEMPT_ACCESS_REQUIRED`를 반환하여 메모 POST 전에 중단됐다. 사용자 화면과 같은 문구를 합성 API로 재현했고 수정 전 회귀 assertion은 실패했다.
@@ -188,6 +196,14 @@ Chromium 158과 합성 이미지·API에서 청소 사진 모음에 1·5·20장�
 - 환경: `http://127.0.0.1:4189`, Playwright Chromium151, Browser plugin not available.360/390/768/1440px 넘침 없음, 페이지 제목/본문·입력 포커스·모달 Tab/Escape/Back·접근성 이름·앱 콘솔 warning/error·pageerror0건. 의도한 오류 응답의 네트워크 메시지는 제외한다.
 - 같은 관리자·내일 배정·390px 전후 비교에서 기존 카드/담당 선택/메모 버튼 위치와 목적이 유지되고, 오류 대신 `저장됨 · 담당자에게 전달됨`으로 바뀌었다. 대표 PNG: `QA/screenshots/assignment-memo-no-attempt-before-390.png`, `assignment-memo-no-attempt-after-390.png`, `assignment-memo-no-attempt-after-1440.png`.
 - 한계: 업무 변경은 전부 합성 API로 검증했다. 실제 운영 메모 쓰기·메이드 기기 수신·Safari/Android 실기기는 미실행. 운영 DB 변경·migration 실행0회. 배포 완료 증거는 후속 기록으로 구분한다.
+
+### 통보 후 메모 저장 수정 운영 배포 완료
+
+- 개발 PR331/운영 PR332를 각각 필수 API contract CI 통과·미해결 review thread 없음 확인 후 squash 병합했다. 운영 main `3ed95def1c1739f3852570b4bd2561cafa4cc03c`; main API contract run42206501184/Pages run42206501064도 PASS.
+- Vercel `dpl_GJibq4BhF3jTz7ZJWP1FyjFZDJgi` READY, 배포 `https://room-management-system-prod-dozkxerw6.vercel.app`, 운영 alias `https://room-management-system-prod.vercel.app`. HTML SHA256 `e7f36e3a5fed28f6ad24d63b42ee3aad538d4bcfa507a198dce11e860cf55f46`, SW `2026-11-06-12`.
+- 운영 index/sw/runtime/build-info4개가 main artifact와 byte 일치. 기존 runtime 설정/feature flag 모두 유지. 업로드26개 파일에 QA/환경정보가 없으며 env/로컬 Vercel metadata/QA PNG 경로404를 확인했다.
+- 실제 익명 로그인 화면360/390/768/1440px·콘솔·새 SW shell5개/runtime 비캐시 PASS. 배포 HTML의 관리자6개·메이드4개 화면(데모 runtime), 배포 origin에서 메모 전체 합성 회귀도 PASS. 수행 없음 메모 저장/메이드 읽기·동시 착수 거절·권한403 차단을 배포본에서도 다시 확인했다.
+- 실제 운영 업무 쓰기·테스트 통보0회이며 메이드 실기기 수신 UAT는 미실행이다. 이 기록은 문서만 dev에 반영하며 운영 코드/DB를 다시 배포하지 않는다.
 
 ## 2026-11-06 · 청소 배정 작업 메모 활성화
 
@@ -201,6 +217,23 @@ Chromium 158과 합성 이미지·API에서 청소 사진 모음에 1·5·20장�
 - `node scripts/check-workspace.mjs`, `npm run contract:check`, `npm run contract:test-diff`, dev기준 `npm run contract:diff`, `git diff --check` PASS. 최종 UX 감사 원문 해시 유지.
 - 한계: 실제 운영 계정의 업무 메모 저장/통보·실기기 수신·iOS/Android 설치앱 갱신은 미실행. 운영 업무를 테스트 문구로 변경하지 않았다. 운영 배포 신원과 공개 artifact 확인은 아래 배포 기록에 추가한다.
 
+### 운영 배포 확인
+
+- 개발 PR328·운영 PR329를 필수 API contract 검사 성공·미해결 review thread0 확인 후 squash 병합했다. 운영 main `de486567eb8cf95eea32a2eb8faab3d3109ba5e0`; main API contract run42180074753 및 Pages run42180074623 PASS.
+- 기존 Vercel production `dpl_B9qRH4homFw8F58Ju6AQY3TW8Pa8` READY, `https://room-management-system-prod.vercel.app/` 연결 완료. deployment URL은 `https://room-management-system-prod-cnkuqrxqh.vercel.app`이다.
+- 공개 `index.html/sw.js/build-info.json/runtime-config.json` 4개가 main artifact와 byte 일치한다. HTML SHA256 `ea290d2b5de5577f4f1993a84bb308c8a08971fdedf327c1d3947e5277a4fc22`, SW `2026-11-06-11`. 운영 runtime은 메모만 false→true이며 API·local 세션·다른 feature flag 모두 동일하다. 배포파일26개에 환경파일/CLI메타데이터/QA는 없고 해당 공개 경로404를 확인했다.
+- 실제 익명 로그인, runtime 메모ON, 새 SW의5개 shell cache/runtime 비캐시,4개너비·콘솔0 PASS. 운영 호스팅의 runtime만 데모로 교체한 관리자6/메이드4개 메뉴·4개너비·콘솔0도 PASS. 이는 실제 운영 계정 저장·통보 UAT가 아니다.
+- 이 배포 증거는 dev 문서에만 기록한다. 위 운영 main의 HTML·배포를 문서 기록 때문에 다시 변경하지 않는다. 기존 사용자 미추적 스크린샷은 보존했다.
+
+## 2026-11-06 · 요금 균형 수정 운영 배포 확인
+
+- 서버 개발 #601/운영 [#603](https://github.com/wrongstory/room-management-system-backend/pull/603), 화면 개발 #318/운영 [#319](https://github.com/makee-ham/room-management-system/pull/319)을 required checks 통과 후 보호 병합했다. 운영 서버 main `07aa21f6091d112922a8eeffec2a96b1a193868b`, 화면 main `1bb66fc1045712d3f8f52bd405b77819f4afaaab`이다.
+- 사용자가 승인한 실제 격리 DB 검증은 [CI 42153728323](https://github.com/wrongstory/room-management-system-backend/actions/runs/42153728323) attempt 1회다. application·fresh·전체 SQL/upgrade·호환 경고·날짜 경계·경합·cleanup·증거 저장 PASS. proof `cc4a9aab11fecec989971fd46fbe208d006bf48b7f4af0fa3760ba7350e37063`. 앞선 #602는 잘못된 hotfix 이름으로 준비 단계에서 종료되어 모든 DB 단계가 skipped였고 실제 DB 실행은 0회였다.
+- [main CI 42158155087](https://github.com/wrongstory/room-management-system-backend/actions/runs/42158155087)이 같은 입력과 원 실행 attempt 1을 재사용했다. main application/migration PASS, 추가 DB 재구축 0회. 운영 migration은 0건이며 history는 전후 150건/마지막 `20261104211056`으로 동일하다.
+- 해당 main의 api만 배포하여 API 59 ACTIVE/release 1.0.3/태그 v1.0.3을 확인했다. health 200, OpenAPI 161경로 exact main 일치, 익명 배정/가격표 조회 401, 다운로드 릴리스 모듈의 동일 변환 후 소스 일치 PASS. 다른 4개 Function version/번들 해시는 유지된다.
+- Vercel deployment `dpl_DoxXprmADVS5fmJKuP3NEGcjqfna`, SW `2026-11-06-8`. 운영 `index.html` SHA256 `e7f3db577e36cb4e7def9d951379eb2d443aa0e8f6e5547067991705a82aa1c0`; index/sw/build-info/runtime-config 4개가 exact main 산출물과 바이트 일치한다. 기존 운영 설정과 모든 feature flag를 유지했고 비공개 개발 파일·QA는 호스팅되지 않는다.
+- Browser plugin unavailable → Playwright Chromium 151.0.7922.34. 운영 호스팅의 runtime만 데모로 가로채 관리자 6개·메이드 4개 메뉴를 검사했다. 360/390/768/1440px 가로 넘침·페이지 예외·console warning/error 0건. 별도 실제 익명 로그인과 새 서비스워커 등록/캐시에 요금 목표·균형 요약 함수 포함 PASS.
+- 새 자동 배정의 요금 목표·연속 묶음·기존 담당/중복 보존·수동 합계·0원/누락·저장 재시도 검증과 대표 PNG는 아래 개발 QA 절을 따른다. 운영 배정 저장·통보, 실데이터 동시 명령과 실기기 기존 PWA 갱신은 수행하지 않았다. 기존 저장 담당은 자동 재배정하지 않는다.
 
 ## 2026-11-06 · 1객실 요금 이내 균형 목표
 
@@ -213,6 +246,17 @@ Chromium 158과 합성 이미지·API에서 청소 사진 모음에 1·5·20장�
 - Node 22.23.2 서버 application 233파일/6,342테스트·typecheck·build, core 81테스트, Deno 2.1.4 core 7테스트, Edge 전체 bundle, DB를 실행하지 않는 manifest 검증 PASS. 새 migration 없음. Full DB NOT RUN: 이번 후속 수정의 격리 CI 1회는 별도 실행 승인 전이다.
 - `node scripts/check-workspace.mjs`, `npm run contract:check`, `git diff --check` PASS. FINAL_UX_AUDIT 원문 해시 유지. 기존 정적 우선순위 기대값도 새 정책에 맞췄다.
 - 한계: 제한된 휴리스틱과 기존 담당/개별 조건 때문에 목표를 초과할 수 있다. 데모 마감과 운영 계산 조건은 기존 구분을 유지한다. 실제 운영 저장/동시 명령·실기기·설치 PWA 갱신은 미검증이다. 서비스워커 `2026-11-06-8`은 배포 후보이며 운영 반영 결과는 별도 기록한다.
+
+## 2026-11-06 · 객실 배정 수정 운영 확인
+
+- 프런트 기능 PR #310과 운영 반영 PR #313을 보호 병합했다. 뒤이어 함께 배포된 최신 main `7dde9761f4d583a5786bf2470af9d7bbc06823f8`에도 이번 중복 차단·호수 우선 배정이 포함된다. 같은 날 다른 화면 수정도 보존하며 이전 산출물을 재배포하지 않았다.
+- 운영 `index.html`, `sw.js`, `build-info.json`, `runtime-config.json`을 최신 main으로 생성한 산출물과 바이트 대조했다. HTML SHA256 `00821c56f93329f884f195ea8adebe15e47b9bda7f91bcc47d436b80273a97bf`, 서비스워커 `2026-11-06-6`. 기존 runtime 설정과 featureFlags는 유지됐다. 비공개 환경 파일·QA 원문·QA 스크린샷은 호스팅되지 않는다.
+- 최신 main으로 배정 우선순위·중복·기존 담당 보존 회귀와 청소 배정 연결 회귀를 다시 실행해 PASS. 운영 호스팅 화면은 runtime 설정만 데모로 가로채 관리자 6개·메이드 4개 메뉴를 검사했다. 360/390/768/1440px 가로 넘침·페이지 예외·console warning/error 0건. 별도 실제 익명 로그인 화면과 새 서비스워커 등록·캐시의 배정 수정 포함 여부도 PASS다.
+- 서버 [PR #594](https://github.com/wrongstory/room-management-system-backend/pull/594)의 승인된 격리 [CI 42139880583](https://github.com/wrongstory/room-management-system-backend/actions/runs/42139880583) 1회에서 application과 전체 DB 검사 PASS. fresh·누적 SQL·upgrade·정적 경고 호환·날짜 경계·경합·정리·증거 저장을 모두 통과했고 proof는 `1b0005e2484a0596d313d3a607ea2b861370e37cdd03ff3ee793e1dca6d59d51`이다.
+- 서버 main `575bf32816fa62bb6addf77b49bd79bb4bfdbfb1`의 입력 지문이 같은 proof와 일치한다. [main CI 42144653222](https://github.com/wrongstory/room-management-system-backend/actions/runs/42144653222)의 migration gate는 원 실행 attempt 1을 재사용했으며 추가 DB 재구축은 0회다. 운영에 적용할 migration은 없다.
+- main의 application/migration 필수 검사 통과 뒤 해당 코드의 `api`만 배포했다. API 58 ACTIVE, bundled release 1.0.1, health 200, 공개 OpenAPI 161경로의 exact main 명세 일치, 익명 배정/객실 유형 조회 401을 확인했다. 다운로드는 TypeScript를 JavaScript로 변환하므로 릴리스 모듈은 양쪽을 동일하게 변환한 코드로 대조하여 일치했다. 다른 4개 Function의 version/번들 해시는 그대로다. 운영 migration history는 전후 모두 150건/마지막 `20261104211056`이며 운영 migration 실행은 0건이다.
+- 검증 도중 후속 알림 UI 배포가 있어 최종 운영 main `d6f6e376d9d4430125ee843246c51b8142c6d0af`에서도 같은 검증을 완료했다. HTML SHA256 `c6ebdc55909c3b6dd03a438fd9098612c1ece2932838084be34998947625a672`, SW `2026-11-06-7`. 정적 산출물 4개 바이트 일치, 배정 우선순위/350호 중복/청소 연결, 호스팅 관리자·메이드 전 메뉴 네 너비, 실제 익명 로그인·새 SW 캐시 포함 검사 모두 PASS. 기존 운영 설정과 함께 후속 화면 변경을 보존했다.
+- 한계: 합성 화면 검증은 운영 계정의 배정 저장·통보나 실데이터 동시 저장 검증이 아니다. 실제 운영 업무 쓰기와 실기기 PWA 업데이트는 수행하지 않았다. 기존 담당·과거 청소 의무는 자동 삭제하거나 변경하지 않는다.
 
 ## 2026-11-06 · 중복 객실 차단·호수 우선 배정
 
@@ -364,7 +408,9 @@ Chromium 158과 합성 이미지·API에서 청소 사진 모음에 1·5·20장�
 - `scripts/check-reservation-card-refresh.mjs` 통과: 등록 후 `입실 예정`·체크인/체크아웃, 수정 후 상세·목록 `1인 추가`, 취소 후 `배정 가능`·배지 제거. 1.8초 달력 지연 중에도 카드 갱신을 확인했다. 검색 유지·주요 버튼 목적지·44px 컨트롤·접근성 이름·Enter/Tab/Escape·모달 내부 포커스·상세 뒤로가기·가로 넘침 없음·페이지 식별/본문/오류 overlay 없음·예상하지 않은 console warning/error와 page error 0건을 확인했다.
 - projection 503은 오류·다시 조회로 표시한다. 실패를 유도한 HTTP resource 오류만 예상된 콘솔 메시지로 구분했다. 조회 중 날짜 변경과 로그인 세션 종료 뒤 늦은 응답이 새 상태를 덮지 않는지 확인했다.
 - 기존 `scripts/check-reservation-bookability.mjs` 통과: 중복/409 입력 보존, 종료 예약 읽기 전용, 장기 투숙, 예약 전·투숙 중 객실 이동, CAS·멱등 키·개인정보 비영속화. `node scripts/check-workspace.mjs`, `npm run contract:check`, `npm run contract:test-diff`, dev 기준 `npm run contract:diff` 통과.
+
 - 운영 릴리스는 `main` 기준으로 예약 카드 수정만 적용했다. 해당 소스에서 같은 브라우저 회귀 4개 폭, 정적 검증, 계약 검증·diff 테스트, `main` 기준 breaking diff를 다시 통과했다. 배포 준비 중 별도 병합·배포된 층수 배정 릴리스도 최신 `main`에서 보존했다.
+
 - 같은 관리자·예약 등록 완료·검색·뷰포트의 수정 전후 PNG: `QA/screenshots/reservation-refresh-before-390.png`, `QA/screenshots/reservation-refresh-after-390.png`, `QA/screenshots/reservation-refresh-before-1440.png`, `QA/screenshots/reservation-refresh-after-1440.png`. 카드 구성·버튼 위치는 유지하고 상태·일정만 최신 서버 값으로 바뀐다.
 - 한계: 실제 운영 계정으로 예약 쓰기, 다중 기기 실시간 동기화, iOS/Android 실기기·기존 PWA 업데이트는 실행하지 않았다. 서비스워커 `2026-10-30-8`; 운영 배포 여부는 PR/릴리스 결과로 구분한다.
 
@@ -3335,7 +3381,6 @@ Browser 플러그인이 제공되지 않아 번들 Playwright Chromium으로 검
 - 한계: Full DB NOT RUN. 백엔드 AGENTS.md에 따라 migration 적용/DB reset·release는 별도 승인 전 실행하지 않았다. 운영 배포·실기기·실제 동시 DB 경합은 미확인이다. 백엔드 단위 테스트 5,847개, availability Edge 33개와 development manifest는 통과했으며 CI/PR 상태를 최종 인계에서 별도로 확인한다.
 - PR 통합 검증: `dev`의 객실 작업 메모·운영 상태·촛불 변경을 보존해 병합했고, 충돌은 SHA/캐시 버전 메타데이터에서 해결했다. 통합 HTML에 workspace/contract 검사와 가능일 승인 브라우저 시나리오를 다시 실행해 통과했다. 작업 메모 전용 회귀도 4개 너비, 생략/삭제, 통보 전후, 400/409, 응답 유실 재시도, 권한·잠금·Back·포커스·민감값 비영속까지 PASS다. 다른 작업의 대표 PNG는 변경하지 않았다.
 
-
 ## 2026-11-02 이번 주 승인 요청 릴리스 계약 준비
 
 - 프런트 PR302는 운영 main 위에 이번 주 승인 요청 UI와 서비스워커 `2026-11-02-5`를 준비한 draft다. 운영 반영 증거가 아니다.
@@ -3361,6 +3406,15 @@ Browser 플러그인이 제공되지 않아 번들 Playwright Chromium으로 검
 - Browser plugin not available: 기존 Playwright로 가능일 회귀를 실행했다. 이번 주 변경 요청·대기 중 기존 값 보존·승인·반려·최초 제출·중복 방지·메이드 승인 차단·충돌·다음 주 직접 제출·360/390/768/1440px·뒤로가기·키보드·모달·콘솔 PASS. 모바일 메이드 대기 화면과 관리자 현재/요청 비교·승인/반려 화면도 시각 확인했다. API는 합성 응답이며 실제 업무 데이터는 변경하지 않았다. UI 원문은 이전에 검증한 후보와 동일하고 기존 대표 PNG를 보존했다.
 - 운영 Vercel은 확인 시 main `b2edb126`/SW `2026-11-02-4`였다. 이번 후보 SW `2026-11-02-5`를 main 보호 병합 후 배포한다. 현재 운영 runtime 설정과 featureFlags를 그대로 보존하며 배포 후 HTML/SW/build-info/설정 및 호스팅 화면을 검증한다. 이 사전 확인 기록 자체는 프런트 운영 배포 완료를 뜻하지 않는다. 실제 메이드·관리자 계정의 실사용 승인 UAT는 별도다.
 
+## 2026-11-06 이번 주 승인 기능 운영 배포 완료
+
+- PR302의 필수 api-contract CI42134084957 PASS 후 main `41983a6d8f3328e550eaf03f230c87ae0869a09f`로 squash 병합했다. 미해결 review thread0건을 확인했으며 보호 규칙을 우회하지 않았다.
+- 해당 main에서 만든 정적 artifact를 기존 Vercel production 프로젝트에 배포했다. 배포 ID `dpl_9N5pd9thR79823bYMpKoyDAiVttT`, 배포 URL `https://room-management-system-prod-p3kuknli4.vercel.app`, 운영 주소 `https://room-management-system-prod.vercel.app`이다.
+- 운영 HTML·SW·build-info·runtime-config bytes가 로컬 artifact와 일치한다. HTML SHA256 `51e5a9962d3fdf0c24ce436d4f371f00c3b947b2035acdb6355c5a7e38a38dd8`, SW `2026-11-02-5`, build-info sourceCommit은 위 main이다. 기존 featureFlags·프로젝트·로그인 저장 방식도 그대로 유지했다.
+- 운영 API health200 및 production Origin CORS PASS. Python 로컬 CA 저장소 문제로 최초 urllib 확인은 실패했고, TLS 검증을 끄지 않고 Node fetch로 재확인해 통과했다.
+- 배포본 Playwright smoke: 관리자6개/메이드4개 메뉴와360/390/768/1440px의 가로 넘침·페이지 예외·console warning/error0건 PASS. runtime을 데모로 가로채 실제 운영 업무 데이터는 접근·변경하지 않았다. 배포 HTML은 승인 요청/승인/반려 합성 회귀를 통과한 후보와 동일하다. 실제 계정의 승인 실사용 UAT와 실기기 Safari/Android는 미실행이다.
+- 개발 정본에도 운영 계약과 이 배포 기록을 반영한다. 이 기록 PR은 UI·운영 설정·배포물을 다시 변경하지 않는다.
+
 ## 2026-11-06 · 업무 관리자 청소 가격표 수정 (#303)
 
 - 사용자 최종 선택: 기존 운영 API대로 업무 관리자(`admin`)만 수정한다. 개발자·메이드·비밀번호 변경 전 계정은 버튼과 직접 handler 진입을 차단한다. 실제 가격을 임의 변경하지 않았다.
@@ -3375,6 +3429,15 @@ Browser 플러그인이 제공되지 않아 번들 Playwright Chromium으로 검
 - 운영 읽기 전용 확인: 현재 OpenAPI 0.6.0/161 paths의 가격표 GET/PUT과 의존 schema를 `contracts/cleaning-prices.openapi.json`에 발췌해 원문 비교 PASS. 운영 origin PUT preflight 204·정확 origin·PUT 허용, 익명 가격표 조회 401/no-store PASS. 최신 개발 브랜치의 전체 161/174 snapshot과 발췌 내용의 일치도 검사하며, 이 기능의 발췌 검사를 계약 CI에 추가했다.
 - 대표 PNG: `QA/screenshots/cleaning-prices-{before,after}-more-{390,1440}.png`, `cleaning-prices-list-{390,1440}.png`, `cleaning-prices-confirm-{390,1440}.png`.
 - 한계: 실운영 가격 변경·새 청소 생성에 따른 서버 금액 snapshot/기존 정산 보존의 실데이터 UAT, 실기기 Safari/Android, 서버 DB 동시 트랜잭션은 미실행이다. 운영 계정/가격/청소/정산을 테스트용으로 변경하지 않았다. 프런트 요청이 가격 변경 한 경로만 사용하는 것을 검증했으며 서버 보존 정책은 배포 계약과 별도로 실제 사용자 확인이 필요하다.
+
+## 2026-11-06 · 청소 가격표 운영 배포 완료
+
+- 개발 PR305와 운영 PR306을 각각 필수 API contract CI 통과 후 squash 병합했다. 운영 main은 `0e580ca06567365f0ee1b956ed4a744a767ae262`이며 미해결 review thread는 없었다. main API contract run42136156194와 GitHub Pages run42136156144도 PASS다.
+- 기존 Vercel production 프로젝트의 배포 `dpl_AcmL4t34vRAVMwepveLCWL3epgQd`가 Ready이며 `https://room-management-system-prod.vercel.app`에 연결됐다. 배포 URL은 `https://room-management-system-prod-ngy8me3hh.vercel.app`이다.
+- 운영 HTML·SW·build-info·runtime-config가 해당 main에서 만든 artifact와 byte 일치한다. HTML SHA256 `22a881cf840cd4dcd97e50fd0c273bc31a91e6afeef61ed4347f990a6eba2ba2`, SW `2026-11-06-1`. 기존 운영 API·featureFlags·local 로그인 저장 정책을 유지했다. 환경 파일·Vercel 로컬 메타데이터·QA 이미지의 운영 URL은 404다.
+- 배포본 Playwright smoke: 관리자6개·메이드4개 주요 화면, 360/390/768/1440px 가로 넘침·페이지 예외·console warning/error 0건 PASS. runtime은 데모로 가로채 운영 업무 데이터에 접근하지 않았다.
+- 배포 HTML과 로컬 검증본의 일치를 확인한 뒤 같은 가격표 브라우저 시나리오를 배포 origin에서 재실행했다. 인상·인하·0원·범위·CAS·오류·응답 불명확 재시도·역할 차단·키보드·모달·Back·접근성 이름 PASS, 합성 저장20회, 예상 밖 요청·console warning/error·페이지 예외0건. 대표 화면은 위 가격표 PNG와 동일하며 호스팅 재검사 출력은 임시 경로에만 보관했다.
+- 운영 OpenAPI 가격표 계약·production PUT preflight·익명 조회401/no-store를 다시 읽기 확인했다. 실제 가격 변경·새 청소 생성·정산 쓰기는 실행하지 않았으며 실기기 Safari/Android와 실제 계정 쓰기 UAT는 위 한계를 유지한다. 이 기록은 문서만 갱신하며 운영 앱을 재배포하지 않는다.
 
 ## 2026-11-06 근무 가능일 변경 알림 연결
 
@@ -3412,6 +3475,16 @@ Browser 플러그인이 제공되지 않아 번들 Playwright Chromium으로 검
 - 과거 현장 완료(`field_completed/upload_pending/submitted`) 업무가 내일 계획의 합계와 객실 카드에 다시 포함되던 표시 문제를 수정했다. 서버와 같은 날짜·수행 상태 조건으로 계획 목록만 제외하며 원본 배정·통보 이력은 유지한다. 오늘 화면, 진행 중/미시작 작업과 날짜·상태 미제공 항목은 추정하여 제거하지 않는다.
 - `check-assignment-planning-day.mjs`와 `check-cleaning-assignment-continuity.mjs` PASS. 과거30,000원 업무 때문에32,000원으로 보이던 합계를 실제 내일 두 업무의2,000원 차이로 표시하고 이력이 남는 것을 검증했다. 기존 부분 실패/동일 키 재시도/통보/착수 차단/350호 중복 방어도 통과했다.
 - Chromium151/Playwright, 합성 API만 사용. 360/390/768/1440px 가로 넘침 및 콘솔 warning/error 없음. 대표 PNG: `QA/screenshots/assignment-tomorrow-fee-390.png`, `QA/screenshots/assignment-tomorrow-fee-1440.png`. 기존 카드와 담당 선택·저장 버튼 위치/목적은 유지했다. 서비스워커 `2026-11-06-10`.
+- 동일 합성 조건의 수정 전/후390·1440px 비교: `assignment-tomorrow-fee-before-{390,1440}.png` → `assignment-tomorrow-fee-{390,1440}.png`. 이전 main ea291ac는 지난30,000원을 내일 총액에 포함하여32,000원 차이를 표시했고, 수정본은2,000원을 표시했다. 이전 화면은 신규 상태 회귀 assertion을 이전 동작(3행/32,000원)에 맞춘 임시 비교 스크립트로 촬영했다. 구조·버튼 목적과 과거 이력은 보존했다.
+
+### 2026-11-06 엘리베이터 배정 운영 배포 완료
+
+- 화면 PR322/323·324/325, 운영 main `5b005e1f207fa6e58ee9764d139a1733227764a9`, Vercel `dpl_5jU7nsFJ2XvWP78ViH3cRsV3zbyp` READY. 서비스워커 `2026-11-06-10`, index SHA256 `ea290d2b5de5577f4f1993a84bb308c8a08971fdedf327c1d3947e5277a4fc22`. 기존 runtime와 모든 feature flag 유지.
+- backend PR610/tag v1.0.5/API62 ACTIVE. 사용자 승인 전체 DB run42163687634 attempt1 PASS(SQL/upgrade/KST clock/경합/cleanup 포함), main run42167968771은 동일 입력의 성공 증거만 재사용했다. 운영 migration0회, 기존152개 유지.
+- 배포 index/sw/build-info/runtime4개 byte 일치, health200/OpenAPI161경로·익명 권한401 확인. 익명 실제 로그인 화면·서비스워커5개 shell cache와 runtime 비캐시 확인. 배포 HTML에 demo runtime만 가로챈 관리자6/메이드4 화면, 360/390/768/1440px 넘침·콘솔 오류0 PASS. 실제 계정 업무 쓰기0건.
+- 실제 운영 읽기 snapshot의 내일26객실/9명 계산 재생은 엘리베이터 혼합0, 총요금48,000~60,000원(차이12,000원). 556/639/649호는 C,623호는 A 묶음이다. 350호는 정정 뒤 신규 읽기 snapshot과 별도 운영 탭에1건 확인했다.
+- 한계: 배포 후 실제 계정 미리보기 클릭은 브라우저 사용과 탭 제어 오류로 확인하지 못했다. 기존 사용자 탭의 저장 전 초안·담당 저장·통보는 변경하지 않았다. 새 화면에서 자동 배정을 다시 실행해야 새 로직이 적용된다. 운영 로그인/토큰을 복사하거나 테스트 fixture로 쓰지 않았다.
+- 이 기록과 수정 전 비교 PNG만 dev에 추가한다. 위 운영 배포 commit/HTML을 문서 변경 때문에 다시 배포하지 않는다.
 
 ## 2026-12-04 · 청소 자동 배정 추천 방식 (#326)
 
@@ -3622,3 +3695,13 @@ Chromium의 합성 업무로 공백 입력 시 POST 0회, 여러 줄·특수문�
 - 메이드 청소 제출 화면은 직전 개편 전의 업무 정보, 신고 버튼, 사진 입력란, 검수 요청 순서로 복원했다. 퇴실 청소의 미퇴실 신고, 촛불 입력, 일반 사진 20장 제출, 신고 증빙 분리와 다른 객실로 이동 중의 사진 전송을 점검했다.
 - Chromium의 360·390·768·1440px 화면에서 가로 넘침과 주요 버튼을 점검했다. 연결된 브라우저는 세션을 가져올 수 없어 합성 세션을 사용했다. 실제 직원 계정과 휴대전화 카메라 촬영은 검수에 사용하지 않았다.
 - 화면 예시: `WIREFRAME/QA/screenshots/room-reservation-empty-390.png`, `WIREFRAME/QA/screenshots/room-candle-control-390.png`, `WIREFRAME/QA/screenshots/work-maid-submit-390.png`.
+
+## 2026-12-09 운영 작업 통합
+
+- Chromium에서 초기 준비 확인의 Escape와 버튼 초점 복원, 서버 버전 확인과 객실 갱신을 점검했습니다. 예정 시간이 지난 미입실 예약은 취소할 수 있었고 실제 입실이나 퇴실이 기록되면 취소가 차단됐습니다.
+- 시간 부족으로 차단된 재청소의 원 담당자가 수행 불가인 경우 새 유급 청소로 조정했고 실제 새 대상이 기존 배정 작업에 표시됐습니다. 계정 상태로 행정종결이 허용된 컴플레인은 사유와 시각이 상세와 이력에 표시됐습니다.
+- PIN 시트 업데이트가 변경 0건과 2건을 구분했고 전체 복구에서만 `mode: full`을 보냈습니다. PIN 불일치 객실의 현장 변경은 기존 PIN 조회 없이 준비 버전과 변경 완료 응답을 검증했습니다.
+- 제한 세션의 증빙 전용, 현장 완료, 검수 제출 권한을 서로 다른 서버 응답으로 재현했습니다. 합성 JPEG를 저장한 뒤 서버 제출 버전 7과 촛불 0개로 검수 요청을 보냈습니다. 증빙 전용 권한은 사진 전송만 제공했습니다. 지난주 완료한 재청소를 오늘 승인한 경우 내 업무와 완료일 기록을 열었습니다.
+- 화면 너비 360·390·768·1440px에서 가로 넘침과 확인 버튼의 접근성 이름을 점검했습니다. 합성 계정·모의 API로 확인했으며 실제 직원 휴대전화나 운영 데이터는 사용하지 않았습니다. 재현 스크립트는 `node scripts/check-unified-operations.mjs`입니다. 설치된 Chromium 경로는 `RMS_QA_CHROMIUM_EXECUTABLE`로 지정할 수 있습니다.
+
+[객실 준비 확인](QA/screenshots/unified-readiness-390.png) · [재청소 조정](QA/screenshots/unified-reclean-390.png) · [제한 업무 사진·제출](QA/screenshots/unified-limited-390.png)
