@@ -1125,6 +1125,12 @@
     .room-list-cell { min-width:0; display:flex; flex-direction:column; justify-content:center; gap:4px; min-height:96px; padding:13px 14px; border-right:1px solid var(--line); }
     .room-list-cell:last-child { border-right:0; }
     .room-list-identity strong { color:#102f5d; font-size:1.42rem; line-height:1.1; letter-spacing:-.035em; }
+    room-card-results { display:grid; min-width:0; gap:10px; }
+    room-card-results [hidden],.room-card-memo:empty,.room-memo-progress:has([data-memo-progress]:empty) { display:none; }
+    .room-memo-progress { display:flex; flex-wrap:wrap; align-items:center; gap:8px; color:var(--muted); font-size:14px; }
+    .room-card-memo { color:#165f58; font-size:13px; font-weight:700; line-height:1.45; overflow-wrap:anywhere; white-space:pre-line; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+    .room-card-memo::before { content:"메모"; font-size:11px; font-weight:800; background:#e4f3ef; padding:2px 5px; border-radius:4px; margin-right:5px; }
+    .room-card-memo.is-match { display:block; }
     .room-list-type strong { color:#20364f; font-size:14px; }
     .room-list-type .room-location-line { margin-top:2px; }
     .room-list-schedule { color:#174e99; font-size:13px; font-weight:780; font-variant-numeric:tabular-nums; }
@@ -3230,7 +3236,7 @@
         auth:{status:'booting',user:null,session:null,error:null,remember:true,passwordMode:false},
         accounts:{status:'idle',items:[],error:null,mutationError:null,requestId:null,lastSuccessAt:null},
         homeAssignments:{status:'idle',items:[],date:null,error:null,lastSuccessAt:null},
-        operationalDate:liveKstIsoDate(),observedKstDate:liveKstIsoDate(),dayRefreshPending:false,dateReservations:{status:'idle',date:null,items:[],error:null},roomIssueFilter:new Map(),
+        operationalDate:liveKstIsoDate(),observedKstDate:liveKstIsoDate(),dayRefreshPending:false,dateReservations:{status:'idle',date:null,items:[],error:null},roomIssueFilter:new Map(),roomCardMemos:new Map(),
         rooms:{status:'idle',items:[],error:null,mutationError:null,requestId:null,lastSuccessAt:null,query:'',filter:'all',typeFilter:'all'},
         roomTypes:{status:'idle',items:[],error:null,requestId:null,lastSuccessAt:null},
         reservations:{status:'idle',items:[],error:null,mutationError:null,requestId:null,lastSuccessAt:null,calendarStatus:'idle',calendarItems:[],calendarError:null,calendarRangeKey:'',calendarServerTime:null,calendarCache:new Map(),bookabilityStatus:'idle',bookabilityPreview:null,bookabilityError:null,bookabilityCache:new Map(),detailCache:new Map()},
@@ -3353,7 +3359,7 @@
       async function readLiveRoomExportSnapshot(format=null){
         const context=liveRoomExport;
         if(!liveRoomExportOpen(context)||context.operation)return;
-        const slice=state.remote.rooms,operation={scope:liveRoomExportScope(),date:liveOperationalDate(),query:String(slice.query||'').trim().toLowerCase(),type:slice.typeFilter||'all',filter:slice.filter||'all',filtered:!!context.root.querySelector('#export-filtered').checked,cancelled:false};
+        const slice=state.remote.rooms,operation={scope:liveRoomExportScope(),date:liveOperationalDate(),query:roomSearchKey(slice.query),type:slice.typeFilter||'all',filter:slice.filter||'all',filtered:!!context.root.querySelector('#export-filtered').checked,cancelled:false};
         context.operation=operation;updateLiveRoomExport(context,operation.date+' · 최신 객실 현황 조회 중…');
         if(!format)void refreshLiveRoomExportPinStatus(context);
         try{
@@ -3363,7 +3369,13 @@
           // The displayed projection and file are built from this exact successful response, never the undated rooms cache.
           state.remote.roomProjection={date:operation.date,status:'ready',items:rooms,error:null,lastSuccessAt:new Date().toISOString()};
           render();modalTrigger=document.querySelector('[data-action="live-room-export"]')||modalTrigger;
-          const selected=rooms.map(room=>({...room,dateOnly:room.projectionMode!=='LIVE',dateStatus:'ready'})).filter(room=>!operation.filtered||((!operation.query||String(room.roomNumber).toLowerCase().includes(operation.query)||String(room.roomTypeName).toLowerCase().includes(operation.query))&&(operation.type==='all'||room.roomTypeCode===operation.type)&&liveRoomMatchesFilter(room,operation.filter)));
+          const projected=rooms.map(room=>({...room,dateOnly:room.projectionMode!=='LIVE',dateStatus:'ready'}));
+          const candidates=operation.filtered?roomCardCandidates(projected,operation.type,operation.filter):projected;
+          const selected=operation.filtered?candidates.filter(room=>roomMatchesSearch(room,operation.query)):projected;
+          if(operation.filtered&&operation.query&&candidates.some(room=>{
+            const entry=state.remote.roomCardMemos.get(room.id);
+            return !roomMatchesSearch(room,operation.query)&&(!entry||entry.pending||entry.failed);
+          })){updateLiveRoomExport(context,'메모 조회가 끝나지 않았어요. 객실 목록에서 조회 상태를 확인해 주세요.');return;}
           if(!selected.length){updateLiveRoomExport(context,rooms.length?'현재 검색·필터 결과에 내보낼 객실이 없습니다. 전체 객실은 선택을 해제해 내려받으세요.':operation.date+' · 내보낼 객실이 없습니다.');return;}
           updateLiveRoomExport(context,operation.date+' · 최신 객실 '+selected.length+'개 확인');
           if(!format)return;
@@ -3732,7 +3744,7 @@
           maidDetailId:state.role==='admin'&&state.detail?.type==='liveMaid'?state.detail.id:null,
           payrollMaidId:pay.detail?.cycle?.maidProfileId||null,complaintId:state.remote.complaints.detail?.item?.id||null,
           accountsDetail:false,complaintList:!!state.remote.complaints.showList,workHistoryMaidId:state.role==='admin'&&view==='maids'&&state.adminMaidTab==='history'?state.workHistoryMaid||'all':null,
-          context:view==='rooms'?{filter:state.remote.rooms.filter,typeFilter:state.remote.rooms.typeFilter,roomQuery:/^\d{0,8}$/.test(state.remote.rooms.query||'')?state.remote.rooms.query||'':''}:view==='quickReservation'?{anchor:state.quickReservationAnchorDate,followsToday:state.quickReservationFollowsToday,type:state.quickReservationType,left:state.quickGridScrollLeft,top:state.quickGridScrollTop}:null,
+          context:view==='rooms'?{filter:state.remote.rooms.filter,typeFilter:state.remote.rooms.typeFilter,roomQuery:/^\d{0,8}$/.test(state.remote.rooms.query||'')?state.remote.rooms.query||'':null}:view==='quickReservation'?{anchor:state.quickReservationAnchorDate,followsToday:state.quickReservationFollowsToday,type:state.quickReservationType,left:state.quickGridScrollLeft,top:state.quickGridScrollTop}:null,
           scrollY:Math.max(0,Math.round(Number(scrollY)||0))};
       }
       function liveRouteKey(route){const {scrollY,context,...identity}=route||{};return JSON.stringify(identity);}
@@ -3769,7 +3781,7 @@
           const roomFilter=normalizeRoomFilter(route.context.filter);
           if(['all','ready','verification','checkout-due','vacant','available','blocked','cleaning','occupied','extra-guests','candle','issues','early','late','arrival'].includes(roomFilter))state.remote.rooms.filter=roomFilter;
           if(['all',...LIVE_ROOM_TYPE_ORDER].includes(route.context.typeFilter))state.remote.rooms.typeFilter=route.context.typeFilter;
-          if(/^\d{0,8}$/.test(route.context.roomQuery||''))state.remote.rooms.query=route.context.roomQuery||'';
+          if(route.context.roomQuery!==null&&/^\d{0,8}$/.test(route.context.roomQuery||''))state.remote.rooms.query=route.context.roomQuery||'';
         }
         if(route.view==='quickReservation'&&route.context){
           if(/^\d{4}-\d{2}-\d{2}$/.test(route.context.anchor||''))state.quickReservationAnchorDate=route.context.anchor;
@@ -4406,7 +4418,7 @@
       }
       function clearLiveAuthSurface(){
         stopAssignmentUpdates();
-        visibleRoomMemoReads.clear();pendingRoomMemoSaves.clear();roomMemoEditor=null;
+        visibleRoomMemoReads.clear();pendingRoomMemoSaves.clear();state.remote.roomCardMemos.clear();roomMemoEditor=null;
         pendingPasswordChange=null;
         liveConnectionReview=null;liveConnectionBusy=false;
         livePinTransfer=null;livePinExportBusy=false;
@@ -5314,6 +5326,138 @@
         const busy=!!room.dateOnly||state.remote.rooms.status==='mutating',notice=status==='mismatch'?LIVE_ADMIN_PIN_MISMATCH:verified||unconfigured?'':'비밀번호 상태를 다시 확인해 주세요.';
         return `<div class="room-list-pin-manager" data-pin-room="${esc(room.id)}"><div class="room-list-pin-copy"><span>객실 비밀번호</span><strong class="${visible?'sensitive-value':''}">${visible?esc(livePinRevealSecret.credential):'••••'}</strong>${visible?'<span>30초 이내 자동 숨김</span>':''}</div><div class="room-list-pin-actions">${visible?button('숨기기','live-pin-hide','outline',`data-id="${esc(room.id)}" aria-label="${esc(room.roomNumber)}호 비밀번호 숨기기"`):button('보기','live-pin-show','outline',`data-id="${esc(room.id)}" aria-label="${esc(room.roomNumber)}호 비밀번호 보기" ${verified&&!busy?'':'disabled'}`)}${button('수정','live-pin-edit','primary',`data-id="${esc(room.id)}" aria-label="${esc(room.roomNumber)}호 비밀번호 수정" ${!busy&&(verified||unconfigured)?'':'disabled'}`)}${!busy&&!verified&&liveRoleAllowed('admin')?button('복구 상태 확인','live-recovery-open','outline',`data-id="${esc(room.id)}"`):''}</div>${notice?`<p class="room-pin-status">${esc(notice)}</p>`:''}</div>`;
       }
+      function orderedLiveRooms(items){
+        const catalogOrder=new Map(ROOM_CATALOG.map(([roomNo],index)=>[roomNo,index])),typeOrder=new Map(LIVE_ROOM_TYPE_ORDER.map((type,index)=>[type,index]));
+        return [...items].sort((left,right)=>{const leftCatalog=catalogOrder.get(String(left.roomNumber)),rightCatalog=catalogOrder.get(String(right.roomNumber));if(leftCatalog!==undefined&&rightCatalog!==undefined)return leftCatalog-rightCatalog;const typeDifference=(typeOrder.get(left.roomTypeCode)??99)-(typeOrder.get(right.roomTypeCode)??99);return typeDifference||Number(left.roomNumber)-Number(right.roomNumber);});
+      }
+      function roomSearchKey(value){return String(value??'').normalize('NFC').toLowerCase().replace(/\s+/g,'');}
+      function roomMatchesSearch(room,query){
+        return !query||[room.roomNumber,room.roomTypeName,LIVE_ROOM_TYPE_LABELS[room.roomTypeCode],state.remote.roomCardMemos.get(room.id)?.memo]
+          .some(value=>roomSearchKey(value).includes(query));
+      }
+      function roomCardCandidates(items,type,filter){
+        return items.filter(room=>(type==='all'||room.roomTypeCode===type)&&liveRoomMatchesFilter(room,filter));
+      }
+      function rememberCardMemo(roomId,value){
+        if(!liveRoleAllowed('admin')||state.remote.auth.passwordMode||document.hidden)return;
+        const cache=state.remote.roomCardMemos;
+        if(cache.get(roomId)?.version>value.version)return;
+        cache.set(roomId,{memo:value.memo,version:value.version,readAt:Date.now()});
+      }
+      // The API reads one fixed memo per room. Share in-flight reads across
+      // renders and only scan cards outside the viewport for an active search.
+      class RoomCardResults extends HTMLElement {
+        connectedCallback(){
+          this.cache=state.remote.roomCardMemos;
+          this.generation=LIVE_RUNTIME.authGeneration;
+          this.observer=new IntersectionObserver(entries=>{
+            if(!this.active())return;
+            for(const entry of entries){
+              const id=entry.target.dataset.cardRoomId;
+              if(this.cards.get(id)!==entry.target)continue;
+              if(entry.isIntersecting)this.near.add(id);else this.near.delete(id);
+            }
+            this.pump();
+          },{rootMargin:'400px 0px'});
+          this.querySelector('[data-memo-retry]').addEventListener('click',()=>{
+            for(const room of this.rooms)if(this.cache.get(room.id)?.failed)this.cache.delete(room.id);
+            this.search();
+          });
+          this.search();
+        }
+        disconnectedCallback(){this.observer.disconnect();clearTimeout(this.timer);}
+        active(){
+          return this.isConnected&&this.generation===LIVE_RUNTIME.authGeneration&&this.cache===state.remote.roomCardMemos&&
+            !document.hidden&&liveRoleAllowed('admin')&&!state.remote.auth.passwordMode&&state.liveView==='rooms'&&!liveRoomDetail;
+        }
+        search(){
+          clearTimeout(this.timer);this.scan=false;
+          this.observer.disconnect();this.near=new Set();
+          const slice=state.remote.rooms;
+          this.rooms=sortedRoomList(roomCardCandidates(orderedLiveRooms(liveRoomsForDate()),slice.typeFilter||'all',slice.filter));
+          this.query=roomSearchKey(slice.query);
+          for(const {id} of this.rooms){
+            const entry=this.cache.get(id);
+            if(entry&&!entry.pending&&Date.now()-entry.readAt>120000)this.cache.delete(id);
+          }
+          this.cards=new Map();
+          this.table=this.querySelector('.room-list-table');
+          this.table.querySelectorAll('[data-live-room]').forEach(card=>card.remove());
+          for(const room of this.rooms)if(roomMatchesSearch(room,this.query))this.add(room);
+          this.status();
+          if(this.query)this.timer=setTimeout(()=>{this.scan=true;this.pump();},300);
+        }
+        add(room,before=null){
+          (before||this.table).insertAdjacentHTML(before?'beforebegin':'beforeend',liveRoomListRow(room));
+          const card=before?before.previousElementSibling:this.table.lastElementChild;
+          this.cards.set(room.id,card);
+          this.showMemo(room.id);
+          if(!this.cache.has(room.id))this.observer.observe(card);
+        }
+        showMemo(id){
+          const node=this.cards.get(id)?.querySelector('.room-card-memo');
+          if(!node)return;
+          const memo=this.cache.get(id)?.memo?.trim();
+          node.textContent=memo||'';
+          node.classList.toggle('is-match',!!this.query&&roomSearchKey(memo).includes(this.query));
+        }
+        status(){
+          let pending=0,failed=0;
+          for(const {id} of this.rooms){
+            const entry=this.cache.get(id);
+            if(entry?.failed)failed++;
+            else if(this.query&&(!entry||entry.pending))pending++;
+          }
+          this.table.hidden=!this.cards.size;
+          const paused=this.rooms.some(room=>this.cache.get(room.id)?.paused);
+          const message=paused?'메모 조회가 잠시 중단됐어요.':pending?'메모 검색 중…':failed?'객실 '+failed+'개의 메모를 불러오지 못했어요.':'';
+          const progress=this.querySelector('[data-memo-progress]');
+          if(progress.textContent!==message)progress.textContent=message;
+          this.querySelector('[data-memo-retry]').hidden=!paused&&(!failed||!!pending);
+          const empty=this.querySelector('[data-room-empty]');
+          empty.hidden=!!(this.cards.size||pending||failed||this.hasAttribute('data-filter-notice'));
+          empty.classList.toggle('inline-empty',!empty.hidden);
+        }
+        pump(){
+          if(!this.active()||this.rooms.some(room=>this.cache.get(room.id)?.paused))return;
+          let free=4;
+          for(const entry of this.cache.values())if(entry.pending)free--;
+          const ids=this.scan?[...this.near,...this.rooms.map(room=>room.id)]:this.near;
+          for(const id of ids){
+            if(free<=0)break;
+            if(this.cache.has(id))continue;
+            free--;void this.read(id);
+          }
+        }
+        async read(id){
+          const pending={pending:true};this.cache.set(id,pending);
+          try{
+            const {data}=await apiRequest(roomMemoPath(id),{canSend:()=>this.active()});
+            const value=roomMemoValue(data,id);
+            if(this.cache.get(id)===pending&&this.generation===LIVE_RUNTIME.authGeneration&&this.cache===state.remote.roomCardMemos)rememberCardMemo(id,value);
+          }catch(error){
+            if(this.cache.get(id)===pending){
+              if(error.cancelledBeforeSend)this.cache.delete(id);
+              else this.cache.set(id,{failed:true,paused:error.status===429||error.status===401||!navigator.onLine,readAt:Date.now()});
+            }
+          }finally{
+            const list=document.querySelector('room-card-results');
+            if(list?.active()&&list.cache===this.cache)list.received(id);
+          }
+        }
+        received(id){
+          if(this.cards.has(id))this.showMemo(id);
+          else if(this.query){
+            const index=this.rooms.findIndex(room=>room.id===id);
+            if(index>=0&&roomMatchesSearch(this.rooms[index],this.query)){
+              const next=this.rooms.slice(index+1).find(room=>this.cards.has(room.id));
+              this.add(this.rooms[index],this.cards.get(next?.id));
+            }
+          }
+          this.status();this.pump();
+        }
+      }
+      customElements.define('room-card-results',RoomCardResults);
       function liveRoomListRow(room){
         const axes=liveRoomAxes(room),primary=liveRoomPrimary(room),tone=liveRoomVisualTone(primary),statusIcon=primary.key==='occupied'?'user':primary.key==='cleaning'?'briefcase':primary.key==='ready'?'check':primary.key==='arrival'||primary.key==='reservation'?'calendar':'alert',typeLabel=LIVE_ROOM_TYPE_LABELS[room.roomTypeCode]||room.roomTypeName,reservation=livePrimaryReservation(room),reservationReady=(room.dateOnly?room.dateStatus:state.remote.reservations.status)==='ready',allocationReady=axes.ready===true,activeReservationCount=liveReservationsForRoom(room.id,{activeOnly:true}).length;
         const schedule=reservation
@@ -5322,7 +5466,7 @@
             ?'<span>체크인 <strong>조회 중</strong></span><span>체크아웃 <strong>조회 중</strong></span>'
             :'<span>체크인 <strong>일정 없음</strong></span><span>체크아웃 <strong>일정 없음</strong></span>';
         const reservationLabel=activeReservationCount?`예약 현황 · ${activeReservationCount}건`:'예약 현황',cleaningButton=axes.cleaning===true?`<button class="btn btn-ghost" type="button" data-action="live-room-cleaning" data-id="${esc(room.id)}">${icon('briefcase')}청소 진행 보기</button>`:axes.occupied===true?`<button class="btn btn-ghost" type="button" data-action="open-live-cleaning-request" data-room="${esc(room.id)}">${icon('briefcase')}청소 요청</button>`:`<button class="btn btn-ghost" type="button" disabled>${icon('briefcase')}청소 작업 없음</button>`;
-        return `<article class="room-list-item tone-${tone}" data-live-room="${esc(room.roomNumber)}" data-allocation-ready="${allocationReady}"><div class="room-list-main"><div class="room-list-cell room-list-identity"><strong>${esc(room.roomNumber)}호</strong></div><div class="room-list-cell room-list-type"><strong>${esc(typeLabel)}</strong><span class="room-location-line">${icon('mapPin','icon-sm')}${esc(room.elevatorZone||'미기재')} 엘리베이터</span></div><div class="room-list-cell room-list-schedule" aria-label="${esc(room.roomNumber)}호 체크인과 체크아웃 일정">${schedule}${axes.arrivalAt&&axes.arrivalId!==reservation?.id?`<span>${icon('calendar','icon-sm')}다음 입실 <strong>${esc(liveKstDateTimeLabel(axes.arrivalAt))}</strong>${axes.arrival?'<small class="checkout-due-badge">입실 예정</small>':''}</span>`:axes.arrival?'<small class="checkout-due-badge">입실 예정</small>':''}${roomReservationHighlights(liveRoomReservationSummary(room))}</div><div class="room-list-cell room-list-status"><div class="concept-status-panel ${tone}"><span class="status-symbol">${icon(statusIcon)}</span><div class="concept-status-copy"><strong>${esc(correctedRoomCardLabel(room,primary))}</strong>${roomAxisBadges(axes,primary)}${!room.dateOnly&&room.pinSyncStatus!=='verified'?`<div class="room-list-badges"><span class="room-detail-badge">비밀번호 ${room.pinSyncStatus==='mismatch'?'불일치':'미설정'}</span></div>`:''}</div></div></div><div class="room-list-cell room-list-pin">${renderLiveRoomPinManager(room)}</div></div><div class="room-list-actions" aria-label="${esc(room.roomNumber)}호 작업"><button class="btn btn-ghost" type="button" data-action="open-live-room-reservation-status" data-id="${esc(room.id)}">${icon('calendar')}${esc(reservationLabel)}</button><button class="btn btn-ghost" type="button" data-action="live-room-operations" data-id="${esc(room.id)}" aria-label="${esc(room.roomNumber)}호 현재 운영 상태">${icon('shield')}${room.dateOnly?'현재 운영 상태':'운영 상태'}</button>${room.dateOnly?'':cleaningButton}<button class="btn btn-ghost" type="button" data-action="open-live-room-detail" data-id="${esc(room.id)}">${icon('list')}${room.dateOnly?'현재 객실 상세':'객실 상세'}</button></div></article>`;
+        return `<article class="room-list-item tone-${tone}" data-live-room="${esc(room.roomNumber)}" data-card-room-id="${esc(room.id)}" data-allocation-ready="${allocationReady}"><div class="room-list-main"><div class="room-list-cell room-list-identity"><strong>${esc(room.roomNumber)}호</strong></div><div class="room-list-cell room-list-type"><strong>${esc(typeLabel)}</strong><span class="room-location-line">${icon('mapPin','icon-sm')}${esc(room.elevatorZone||'미기재')} 엘리베이터</span><span class="room-card-memo"></span></div><div class="room-list-cell room-list-schedule" aria-label="${esc(room.roomNumber)}호 체크인과 체크아웃 일정">${schedule}${axes.arrivalAt&&axes.arrivalId!==reservation?.id?`<span>${icon('calendar','icon-sm')}다음 입실 <strong>${esc(liveKstDateTimeLabel(axes.arrivalAt))}</strong>${axes.arrival?'<small class="checkout-due-badge">입실 예정</small>':''}</span>`:axes.arrival?'<small class="checkout-due-badge">입실 예정</small>':''}${roomReservationHighlights(liveRoomReservationSummary(room))}</div><div class="room-list-cell room-list-status"><div class="concept-status-panel ${tone}"><span class="status-symbol">${icon(statusIcon)}</span><div class="concept-status-copy"><strong>${esc(correctedRoomCardLabel(room,primary))}</strong>${roomAxisBadges(axes,primary)}${!room.dateOnly&&room.pinSyncStatus!=='verified'?`<div class="room-list-badges"><span class="room-detail-badge">비밀번호 ${room.pinSyncStatus==='mismatch'?'불일치':'미설정'}</span></div>`:''}</div></div></div><div class="room-list-cell room-list-pin">${renderLiveRoomPinManager(room)}</div></div><div class="room-list-actions" aria-label="${esc(room.roomNumber)}호 작업"><button class="btn btn-ghost" type="button" data-action="open-live-room-reservation-status" data-id="${esc(room.id)}">${icon('calendar')}${esc(reservationLabel)}</button><button class="btn btn-ghost" type="button" data-action="live-room-operations" data-id="${esc(room.id)}" aria-label="${esc(room.roomNumber)}호 현재 운영 상태">${icon('shield')}${room.dateOnly?'현재 운영 상태':'운영 상태'}</button>${room.dateOnly?'':cleaningButton}<button class="btn btn-ghost" type="button" data-action="open-live-room-detail" data-id="${esc(room.id)}">${icon('list')}${room.dateOnly?'현재 객실 상세':'객실 상세'}</button></div></article>`;
       }
       function roomNumberSortControl(){
         return `<label class="room-number-sort"><span class="sr-only">객실번호 정렬</span><select class="select-control" data-control="room-number-sort">
@@ -5341,11 +5485,16 @@
         const slice=state.remote.rooms,stateMarkup=renderLiveRemoteState(slice,{label:'객실 현황',retryAction:'refresh-live-rooms'});if(stateMarkup)return `<div class="room-concept-layout">${renderLiveDateTools()}<div class="room-recovery-tools">${recoveryListButton}</div>${stateMarkup}</div>`;
         const projection=state.remote.roomProjection,projectionReady=projection?.date===liveOperationalDate()&&projection.status==='ready';
         if(liveOperationalDate()!==liveKstIsoDate()&&!projectionReady)return `<div class="room-concept-layout">${renderLiveDateTools()}${liveDateContextMarkup()}</div>`;
-        const items=liveRoomsForDate(),catalogOrder=new Map(ROOM_CATALOG.map(([roomNo],index)=>[roomNo,index])),typeOrder=new Map(LIVE_ROOM_TYPE_ORDER.map((type,index)=>[type,index])),orderedItems=[...items].sort((left,right)=>{const leftCatalog=catalogOrder.get(String(left.roomNumber)),rightCatalog=catalogOrder.get(String(right.roomNumber));if(leftCatalog!==undefined&&rightCatalog!==undefined)return leftCatalog-rightCatalog;const typeDifference=(typeOrder.get(left.roomTypeCode)??99)-(typeOrder.get(right.roomTypeCode)??99);return typeDifference||Number(left.roomNumber)-Number(right.roomNumber);}),query=String(slice.query||'').trim().toLowerCase(),typeFilter=slice.typeFilter||'all',filtered=orderedItems.filter(room=>liveRoomMatchesFilter(room,slice.filter)&&(typeFilter==='all'||room.roomTypeCode===typeFilter)&&(!query||String(room.roomNumber).toLowerCase().includes(query)||String(room.roomTypeName).toLowerCase().includes(query)));
+        const items=liveRoomsForDate(),typeFilter=slice.typeFilter||'all';
         const typeTabs=LIVE_ROOM_TYPE_ORDER.map(id=>({id,name:LIVE_ROOM_TYPE_LABELS[id],count:items.filter(room=>room.roomTypeCode===id).length}));
         const liveCatalogSummary=`<section class="catalog-summary" aria-label="현재 객실 상태 요약"><div class="catalog-summary-copy"><div class="catalog-summary-heading"><strong>총 ${items.length}개 객실</strong>${arrivalDueShortcut()}${checkoutDueShortcut()}</div><span>${roomOccupancyCopy()}</span><span>${roomWorkCopy()}</span></div>${[{id:'all',name:'전체 객실',count:items.length},...typeTabs].map(item=>`<button class="catalog-summary-stat" type="button" data-action="filter-room-type" data-type="${esc(item.id)}" aria-pressed="${typeFilter===item.id}" aria-label="${esc(item.name)} ${item.count}개 보기"><strong>${item.count}</strong><span>${esc(item.name)}</span></button>`).join('')}</section>`;
-        const viewControls=`<div class="room-view-controls room-recovery-tools"><div class="concept-filter-row"><label class="search-field concept-filter-search"><span class="sr-only">객실번호 검색</span>${icon('search')}<input id="live-room-search" class="input-control concept-search" type="search" data-control="live-room-search" value="${esc(slice.query||'')}" placeholder="객실번호 검색" autocomplete="off"></label><label class="concept-status-filter"><span class="sr-only">객실 상태</span><select id="live-room-filter" class="select-control" data-control="live-room-filter">${roomFilterOptions(slice.filter,true)}</select></label>${roomNumberSortControl()}<button class="btn btn-outline room-export-trigger" type="button" data-action="live-room-export">${icon('download','icon-sm')}내보내기</button></div>${recoveryListButton}</div>`;
-        const filterNotice=liveRoomFilterNotice(),roomBody=(filterNotice?`<section class="inline-empty" role="status"><h3>${esc(filterNotice)}</h3></section>`:'')+(filtered.length?`<div class="room-list-table"><div class="room-list-header" aria-hidden="true"><span>객실</span><span>객실 유형 · 위치</span><span>체크인 · 체크아웃</span><span>상태</span><span>비밀번호 관리</span></div>${sortedRoomList(filtered).map(liveRoomListRow).join('')}</div>`:filterNotice?'':`<section class="inline-empty"><h3>검색·필터 결과가 없습니다</h3><p>전체 객실은 있지만 선택한 조건과 일치하지 않습니다.</p>${button('검색·필터 초기화','clear-room-filters','outline')}</section>`);
+        const viewControls=`<div class="room-view-controls room-recovery-tools"><div class="concept-filter-row"><label class="search-field concept-filter-search"><span class="sr-only">객실번호, 유형, 고정 메모 검색</span>${icon('search')}<input id="live-room-search" class="input-control concept-search" type="search" data-control="live-room-search" value="${esc(slice.query||'')}" placeholder="호수·메모 검색" autocomplete="off"></label><label class="concept-status-filter"><span class="sr-only">객실 상태</span><select id="live-room-filter" class="select-control" data-control="live-room-filter">${roomFilterOptions(slice.filter,true)}</select></label>${roomNumberSortControl()}<button class="btn btn-outline room-export-trigger" type="button" data-action="live-room-export">${icon('download','icon-sm')}내보내기</button></div>${recoveryListButton}</div>`;
+        const filterNotice=liveRoomFilterNotice(),roomBody=(filterNotice?`<section class="inline-empty" role="status"><h3>${esc(filterNotice)}</h3></section>`:'')+`
+          <room-card-results ${filterNotice?'data-filter-notice':''}>
+            <div class="room-memo-progress"><span role="status" data-memo-progress></span><button class="btn btn-outline" type="button" data-memo-retry hidden>다시 조회</button></div>
+            <div class="room-list-table"><div class="room-list-header" aria-hidden="true"><span>객실</span><span>객실 유형 · 위치</span><span>체크인 · 체크아웃</span><span>상태</span><span>비밀번호 관리</span></div></div>
+            <section data-room-empty hidden><h3>검색·필터 결과가 없습니다</h3><p>전체 객실은 있지만 선택한 조건과 일치하지 않습니다.</p>${button('검색·필터 초기화','clear-room-filters','outline')}</section>
+          </room-card-results>`;
         return `<div class="room-concept-layout">${renderLiveDateTools()}${liveDateContextMarkup()}${liveCatalogSummary}${viewControls}${roomBody}<p class="audit-note">마지막 동기화 ${esc(liveTimeLabel(slice.lastSuccessAt))}</p></div>`;
       }
       function liveAccountStatusTone(status){return status==='active'?'green':status==='inactive'?'neutral':status==='departed'?'red':'amber';}
@@ -5771,6 +5920,7 @@
       function render() {
         if(roomMemoEditor&&!roomMemoEditorCurrent(roomMemoEditor))rawCloseModal();
         if(!liveRoleAllowed('admin'))pendingRoomMemoSaves.clear();
+        if(!liveRoleAllowed('admin')||state.remote.auth.passwordMode)state.remote.roomCardMemos.clear();
         if(liveRoomExport?.operation&&liveRoomExport.operation.scope!==liveRoomExportScope())liveRoomExport.operation.cancelled=true;
         const verifyDurable=!liveMode(),durableRenderSameState=verifyDurable&&durableRenderStateRef===state,durableBefore=verifyDurable?durableLedgerFingerprint(state):'';
         syncAuthState(state);
@@ -10606,10 +10756,12 @@
             const result=await read.promise;
             if(!active())return;
             this.value=roomMemoValue(result.data,room);
+            if(!this.dataset.assignment)rememberCardMemo(room,this.value);
             status.textContent=this.value.memo||'등록된 고정 메모가 없습니다.';
             if(!this.dataset.assignment)action('수정',trigger=>openRoomMemoEditor(this,trigger));
           }catch(error){
             if(!active())return;
+            if(!this.dataset.assignment)state.remote.roomCardMemos.delete(room);
             status.textContent=error.status===403?'이 객실의 고정 메모를 볼 권한이 없습니다.':apiErrorCopy(error,'고정 메모를 불러오지 못했습니다.');
             action('다시 조회',()=>void this.read(true));
           }
@@ -10620,6 +10772,8 @@
         document.querySelectorAll('room-fixed-memo').forEach(element=>{if(element.dataset.room===roomId)void element.read(true);});
       }
       document.addEventListener('visibilitychange',()=>{
+        if(document.hidden)state.remote.roomCardMemos.clear();
+        document.querySelector('room-card-results')?.search();
         document.querySelectorAll('room-fixed-memo').forEach(element=>{if(document.hidden)element.clear();else void element.read(true);});
       });
       function openRoomMemoEditor(element,trigger){
@@ -10670,6 +10824,8 @@
           if(saved.version<=command.body.expectedVersion||saved.memo!==command.body.memo)throw new ApiRequestError('invalid room memo receipt',{status:502,code:'INVALID_RESPONSE'});
           if(pendingRoomMemoSaves.get(editor.scope)!==command)return;
           pendingRoomMemoSaves.delete(editor.scope);
+          rememberCardMemo(editor.room,saved);
+          document.querySelector('room-card-results')?.search();
           if(roomMemoEditorCurrent(editor)){closeModal();toast('객실 고정 메모를 저장했습니다.');}
           refreshRoomMemoElements(editor.room);
         }catch(error){
@@ -15418,7 +15574,12 @@
       });
 
       document.addEventListener('input',e=>{
-        const c=e.target.dataset.control;if(c==='live-room-search'){if(!liveMode())return;const value=e.target.value,pos=e.target.selectionStart;state.remote.rooms.query=value;render();requestAnimationFrame(()=>{const input=document.querySelector('[data-control="live-room-search"]');if(input){input.focus();input.setSelectionRange(pos,pos);}});}else if(c==='room-search'){state.roomSearch=e.target.value;const pos=e.target.selectionStart;render();requestAnimationFrame(()=>{const input=document.getElementById('room-search');if(input){input.focus();input.setSelectionRange(pos,pos);}});}else if(c==='cleaning-history-search'){const value=e.target.value,pos=e.target.selectionStart;state.cleaningHistorySearch=value;render();requestAnimationFrame(()=>{const input=document.querySelector('[data-control="cleaning-history-search"]');if(input){input.focus();input.setSelectionRange(pos,pos);}});}else if(c==='quick-reservation-search'){const value=e.target.value.replace(/\D/g,'').slice(0,6),pos=Math.min(value.length,e.target.selectionStart||value.length);if(e.target.value!==value)e.target.value=value;clearTimeout(quickSearchTimer);quickSearchTimer=setTimeout(()=>{rememberQuickGridViewport();state.quickReservationSearch=value;state.quickGridScrollTop=0;render();restoreQuickGridViewport('[data-control="quick-reservation-search"]');requestAnimationFrame(()=>{const input=document.querySelector('[data-control="quick-reservation-search"]');input?.setSelectionRange?.(pos,pos);});},140);}else if(c==='task-note'){const no=e.target.dataset.room;if(maidCanEditCleaning(no))taskState(no).note=e.target.value;}else if(c==='room-issue-note'){const no=e.target.dataset.room;if(!maidCanEditRoomIssue(no))return;const draft=roomIssueDraft(no);draft.note=e.target.value;const action=document.querySelector(`[data-action="save-room-issue"][data-room="${no}"]`);if(action)action.disabled=!draft.note.trim()&&!draft.photos.length;}else if(c==='bomb-room-note'){const no=e.target.dataset.room;if(maidCanCreateBombRoomReport(no))bombRoomDraft(no).note=e.target.value;}else if(c==='assignment-exception'){if(state.role!=='admin'||isLocked())return;const room=e.target.dataset.room;state.assignmentExceptions[room]=e.target.value;const action=document.querySelector('[data-action="save-assignments"]');if(action)action.disabled=!assignmentCanSave();}
+        const c=e.target.dataset.control;if(c==='live-room-search'){
+          if(!liveRoleAllowed('admin'))return;
+          state.remote.rooms.query=e.target.value;
+          document.querySelector('room-card-results')?.search();
+          syncUrlState();
+        }else if(c==='room-search'){state.roomSearch=e.target.value;const pos=e.target.selectionStart;render();requestAnimationFrame(()=>{const input=document.getElementById('room-search');if(input){input.focus();input.setSelectionRange(pos,pos);}});}else if(c==='cleaning-history-search'){const value=e.target.value,pos=e.target.selectionStart;state.cleaningHistorySearch=value;render();requestAnimationFrame(()=>{const input=document.querySelector('[data-control="cleaning-history-search"]');if(input){input.focus();input.setSelectionRange(pos,pos);}});}else if(c==='quick-reservation-search'){const value=e.target.value.replace(/\D/g,'').slice(0,6),pos=Math.min(value.length,e.target.selectionStart||value.length);if(e.target.value!==value)e.target.value=value;clearTimeout(quickSearchTimer);quickSearchTimer=setTimeout(()=>{rememberQuickGridViewport();state.quickReservationSearch=value;state.quickGridScrollTop=0;render();restoreQuickGridViewport('[data-control="quick-reservation-search"]');requestAnimationFrame(()=>{const input=document.querySelector('[data-control="quick-reservation-search"]');input?.setSelectionRange?.(pos,pos);});},140);}else if(c==='task-note'){const no=e.target.dataset.room;if(maidCanEditCleaning(no))taskState(no).note=e.target.value;}else if(c==='room-issue-note'){const no=e.target.dataset.room;if(!maidCanEditRoomIssue(no))return;const draft=roomIssueDraft(no);draft.note=e.target.value;const action=document.querySelector(`[data-action="save-room-issue"][data-room="${no}"]`);if(action)action.disabled=!draft.note.trim()&&!draft.photos.length;}else if(c==='bomb-room-note'){const no=e.target.dataset.room;if(maidCanCreateBombRoomReport(no))bombRoomDraft(no).note=e.target.value;}else if(c==='assignment-exception'){if(state.role!=='admin'||isLocked())return;const room=e.target.dataset.room;state.assignmentExceptions[room]=e.target.value;const action=document.querySelector('[data-action="save-assignments"]');if(action)action.disabled=!assignmentCanSave();}
       });
 
       document.addEventListener('submit',e=>{

@@ -13,10 +13,16 @@ const boot=`window.__roomMemoQA={
   setup(role,room,task,profileId){
     LIVE_RUNTIME.authGeneration++;clearLiveAuthSurface();LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';
     LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_abcdefghijklmnopqrstuvwxyz1234',featureFlags:{optionalCleaningWorkflow:true,assignmentInstructionMemo:true}});
-    state.remote=initialRemoteState();state.remote.auth={...state.remote.auth,status:'authenticated',user:{role,profileId,displayName:'검증 계정',mustChangePassword:false},session:{accessToken:'fixture',expiresAt:Date.now()+3600000}};
+    state.remote=initialRemoteState();state.remote.auth={...state.remote.auth,status:'authenticated',user:{role,profileId,displayName:role==='admin'?'데모 관리자':'데모 메이드',mustChangePassword:false},session:{accessToken:'fixture',expiresAt:Date.now()+3600000}};
     state.role=role;state.liveView=role==='maid'?'my':'rooms';state.remote.rooms.status='ready';state.remote.rooms.items=[room];
     const slice=cleaningState();slice.status='ready';slice.maidAssignmentsInitialized=true;slice.assignments=[{...task,planningDate:liveKstIsoDate()}];
     liveRoomDetail=role==='admin'?room:null;syncAuthState(state);render();
+  },
+  list(rooms){
+    liveRoomDetail=null;state.remote.rooms.items=rooms;
+    state.remote.operationalDate=rooms[0].serviceDate;
+    state.remote.roomProjection={status:'ready',date:rooms[0].serviceDate,items:rooms};
+    state.remote.reservations.status='ready';render();
   },
   revoke(){cleaningState().assignments=[];render();},
   rerender(){render();},
@@ -29,7 +35,9 @@ const context=await browser.newContext({serviceWorkers:'block',viewport:{width:3
 const page=await context.newPage();
 const output=process.env.RMS_QA_OUTPUT||'WIREFRAME/QA/screenshots';
 await mkdir(output,{recursive:true});
-const errors=[],requests=[],receipts=new Map();
+const errors=[],requests=[],receipts=new Map(),reads=new Map();
+let parallel=0,parallelMax=0,failOnce=true;
+page.setDefaultTimeout(8000);
 let memo=null,version=0,role='admin',loseResponse=false,forbidden=false,putDelay=0;
 page.on('pageerror',error=>errors.push(error.message));
 page.on('console',message=>{if(['error','warning'].includes(message.type())&&!message.text().startsWith('Failed to load resource:')&&!message.text().includes('net::ERR_FAILED'))errors.push(message.text());});
@@ -42,7 +50,17 @@ await page.route('**/*',async route=>{
     return route.fulfill({status:204});
   }
   if(!req.url().startsWith(api+'/'))throw Error('Unexpected origin '+url.origin);
+  if(url.pathname.endsWith('/attempts/current/batch'))return reply(route,{items:req.postDataJSON().assignmentIds.map(assignmentId=>({assignmentId,assignmentRevision:task.revision,attempt:null}))});
   if(url.pathname.endsWith('/attempts/current'))return reply(route,{attempt:null});
+  const demo=url.pathname.match(/\/rooms\/(demo-\d+)\/fixed-memo$/);
+  if(demo){
+    const id=demo[1];assert.equal(req.method(),'GET');assert.equal(role,'admin');
+    reads.set(id,(reads.get(id)||0)+1);parallelMax=Math.max(parallelMax,++parallel);
+    await new Promise(resolve=>setTimeout(resolve,25));parallel--;
+    if(failOnce&&id==='demo-822')return reply(route,{error:{code:'UNAVAILABLE'}},503);
+    const memo=id==='demo-553'?'금요일 청소':id==='demo-823'?'<img src=x> '+'가'.repeat(320)+' 침구 교체':null;
+    return reply(route,{fixedMemo:{roomId:id,memo,version:1,updatedAt:new Date().toISOString()}});
+  }
   if(!url.pathname.endsWith('/rooms/'+room.id+'/fixed-memo'))throw Error('Unexpected API path '+url.pathname);
   const method=req.method(),key=req.headers()['idempotency-key'],body=req.postDataJSON();
   requests.push({method,body,key,role});
@@ -127,4 +145,85 @@ try{
   await page.evaluate(()=>window.__roomMemoQA.sessionChange());assert.equal(await panel.count(),0);
   assert.deepEqual(errors,[]);
   console.log('PASS: synthetic room memo read/write/clear, literal text, role scope, 403 purge, stale rebase, lost response replay, Back, focus and 4 widths.');
+  // A fresh admin list must find a memo even when its card was never scrolled into view.
+  const rooms=Array.from({length:24},(_,i)=>{
+    const number=i===0?'553':String(800+i);
+    return {...room,id:'demo-'+number,roomNumber:number,roomTypeCode:'standard',roomTypeName:'스탠다드',
+      elevatorZone:'C',pinSyncStatus:'verified',occupied:true,cleaningRequired:false,reasonCodes:[],readinessReasonCodes:[],
+      allocationBlocked:false,allocationReady:false,detailConditionCodes:[],reservationPhase:'current',projectionMode:'LIVE',
+      evaluatedAt:'2026-12-09T16:30:00+09:00',serviceDate:'2026-12-09',displayReservationId:'demo-stay-'+i,
+      displayCheckInAt:'2026-12-09T16:00:00+09:00',displayCheckOutAt:null,arrival:{status:'CHECKED_IN',actualCheckInAt:'2026-12-09T16:00:00+09:00'}};
+  });
+  const list=async()=>page.evaluate(rooms=>window.__roomMemoQA.list(rooms),rooms);
+  const search=page.locator('#live-room-search'),cards=page.locator('[data-live-room]');
+  const cardMemo=no=>page.locator('[data-live-room="'+no+'"] .room-card-memo');
+  const finish=()=>page.waitForFunction(()=>document.querySelector('[data-memo-progress]')?.textContent==='');
+  const visibleRooms=()=>cards.evaluateAll(nodes=>nodes.map(node=>node.dataset.liveRoom));
+  await setup('admin');await shows(text,'매주 화요일');
+  if(!process.env.RMS_QA_BASELINE){
+    await edit.click();await field.fill('수요일 점검');await save();await shows(text,'수요일 점검');
+    await page.locator('[data-action="back"]:visible').first().click();
+    await shows(cardMemo('117'),'수요일 점검');
+    await search.fill('수요일');assert.deepEqual(await visibleRooms(),['117']);
+    await setup('admin');await shows(text,'수요일 점검');
+    await edit.click();await page.getByRole('button',{name:'비우기',exact:true}).click();await save();
+    await shows(text,'등록된 고정 메모가 없습니다.');
+    await page.locator('[data-action="back"]:visible').first().click();
+    await search.fill('수요일');assert.equal(await cards.count(),0);
+    await search.fill('');
+  }
+  await list();
+  if(process.env.RMS_QA_BASELINE){
+    await search.fill('553');
+    for(const width of [390,1440]){
+      await page.setViewportSize({width,height:900});
+      await search.evaluate(el=>window.scrollTo(0,el.getBoundingClientRect().top+scrollY-100));
+      await page.screenshot({path:output+'/room-card-memo-before-'+width+'.png'});
+    }
+    console.log('PASS: baseline card screenshots');
+  }else{
+    await shows(cardMemo('553'),'금요일 청소');
+    assert(!reads.has('demo-823'));assert.equal(await cards.count(),rooms.length);
+    assert.equal(await search.getAttribute('placeholder'),'호수·메모 검색');
+    assert.equal(await page.getByRole('searchbox',{name:/고정 메모 검색/}).count(),1);
+    await search.fill('침구');await page.getByText('메모 검색 중…',{exact:true}).waitFor();
+    assert(!await page.locator('[data-room-empty]').isVisible());
+    await page.locator('[data-memo-retry]').waitFor();
+    assert.deepEqual(await visibleRooms(),['823']);assert(!await page.locator('[data-room-empty]').isVisible());
+    assert.equal(await cardMemo('823').locator('img').count(),0);
+    failOnce=false;await page.locator('[data-memo-retry]').click();await finish();
+    assert.equal(reads.get('demo-822'),2);assert.equal(reads.get('demo-823'),1);
+    assert(parallelMax<=4);assert.equal(reads.size,rooms.length);
+    for(const query of ['금요일','청소','금요일청소','  금요일  청소  ']){
+      await search.fill(query);assert.deepEqual(await visibleRooms(),['553']);
+      assert(await search.evaluate(el=>document.activeElement===el));
+    }
+    await search.fill('금요일');
+    await page.locator('#toast-region .toast').waitFor({state:'hidden'});
+    assert(!await page.evaluate(()=>[location.href,JSON.stringify(history.state),JSON.stringify(localStorage),JSON.stringify(sessionStorage)].join('').includes('금요일')));
+    assert.equal(await page.title(),'객실 현황 · CASTLE THE ART');assert.equal(new URL(page.url()).pathname,'/index.html');
+    assert.equal(await page.locator('vite-error-overlay,nextjs-portal').count(),0);
+    for(const width of [360,390,768,1440]){
+      await page.setViewportSize({width,height:900});
+      await search.evaluate(el=>window.scrollTo(0,el.getBoundingClientRect().top+scrollY-100));
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      assert(await cards.locator('button').evaluateAll(items=>items.every(el=>el.clientHeight>=42&&(el.textContent.trim()||el.getAttribute('aria-label')))));
+      assert(await cardMemo('553').isVisible());
+      if([390,1440].includes(width))await page.screenshot({path:output+'/room-card-memo-'+width+'.png'});
+    }
+    await search.fill('없는 메모');assert(await page.locator('[data-room-empty]').isVisible());
+    await search.fill('스탠다드');assert.equal(await cards.count(),rooms.length);
+    const sort=page.getByRole('combobox',{name:'객실번호 정렬'});
+    await sort.selectOption('desc');assert.equal((await visibleRooms())[0],'823');
+    await search.fill('금요일');assert.deepEqual(await visibleRooms(),['553']);
+    await sort.selectOption('asc');assert.deepEqual(await visibleRooms(),['553']);
+    await search.fill('801');assert.deepEqual(await visibleRooms(),['801']);assert(!await cardMemo('801').isVisible());
+    assert.equal(reads.get('demo-553'),1);
+    await search.fill('침구');await page.setViewportSize({width:360,height:880});
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.evaluate(()=>window.__roomMemoQA.sessionChange());assert.equal(await cards.count(),0);
+    assert(!await page.locator('#app').innerText().then(value=>value.includes('침구')));
+    assert.deepEqual(errors,[]);
+    console.log('PASS: lazy admin cards, offscreen search, empty and failed states, retry, full-text matching, safe display, focus, session clearing and four widths.');
+  }
 }finally{await browser.close();}
