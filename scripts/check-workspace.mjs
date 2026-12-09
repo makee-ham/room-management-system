@@ -2641,7 +2641,9 @@ if(html.includes('base:available?base:1'))throw new Error('Missing room-type cap
 const liveReservationCreateSource=liveReservationGuardSource.slice(liveReservationGuardSource.indexOf('async function submitLiveReservationCreate'),liveReservationGuardSource.indexOf('async function submitLiveReservationUpdate'));
 if(liveReservationCreateSource.indexOf('refreshLiveReservationRoomSelection(roomId,{force:true})')<0||liveReservationCreateSource.indexOf('refreshLiveReservationRoomSelection(roomId,{force:true})')>liveReservationCreateSource.indexOf('runLiveReservationMutation'))throw new Error('Reservation create must force-refresh and validate the room before POST.');
 const liveReservationDetailSource=liveReservationGuardSource.slice(liveReservationGuardSource.indexOf('async function openLiveReservationDetail'),liveReservationGuardSource.indexOf('function liveReservationPayload'));
-for(const contract of ['guestCount:reservation.guestCount',"auxiliaryLabel:active?'다음 예약 등록':'" ,'upsertLiveReservation(safeReservation)'])if(!liveReservationDetailSource.includes(contract))throw new Error(`Reservation detail modal API contract missing: ${contract}`);
+for(const contract of ['loadLiveReservationEditor(id)',"auxiliaryLabel:active?'다음 예약 등록':'" ,'upsertLiveReservation(safeReservation)'])if(!liveReservationDetailSource.includes(contract))throw new Error(`Reservation detail modal API contract missing: ${contract}`);
+const liveReservationEditorSource=html.slice(html.indexOf('async function loadLiveReservationEditor'),html.indexOf('function liveBookabilityCandidate'));
+if(!liveReservationEditorSource.includes('guestCount:reservation.guestCount'))throw new Error('Pre-arrival reservation detail preview must preserve its guest count.');
 for(const [code,copy] of [
   ['ROOM_ALLOCATION_BLOCKED','선택한 기간에는 이 객실을 예약할 수 없습니다. 객실의 제한 사유를 확인해 주세요.'],
   ['STALE_VERSION','다른 변경이 먼저 반영됐습니다. 최신 상태를 확인한 뒤 다시 시도하세요.'],
