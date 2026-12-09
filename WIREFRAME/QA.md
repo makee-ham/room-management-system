@@ -1,5 +1,17 @@
 # 클릭형 와이어프레임 QA
 
+## 2026-12-10 입실 후 예약 상세·변경 복구
+
+실제 입실된 활성 예약을 열면 상세 GET 뒤 입실 전 전용 `excludeReservationId` 미리보기를 호출해 409가 상세 전체 실패로 표시되던 흐름을 수정했다. 합성 637호의 예약 체크인은 12월 9일 16:00, 입실 처리 기록은 12월 10일 07:42, 예정 퇴실은 12월 10일 11:00으로 두었다. 운영 문의 번호와 서버 로그의 대조는 수행하지 않았으며, 같은 오류 분기의 재현으로 원인을 확인했다.
+
+- `node scripts/check-checked-in-reservation-detail.mjs`: 실제 HTML의 함수를 추출해 11묶음의 합성 회귀를 통과했다. 투숙 중 상세·인원·고객명·퇴실 변경, 입실 전 미리보기 유지, 입실·종료 경합, 미리보기 503/409, 민감정보 상세 조회 실패, 실제 변경의 버전 충돌과 예약 겹침, 인증 세대 변경을 검사했다.
+- 객실 이동 후에는 상세 API의 현재 객실을 사용하고 원래 예약 체크인의 정밀도와 버전 CAS를 보존했다. 종료 미정 장기 투숙의 종료일 확정도 확인했다. 변경 실패 때 입력과 원래 버전을 유지하며 자동 재시도하지 않는다. 실제 `STALE_VERSION` 뒤 다시 상세를 열면 캐시 대신 최신 GET을 사용한다.
+- 실제 폼 HTML에서 원래 예약 체크인·읽기 전용 입력·별도 입실 처리 기록과 입실 전 입력 유지 여부를 검사했다. `node scripts/check-workspace.mjs`, `node scripts/check-pwa.mjs`, `git diff --check`를 통과했다. 서비스워커는 `2026-12-10-1`이다.
+- `npm run contract:test-diff`와 `npm run contract:diff -- --base-ref origin/dev`를 통과했다. API 계약과 generated client는 변경하지 않았다. `contract:check`에 필요한 기존 개발 의존성 `openapi-typescript`가 로컬에 설치되어 있지 않아 전체 생성물 재검사는 실행하지 않았으며, 의존성 설치도 하지 않았다.
+- 렌더 검증을 위한 Browser 초기화는 `Browser access requires the originating browser context`로 실패했다. Cloud Browser의 로컬 fixture 접근은 `net::ERR_CONNECTION_REFUSED`였고, 이어서 만들어진 내부 오류 페이지는 URL 정책으로 차단되어 다시 접근하지 않았다. 승인된 로컬 Playwright 검증은 설치된 패키지의 Chromium 실행파일이 없어 시작하지 못했다. 시스템 Chromium도 wrapper만 있고 실행파일이 없었으며, 기존 Playwright의 공식 브라우저 asset 다운로드는 HTTP 403 `Site Unavailable`로 실패했다. 다른 호스트·프록시·시스템 설치는 시도하지 않았다.
+- 따라서 360·390·768·1440px 실제 렌더, 키보드·포커스·가로 넘침·화면 콘솔 검사와 새 PNG는 **NOT RUN**이다. 위 함수·HTML 검사 결과를 실제 브라우저 통과로 간주하지 않는다. 실제 운영 로그인 후 상호작용과 휴대전화 실기기도 미검증이다.
+- 운영 예약·고객명·입퇴실·청소 데이터는 변경하지 않았다. 모든 변경 요청은 합성 응답을 사용했다.
+
 ## 2026-12-09 관리자 근무표와 퇴사자 이력
 
 합성 관리자 화면에서 활성 메이드 2명과 그 외 상태 8명을 함께 반환했다. 변경 전 [390px 근무표](QA/screenshots/maid-roster-before-390.png)의 9/10명이 변경 후 [390px](QA/screenshots/maid-roster-390.png)과 [1440px](QA/screenshots/maid-roster-1440.png)에서 1/2명으로 바뀌었다. 퇴사자의 가능일 변경 요청은 사라졌다.
