@@ -79,6 +79,16 @@ try{
  if(before){console.log('[ok] Same synthetic rooms, date, role and viewports baseline');}
  else{
   assert.equal(await page.title(),'객실 현황 · CASTLE THE ART');assert.match(page.url(),/index.html/);
+  for(const width of [360,390,420,421,505,768,1100,1101,1240,1241,1440]){
+   await page.setViewportSize({width,height:900});
+   const filled=await page.locator('.room-list-status').evaluateAll(cells=>cells.map(cell=>{
+    const panel=cell.querySelector('.concept-status-panel');
+    return panel.offsetWidth===cell.clientWidth && panel.offsetHeight===cell.clientHeight;
+   }));
+   assert.equal(filled.length,rooms.length);
+   assert(filled.every(Boolean),`Room status must fill its cell at ${width}px`);
+  }
+  console.log('[ok] Room status fills the entire cell at mobile, tablet and desktop breakpoints');
   const sort=page.getByRole('combobox',{name:'객실번호 정렬',exact:true});
   const orderedNumbers=()=>page.locator('[data-live-room]').evaluateAll(rows=>rows.map(row=>row.dataset.liveRoom));
   const types={standard:['762','350','553'],premium:['135','117','139'],oceanPremium:['641','536','639'],oceanFamily:['1010','211','142']};
