@@ -1,7 +1,7 @@
 {
   "framework": null,
   "installCommand": "echo No dependencies",
-  "buildCommand": "case \"$VERCEL_ENV\" in preview) RMS_RUNTIME_MODE=live RMS_DEPLOYMENT_CHANNEL=preview RMS_SESSION_PERSISTENCE=session node scripts/build-pages-artifact.mjs ;; production) RMS_RUNTIME_MODE=live RMS_DEPLOYMENT_CHANNEL=production RMS_SESSION_PERSISTENCE=local node scripts/build-pages-artifact.mjs ;; *) echo \"Unknown Vercel deployment environment\" >&2; exit 1 ;; esac",
+  "buildCommand": "case \"$VERCEL_ENV\" in preview) rms_session=session;; production) rms_session=local;; *) exit 1;; esac; RMS_RUNTIME_MODE=live RMS_DEPLOYMENT_CHANNEL=\"$VERCEL_ENV\" RMS_SESSION_PERSISTENCE=\"$rms_session\" node scripts/build-pages-artifact.mjs",
   "outputDirectory": "_site",
   "headers": [
     {
