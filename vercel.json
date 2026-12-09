@@ -1,0 +1,14 @@
+{
+  "framework": null,
+  "installCommand": "echo No dependencies",
+  "buildCommand": "case \"$VERCEL_ENV\" in preview) RMS_RUNTIME_MODE=live RMS_DEPLOYMENT_CHANNEL=preview RMS_SESSION_PERSISTENCE=session node scripts/build-pages-artifact.mjs ;; production) RMS_RUNTIME_MODE=live RMS_DEPLOYMENT_CHANNEL=production RMS_SESSION_PERSISTENCE=local node scripts/build-pages-artifact.mjs ;; *) echo \"Unknown Vercel deployment environment\" >&2; exit 1 ;; esac",
+  "outputDirectory": "_site",
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
+      ]
+    }
+  ]
+}
