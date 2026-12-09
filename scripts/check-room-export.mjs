@@ -11,7 +11,7 @@ const date='2026-10-31',now=date+'T10:00:00+09:00',output=process.env.RMS_QA_OUT
 const source=before?execFileSync('git',['show',before+':WIREFRAME/index.html'],{encoding:'utf8',maxBuffer:8*1024*1024}):await readFile('WIREFRAME/index.html','utf8');
 const boot='      void bootApplication();';assert.equal(source.split(boot).length,2);
 const base={serviceDate:date,projectionMode:'LIVE',evaluatedAt:now,serverTime:now,reservationPhase:'current',occupied:true,roomTypeCode:'standard',roomTypeName:'스탠다드',elevatorZone:'A',dataStatus:'verified',stateVersion:1,cleaningRequired:false,candleCount:0,pinSyncStatus:'unconfigured',primaryDisplayStatus:'OCCUPIED',allocationBlocked:false,readinessReasonCodes:[],nextReservationId:null,nextCheckInAt:null,allocationReady:false,displayGuestCount:3,displayBaseOccupancy:2,displayCheckInAt:'2026-10-30T16:00:00+09:00',displayCheckOutAt:'2026-11-02T11:00:00+09:00',detailConditionCodes:['EXTRA_GUESTS'],guestName:'DO_NOT_EXPORT_CUSTOMER',pin:'DO_NOT_EXPORT_PIN'};
-const fixtures=[{roomNumber:'001'},{roomNumber:'350',roomTypeCode:'premium',roomTypeName:'프리미어',primaryDisplayStatus:'BLOCKED',allocationBlocked:true,readinessReasonCodes:['OPERATION_BLOCKED'],detailConditionCodes:['LATE_CHECK_OUT']},{roomNumber:'629',roomTypeCode:'oceanFamily',roomTypeName:'패밀리 투룸',displayBaseOccupancy:4,displayGuestCount:6,elevatorZone:'=1+1'}].map((r,i)=>({...base,id:'room-'+r.roomNumber,displayReservationId:'reservation-'+i,...r}));
+const fixtures=[{roomNumber:'001'},{roomNumber:'350',displayCheckOutAt:'2026-11-02T12:00:00+09:00',roomTypeCode:'premium',roomTypeName:'프리미어',primaryDisplayStatus:'BLOCKED',allocationBlocked:true,readinessReasonCodes:['OPERATION_BLOCKED'],detailConditionCodes:['LATE_CHECK_OUT']},{roomNumber:'629',roomTypeCode:'oceanFamily',roomTypeName:'패밀리 투룸',displayBaseOccupancy:4,displayGuestCount:6,elevatorZone:'=1+1'}].map((r,i)=>({...base,id:'room-'+r.roomNumber,displayReservationId:'reservation-'+i,...r}));
 const hook=`window.__exportQA={setup:(rooms,date='${date}')=>{
  LIVE_RUNTIME.authGeneration++;rawCloseModal();LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_abcdefghijklmnopqrstuvwxyz1234',featureFlags:{optionalCleaningWorkflow:true,roomPinExport:true}});
  state.remote=initialRemoteState();state.role='admin';state.liveView='rooms';state.detail=null;liveRoomDetail=null;state.remote.operationalDate=date;state.selectedDate=date;
@@ -32,12 +32,15 @@ const errors=[],unexpected=[],calls=[],downloads=[];let roomDelay=0,pinDelay=0,r
 page.setDefaultTimeout(7000);await page.clock.setFixedTime(new Date(now));
 page.on('pageerror',e=>errors.push(e.message));page.on('download',d=>downloads.push(d));page.on('console',m=>{if(['warning','error'].includes(m.type())&&!/Service Worker registration blocked|Failed to load resource.*(?:503|403)/.test(m.text()))errors.push(m.text());});
 await page.route('**/*',async route=>{
+  if(route.request().url()===api+'/v1/rooms/room-350/fixed-memo')
+    return route.fulfill({json:{fixedMemo:{roomId:'room-350',memo:'금요일 청소',version:1,updatedAt:now}}});
   const fixedMemoFixture=emptyRoomFixedMemoFixture(route,api);if(fixedMemoFixture)return fixedMemoFixture;
 
  const req=route.request(),url=new URL(req.url());
  if(url.origin===origin){if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:source.replace(boot,hook)});if(url.pathname==='/runtime-config.json')return route.fulfill({json:{mode:'demo'}});return route.continue();}
  const path=url.pathname.replace('/functions/v1/api','');calls.push({path,date:url.searchParams.get('serviceDate'),method:req.method()});
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+ if(req.method()==='GET'&&path==='/v1/notifications/unread-count')return route.fulfill({json:{unreadCount:0}});
  if(req.method()==='GET'&&path==='/v1/room-pin-sheet-sync/status'){
   const mode=pinMode;await wait(pinDelay);return mode==='error'?route.fulfill({status:503,json:{error:{code:'STORAGE_PROVIDER_UNAVAILABLE'}}}):route.fulfill({json:{sync:{version:1,pending:0,failed:0,operatorBlocked:mode==='blocked',lastSuccessAt:now}}});
  }
@@ -99,7 +102,12 @@ try{
   await setup();await page.setViewportSize({width:390,height:900});await open();await page.locator('#export-filtered').check();serverRooms=fixtures.slice(0,1);const reads=roomCalls().length;await action('live-room-export-refresh').click();await page.getByText(date+' · 최신 객실 1개 확인',{exact:true}).waitFor();assert.equal(roomCalls().length,reads+1);assert(await page.locator('#export-filtered').isChecked());assert.equal(await page.locator('[data-live-room]').count(),1);
   for(const mode of ['error','denied','wrong-date','empty']){roomMode=mode;const n=downloads.length;await action('live-export-csv').click();await page.waitForFunction(()=>!document.querySelector('[data-action="live-export-csv"]').disabled);assert.equal(downloads.length,n);const message=await status().innerText();assert(mode==='empty'?message.includes('내보낼 객실이 없습니다'):message.includes('다시 시도'));assert(!message.includes('DO_NOT_DISPLAY'));if(mode==='error')await screenshot('error-390');}
   roomMode='ok';await download('xlsx',{alreadyOpen:true});
-  await setup();await page.evaluate(()=>__exportQA.filters('no-match'));await open();await page.locator('#export-filtered').check();await action('live-export-csv').click();await page.getByText('현재 검색·필터 결과에 내보낼 객실이 없습니다. 전체 객실은 선택을 해제해 내려받으세요.',{exact:true}).waitFor();await page.locator('#export-filtered').uncheck();await download('csv',{alreadyOpen:true});
+  await setup();await page.locator('#live-room-search').fill('금요일청소');
+  await page.locator('[data-live-room="350"]').waitFor();
+  await page.waitForFunction(()=>document.querySelector('[data-memo-progress]')?.textContent==='');
+  const onlyMemo=inspect((await download('csv',{filtered:true})).path).rows;
+  assert.deepEqual(onlyMemo.slice(1).map(row=>row[1]),['350']);assert(!JSON.stringify(onlyMemo).includes('금요일'));
+  await setup();await page.evaluate(()=>__exportQA.filters('no-match'));await page.waitForFunction(()=>document.querySelector('[data-memo-progress]')?.textContent==='');await open();await page.locator('#export-filtered').check();await action('live-export-csv').click();await page.getByText('현재 검색·필터 결과에 내보낼 객실이 없습니다. 전체 객실은 선택을 해제해 내려받으세요.',{exact:true}).waitFor();await page.locator('#export-filtered').uncheck();await download('csv',{alreadyOpen:true});
   for(const mode of ['error','blocked']){await setup();pinMode=mode;await download('csv');}
   await setup();pinDelay=700;const start=Date.now();await download('xlsx');assert(Date.now()-start<650,'PIN status must not hold downloads');await page.waitForTimeout(750);
   console.log('[ok] 상태 새로고침 대상/선택 유지 · 실패/403/잘못된 날짜/0건 구분·재시도 · PIN 실패/차단/지연 독립');
