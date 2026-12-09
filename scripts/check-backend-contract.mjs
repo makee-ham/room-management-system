@@ -26,8 +26,8 @@ for (const [path, pathItem] of Object.entries(document.paths)) {
 
 assert(document.openapi === '3.1.1', `Unexpected OpenAPI version: ${document.openapi}`);
 assert(document.info.version === '0.6.0', `Unexpected API version: ${document.info.version}`);
-assert(Object.keys(document.paths).length === 177, 'Backend path inventory changed; refresh and review the snapshot.');
-assert(operations.length === 193, 'Backend operation inventory changed; refresh and review the snapshot.');
+assert(Object.keys(document.paths).length === 180, 'Backend path inventory changed; refresh and review the snapshot.');
+assert(operations.length === 196, 'Backend operation inventory changed; refresh and review the snapshot.');
 assert(document.servers?.length === 1 && document.servers[0].url === '.', 'Snapshot must contain only the non-secret example server.');
 assert(!snapshotBytes.toString('utf8').includes('aodikrxcczbogjpsjwjt'), 'Production project ref must not be committed in the generated contract snapshot.');
 
@@ -145,6 +145,7 @@ for (const entry of operations.filter(({ method }) => method !== 'get')) {
 
 const casOperations = operations.filter(({ operation }) => schemaHasProperty(resolveRef(operation.requestBody)?.content?.['application/json']?.schema, 'expectedVersion'));
 assertExactOperationSet(casOperations, [
+  "administrativelyCloseComplaint",
   "cancelManualCleaningRequest",
   "cancelReservation",
   "carryForwardPayrollCycle",
@@ -245,7 +246,7 @@ const visitProperties = (value, location = '#') => {
 };
 visitProperties(document.components?.schemas);
 
-assert(manifest.backendSourceCommit === 'c0dce7109f4057aa4382d89be3775fdbf9c2f56d', 'Backend source commit identity changed without regeneration review.');
+assert(manifest.backendSourceCommit === '23f5d915b109bf2396b26d580d5b83f900bd9960', 'Backend source commit identity changed without regeneration review.');
 assert(manifest.snapshotSha256 === sha256(snapshotBytes), 'OpenAPI snapshot hash does not match the manifest.');
 assert(manifest.generatedSha256 === sha256(generated), 'Generated TypeScript hash does not match the manifest.');
 assert(manifest.pathCount === Object.keys(document.paths).length && manifest.operationCount === operations.length, 'Manifest inventory is stale.');
