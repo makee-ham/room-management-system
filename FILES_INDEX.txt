@@ -73,6 +73,7 @@ Generated from the initial Git staging set. `.codex-remote-attachments/`, secret
 - HISTORY/castle_the_art_room_manager_wireframe_v9.html
 - HISTORY/README.md
 - manifest.json
+- vercel.json
 - OVERVIEW.png
 - QA/extended_v13/castle_the_art_v13_extended_qa_report.json
 - QA/extended_v13/qa_castle_v13_handoff.py
