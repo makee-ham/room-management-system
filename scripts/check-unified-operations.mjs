@@ -10,7 +10,7 @@ const id = n => `84000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const now = '2026-12-09T12:00:00+09:00';
 const today = '2026-12-09';
 const expires = '2026-12-10T12:00:00+09:00';
-const room = { id: id(1), roomNumber: '0101', roomTypeCode: 'standard', roomTypeName: '스탠다드 더블 로프트', elevatorZone: 'A', stateVersion: 3, initialReadinessStatus: 'NEEDS_CONFIRMATION', occupied: false, allocationBlocked: false, allocationReady: false, cleaningRequired: false, reservationPhase: 'none', projectionMode: 'LIVE', pinSyncStatus: 'verified', candleCount: 0, readinessReasonCodes: [], arrival: { status: 'NONE' } };
+const room = { id: id(1), roomNumber: '0101', serviceDate: today, roomTypeCode: 'standard', roomTypeName: '스탠다드 더블 로프트', elevatorZone: 'A', stateVersion: 3, initialReadinessStatus: 'NEEDS_CONFIRMATION', occupied: false, allocationBlocked: false, allocationReady: false, cleaningRequired: false, reservationPhase: 'none', projectionMode: 'LIVE', pinSyncStatus: 'verified', candleCount: 0, readinessReasonCodes: [], arrival: { status: 'NONE' } };
 const reservation = { id: id(2), roomId: room.id, status: 'active', actualCheckInAt: null, actualCheckoutAt: null, checkInAt: '2026-12-09T10:00:00+09:00', checkOutAt: '2026-12-10T11:00:00+09:00', guestCount: 2, version: 5, reservationType: 'standard' };
 const complaint = { id: id(3), maidProfileId: id(4), category: 'manual_penalty', reason: '합성 확인 자료', status: 'decided', version: 4, maidResponse: null, currentDecision: { penaltyScore: 1, finding: 'confirmed' }, administrativeCloseEligibleReasonCode: 'MAID_DEPARTED' };
 const target = { cleaningTargetId: id(5), targetAssignmentVersion: 4, roomId: room.id, roomNumber: room.roomNumber, roomTypeCode: 'standard', roomTypeName: room.roomTypeName, cleaningKind: 'reclean', sourceKind: 'inspection_reclean', feeSnapshot: 0, recleanAssignmentBlockReason: 'RECLEAN_WINDOW_NOT_AVAILABLE', serviceDate: today };
@@ -84,6 +84,7 @@ await page.route('**/*', async route => {
     throw new Error(`Unexpected synthetic POST ${api}`);
   }
   if (api === '/v1/rooms') return respond(route, { rooms: [{ ...room, ...(confirmed ? { stateVersion: 4, initialReadinessStatus: 'CONFIRMED', allocationReady: true } : {}) }] });
+  if (api === '/v1/rooms/' + room.id + '/readiness-resolution') return respond(route, { resolution: { roomId: room.id, roomStateVersion: confirmed ? 4 : 3, evaluatedAt: now, initialReadinessStatus: confirmed ? 'CONFIRMED' : 'NEEDS_CONFIRMATION', fieldReadinessStatus: 'NOT_APPLICABLE', readinessReasonCodes: confirmed ? [] : ['CLEANING_REQUIRED'], allowedActions: confirmed ? [] : ['CONFIRM_INITIAL_READINESS'], activeCleaningTargetIds: [] } });
   if (api.startsWith('/v1/rooms/' + room.id + '/')) return respond(route, api.endsWith('/pin-recovery') ? { recovery: { roomId: room.id, recoveryState: 'unresolved', pinVersion: 7, allowedActions: [] } } : { roomId: room.id, roomStateVersion: 4, items: [], nextCursor: null });
   if (api === '/v1/room-pin-sheet-sync/status') return respond(route, { sync: { pending: 0, failed: 0, operatorBlocked: 0, version: 3 } });
   if (api === '/v1/reservations') return respond(route, { reservations: [] });

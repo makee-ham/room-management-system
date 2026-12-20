@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Synthetic intercepted API only, including all reservation and PIN commands.
 import assert from 'node:assert/strict';
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import {readFile,mkdir} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
@@ -18,7 +19,7 @@ const boot=`window.__handoff={
  setup:(role='admin',flags=true,exportOnly=false)=>{
    LIVE_RUNTIME.authGeneration++;clearLiveAuthSurface();LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';
    LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_qa_only_abcdefghijklmnopqrstuvwxyz',featureFlags:{optionalCleaningWorkflow:true,roomPinExport:exportOnly,roomPinTransfer:flags,assignmentPlanningDate:flags}});
-   state.remote=initialRemoteState();state.remote.auth={...state.remote.auth,status:'authenticated',user:{...${JSON.stringify(actor)},role},session:{accessToken:'qa-fixture',expiresAt:Date.now()+86400000}};
+   state.remote=initialRemoteState();state.remote.auth={...state.remote.auth,status:'authenticated',user:{...${JSON.stringify(actor)},...(role==='maid'?${JSON.stringify(maid)}:{}),role},session:{accessToken:'qa-fixture',expiresAt:Date.now()+86400000}};
    state.remote.rooms={...state.remote.rooms,status:'ready',items:${JSON.stringify(rooms)},lastSuccessAt:new Date().toISOString()};
    state.remote.roomTypes={...state.remote.roomTypes,status:'ready',items:[{id:'${id(3)}',code:'standard',baseOccupancy:2,maxOccupancy:4,active:true}],lastSuccessAt:new Date().toISOString()};
    state.remote.accounts={...state.remote.accounts,status:'ready',items:[${JSON.stringify(maid)}],lastSuccessAt:new Date().toISOString()};
@@ -66,10 +67,13 @@ const json=(route,value,status=200)=>route.fulfill({status,contentType:'applicat
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const assignment=date=>({assignmentId:id(10),cleaningTargetId:id(20),roomId:id(1),roomNumber:'211',maidProfileId:id(5),maidDisplayName:'QA 메이드',serviceDate:'2026-10-11',planningDate:date,revision:1,targetAssignmentVersion:1,isCurrent:true,notifiedAt:date+'T00:00:00+09:00',feeSnapshot:16000,targetStatus:'notified',attemptStatus:'scheduled',roomTypeCode:'standard',availableFrom:date+'T11:00:00+09:00'});
 await page.route('**/*',async route=>{
+ const memo=emptyRoomFixedMemoFixture(route,api);if(memo)return memo;
  const req=route.request(),url=new URL(req.url());
  if(url.origin===origin){if(url.pathname==='/index.html')return route.fulfill({contentType:'text/html',body:renderedSource.replace('\n      void bootApplication();',boot)});return route.continue();}
  if(!req.url().startsWith(api+'/')){unexpected.push(url.origin);return route.abort();}
  const path=url.pathname.replace('/functions/v1/api',''),body=req.postDataJSON(),method=req.method(),key=req.headers()['idempotency-key'];
+ // The unread badge refreshes independently of PIN and assignment commands.
+ if(path==='/v1/notifications/unread-count'&&method==='GET')return json(route,{unreadCount:0});
  calls.push({path,method,body,key,query:url.searchParams.toString()});
  if(path==='/v1/reservations/bookability/preview'){const blocked=gate.bookable===false;await wait(gate.previewDelay);return json(route,{preview:{...body,candidates:rooms.map((r,i)=>({roomId:r.id,roomNumber:r.roomNumber,roomTypeCode:'standard',roomStateVersion:5,intervalBookable:!blocked||i===1,checkInReady:true,reasonCodes:blocked&&!i?['RESERVATION_OVERLAP']:[],evaluatedAt:time})),evaluatedAt:time}});}
  if(path==='/v1/rooms')return json(route,{rooms:rooms.map(r=>({...r,...(url.searchParams.has('serviceDate')?{serviceDate:url.searchParams.get('serviceDate'),projectionMode:'LIVE'}:{})}))});
@@ -79,7 +83,11 @@ await page.route('**/*',async route=>{
  if(path==='/v1/reservations/'+id(30))return json(route,{reservation:{id:id(30),roomId:id(1),status:'active',reservationType:'long_stay'}});
  if(path.endsWith('/pin/reveal')&&gate.pinConflict||path.endsWith('/pin-changes/prepare')&&gate.prepareConflict)return json(route,{error:{code:'ROOM_PIN_MISMATCH_UNRESOLVED'}},409);
  if(path.endsWith('/pin/reveal'))return json(route,{pin:{roomId:id(1),credential:'211-001234',pinVersion:gate.pinVersion,clearAfterSeconds:30,expiresAt:'2026-10-13T10:00:30+09:00'}});
- if(path.endsWith('/pin-changes/prepare'))return json(route,{change:{leaseId:id(40),currentPinVersion:2,proposedPinVersion:3,expiresAt:'2026-10-13T10:05:00+09:00'}},201);
+ if(path.endsWith('/pin-changes/prepare')){
+   assert.equal(method,'POST');assert(key);assert.equal(body.expectedPinVersion,gate.pinVersion);
+   const expiresAt=await page.evaluate(()=>new Date(Date.now()+300000).toISOString());
+   return json(route,{change:{roomId:room.id,status:'prepared',leaseId:id(40),currentPinVersion:gate.pinVersion,proposedPinVersion:gate.pinVersion+1,expiresAt}},201);
+ }
  if(path==='/v1/checkout-incidents'){
    const mode=gate.incidents;await wait(gate.incidentDelay);
    return mode==='error'?json(route,{error:{code:'INTERNAL_SERVER_ERROR'}},500):json(route,{items:mode==='items'?[{incidentId:id(50),roomNumber:'211',status:'open',reportedAt:time}]:[],nextCursor:null});
@@ -112,6 +120,10 @@ await page.route('**/*',async route=>{
  if(path==='/v1/assignment-change-requests')return json(route,{requests:[],nextCursor:null});
  if(path==='/v1/inspections')return json(route,{submissions:[],nextCursor:null});
  if(path==='/v1/notifications')return json(route,{notifications:[],nextCursor:null});
+ if(path==='/v1/attempts/current/batch'&&method==='POST'){
+   assert(body.assignmentIds.length>0&&body.assignmentIds.every(value=>[id(10),id(11)].includes(value)));
+   return json(route,{items:body.assignmentIds.map(assignmentId=>({assignmentId,assignmentRevision:1,attempt:null}))});
+ }
  if(path==='/v1/attempts/current')return json(route,{attempt:null});
  if(path==='/v1/assignments/'+id(20)+'/change')return json(route,{assignment:assignment(body.serviceDate||'2026-10-11')});
  unexpected.push(method+' '+path);return json(route,{error:{code:'UNEXPECTED_QA_ROUTE'}},400);
@@ -320,12 +332,16 @@ assert s["C3"].data_type=="s" and s["C4"].data_type=="s"`,await download.path()]
  await page.clock.setFixedTime(new Date('2026-10-14T00:00:01+09:00'));await page.evaluate(()=>__handoff.midnight());assert.equal((await snapshot()).date,'2026-10-11');
  console.log('[ok] KST week/month/year boundaries, stale writes blocked, target IDs/original dates retained, plan-date availability, uploads and pinned date retained');
  await setup('admin',false,true);await page.evaluate(()=>__handoff.export());
- const destinations=()=>page.locator('[data-action="live-export-csv"],[data-action="live-export-xlsx"],[data-action="live-pin-sheet-review"]').evaluateAll(items=>items.map(item=>({label:item.textContent,action:item.dataset.action})));
+ const destinations=()=>page.locator('[data-action="live-export-csv"],[data-action="live-export-xlsx"],[data-action="live-pin-sheet-review"]').evaluateAll(items=>items.map(item=>({label:item.textContent,action:item.dataset.action,mode:item.dataset.mode||''})));
+ await page.getByText('비밀번호 시트 복구',{exact:true}).click();
+ const restore=page.getByRole('button',{name:'전체 시트 복구',exact:true});
+ await restore.waitFor();assert.equal(await restore.getAttribute('data-mode'),'full');
  const currentDestinations=await destinations();
  renderedSource=execFileSync('git',['show','29bafc9:WIREFRAME/index.html'],{encoding:'utf8',maxBuffer:4e6});
  await page.clock.setFixedTime(new Date('2026-10-13T17:10:00+09:00'));
  await page.goto(origin+'/index.html');await setup('admin',false,true);await page.evaluate(()=>__handoff.export());
- assert.deepEqual(await destinations(),currentDestinations,'original export buttons retain their labels and purposes');
+ assert.deepEqual(currentDestinations,[...await destinations(),{label:'전체 시트 복구',action:'live-pin-sheet-review',mode:'full'}],
+   'original export buttons retain their labels and purposes and full restore has a separate mode');
  for(const width of [390,1440]){await page.setViewportSize({width,height:900});await page.screenshot({path:'WIREFRAME/QA/screenshots/backend-handoff-pin-export-before-'+width+'.png'});}
  console.log('[ok] same-role baseline export dialog comparison; original CSV/XLSX/Drive-update destinations retained');
  }
