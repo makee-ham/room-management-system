@@ -16,8 +16,8 @@ const attempts=assignments.map((a,i)=>({attemptId:id(40+i),assignmentId:a.assign
 const slots=assignments.map((a,i)=>['cleaning-proof','issue-proof'].map((slotKey,j)=>({slotId:id(50+i*2+j),slotKey,maxPhotos:j?10:20,required:!j,collectionRevision:0,photos:[],photoCount:0,uploadStatus:'missing'})));
 const payload=i=>({attemptId:attempts[i].attemptId,assignmentId:assignments[i].assignmentId,assignmentRevision:1,slots:structuredClone(slots[i])});
 const boot=`window.__queueQA={setup:payloads=>{LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';LIVE_RUNTIME.authGeneration++;LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_qa_fixture_not_a_real_key_1234567890',featureFlags:{optionalCleaningWorkflow:true,photoUploadSnapshot:true}});state.remote=initialRemoteState();state.role='maid';state.liveView='my';state.remote.auth={...state.remote.auth,status:'authenticated',user:{profileId:'${id(1)}',role:'maid',displayName:'QA 메이드'},session:{accessToken:'qa-fixture',expiresAt:Date.now()+3600000}};for(const key of ['rooms','notifications','complaints','availability','cleaningHistory'])Object.assign(state.remote[key],{status:'ready',lastSuccessAt:new Date().toISOString()});Object.assign(cleaningState(),{status:'ready',assignments:${JSON.stringify(assignments)},attempts:new Map(${JSON.stringify(attempts.map((a,i)=>[assignments[i].assignmentId,a]))}),photoSlots:new Map(payloads.map(p=>[p.attemptId,p])),expandedMaidAssignments:new Set(${JSON.stringify(assignments.map(a=>a.assignmentId))}),maidAssignmentsInitialized:true});syncAuthState(state);render();},get:()=>({queue:LIVE_PHOTO_QUEUE.length,running:livePhotoQueueRunning,busy:cleaningState().busy,slots:[...cleaningState().photoSlots.values()],attempts:[...cleaningState().attempts.values()]}),refreshDetail:id=>typeof loadLiveMaidDetail==='function'?loadLiveMaidDetail(id,{force:true}):loadLiveCleaning({quiet:true})};`;
-const browser=await chromium.launch({headless:true});
-const helpers='window.__queueQA.merge=(incoming,current)=>mergeLivePhotoSlotRevisions(incoming,current);window.__queueQA.submit=id=>submitLiveCleaning(id);';
+const browser=await chromium.launch({headless:true,executablePath:process.env.RMS_QA_BROWSER_EXECUTABLE});
+const helpers='window.__queueQA.issue=id=>saveLiveRoomIssue(id);window.__queueQA.merge=(incoming,current)=>mergeLivePhotoSlotRevisions(incoming,current);window.__queueQA.submit=id=>submitLiveCleaning(id);';
 const page=await browser.newPage({viewport:{width:390,height:900},serviceWorkers:'block'});
 const errors=[],unexpected=[],writes=[];
 let releaseUpload=null,holdUploads=true,holdRead=false,releaseRead=null,active=0,maxActive=0,jpeg,failFirstRoom=false;
@@ -49,8 +49,10 @@ await page.route('**/*',async route=>{
       active++;maxActive=Math.max(maxActive,active);writes.push({i,path,key:request.headers()['idempotency-key']});
       if(holdUploads)await new Promise(resolve=>{releaseUpload=resolve;});
       if(failFirstRoom&&i===0){failFirstRoom=false;active--;return json(route,{error:{code:'PHOTO_PROVIDER_UNAVAILABLE'}},503);}
-      const slot=slots[i][0];assert.equal(url.searchParams.get('expectedCollectionRevision'),String(slot.collectionRevision));
-      const photoItemId=path.split('/').at(-2),photoId=id(100+i*30+slot.photos.length);slot.collectionRevision++;slot.photoCount++;slot.uploadStatus='verified';slot.photos.push({photoId,photoItemId,itemRevision:1,displayOrder:slot.photos.length,uploadStatus:'verified',mediaAvailability:'available'});active--;
+      const parts=path.split('/'),slot=slots[i].find(s=>s.slotId===parts.at(-4));assert(slot,'unknown upload slot');
+      assert.equal(url.searchParams.get('expectedCollectionRevision'),String(slot.collectionRevision));
+      const photoItemId=parts.at(-2),photoId=id(100+i*30+(slot.slotKey==='issue-proof'?20:0)+slot.photos.length);
+      slot.collectionRevision++;slot.photoCount++;slot.uploadStatus='verified';slot.photos.push({photoId,photoItemId,itemRevision:1,displayOrder:slot.photos.length,uploadStatus:'verified',mediaAvailability:'available'});active--;
       return json(route,{status:'accepted',photoId,photoItemId,collectionRevision:slot.collectionRevision,itemRevision:1,photoSlots:payload(i)});
     }
   }
@@ -174,6 +176,56 @@ try{
   assert.equal(attempts[1].status,'submitted');assert.equal(writes.filter(w=>w.i===1&&w.path.endsWith('/complete-field-work')).length,1);assert.equal(writes.filter(w=>w.i===1&&w.path.endsWith('/submissions')).length,1);
   holdUploads=false;releaseUpload();releaseUpload=null;await settled();assert.equal(maxActive,1);
   console.log('[ok] another room submits in one click while an unrelated room uploads');
+  if(!process.env.RMS_QA_BASELINE){
+    await page.setViewportSize({width:390,height:900});
+    const issue=slots[0][1],section=page.locator(`[data-photo-slot="${issue.slotId}"]`);
+    const input=section.locator('[data-upload-source="gallery"]'),editor=section.locator('[data-control="cleaning-issue-memo"]');
+    const initialSection=await section.elementHandle(),initialInput=await input.elementHandle();
+    holdUploads=true;await input.setInputFiles(files(3));await until(()=>!!releaseUpload);
+    const draft='QA 특이사항 입력 중';
+    await editor.fill(draft);await editor.evaluate(el=>el.setSelectionRange(3,7));
+    const initialEditor=await editor.elementHandle();
+    releaseUpload();releaseUpload=null;await until(()=>!!releaseUpload);
+    assert.equal(issue.photos.length,1);
+    assert(await section.locator('[data-action="cleaning-issue-save"]').isDisabled(),'do not submit partial evidence');
+    await page.evaluate(id=>__queueQA.issue(id),assignments[0].assignmentId);
+    assert.equal(await editor.inputValue(),draft,'a pending issue must retain the draft');
+    const tiles=section.locator('[data-live-photo-id]'),first=section.locator(`[data-live-photo-id="${issue.photos[0].photoId}"]`);
+    await first.locator('img').waitFor();
+    const verified=await first.elementHandle();
+    releaseUpload();releaseUpload=null;await until(()=>!!releaseUpload);
+    await tiles.nth(1).waitFor({state:'attached'});
+    assert.equal(await tiles.count(),2);
+    assert(await first.evaluate((el,prev)=>el===prev,verified),'the first verified tile must survive later upload progress');
+    holdUploads=false;releaseUpload();releaseUpload=null;await settled();
+    await tiles.nth(2).waitFor({state:'attached'});
+    assert.equal(issue.photos.length,3);assert.equal(await tiles.count(),3);
+    assert.equal(await section.locator('[data-queued-photo]').count(),0);
+    assert(await section.evaluate((el,prev)=>el===prev,initialSection),'issue section must survive the upload queue');
+    assert(await input.evaluate((el,prev)=>el===prev,initialInput),'gallery input must survive the upload queue');
+    assert(await editor.evaluate((el,prev)=>el===prev&&el===document.activeElement&&el.selectionStart===3&&el.selectionEnd===7,initialEditor),'same-slot upload must preserve the memo node, focus and selection');
+    assert.equal(await editor.inputValue(),draft);
+    assert(await section.locator('[data-action="cleaning-issue-save"]').isEnabled());
+    console.log('[ok] 3 issue photos preserve the same section, file input, verified tile and active memo selection');
+    await page.locator('#toast-region .toast').first().waitFor({state:'detached'});
+    await section.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+    await section.screenshot({path:'WIREFRAME/QA/screenshots/maid-issue-photo-progress-390.png'});
+
+    const invalid={name:'qa-oversize.heic',mimeType:'image/heic',buffer:Buffer.alloc(5242881,1)};
+    const writesBefore=writes.length;
+    await input.setInputFiles([...files(6),invalid]);await settled();
+    assert.equal(writes.length-writesBefore,6,'oversized image must not reach the server');
+    assert.equal(issue.photos.length,9);
+    assert(await section.locator('[data-action="cleaning-issue-save"]').isDisabled());
+    assert(await section.locator('[data-action="live-photo-retry"]').first().isDisabled());
+    assert(await input.isEnabled(),'allow replacement at the limit after a rejected file');
+    await input.setInputFiles(files(1));await settled();
+    assert.equal(issue.photos.length,10);assert.equal(await tiles.count(),10);
+    assert(await input.isDisabled());assert.equal(await editor.inputValue(),draft);
+    assert(await section.locator('[data-action="cleaning-issue-save"]').isEnabled());
+    assert.equal(await section.locator('[role="alert"]').count(),0);
+    console.log('[ok] one oversized issue photo replaced at capacity without duplicate uploads or partial submission');
+  }
   assert.deepEqual(unexpected,[]);assert.deepEqual(errors,[]);
   console.log('[ok] 360/390/768/1440px, nonblank maid screen, no console/page errors; synthetic writes only');
 }catch(e){console.error({unexpected,errors});throw e;}finally{releaseUpload?.();releaseRead?.();await browser.close();}

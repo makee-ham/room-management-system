@@ -12675,10 +12675,20 @@
         livePhotoRenderFrame=requestAnimationFrame(()=>{
           livePhotoRenderFrame=null;if(!cleaningActor())return;
           const active=document.activeElement,focus=historyFocusDescriptor(active),detail=cleaningState().inspectionDetail;
+          const photos=new Map();
+          if(!detail)for(const payload of cleaningState().photoSlots.values()){
+            for(const slot of payload.slots||[]){
+              const scopedSlot={...slot,attemptId:payload.attemptId};
+              liveCleaningSlotPhotoItems(slot).forEach((item,index)=>photos.set(item.photoId,{item,index,slot:scopedSlot}));
+            }
+          }
           for(const element of document.querySelectorAll('[data-live-photo-id]')){
             let markup=null;
             if(element.classList.contains('inspection-photo')){const photo=detail?.photos.find(item=>item.photoId===element.dataset.livePhotoId);if(photo)markup=renderLiveInspectionPhoto(photo,Number(element.dataset.photoIndex));}
-            else for(const payload of cleaningState().photoSlots.values()){for(const slot of payload.slots||[]){const items=liveCleaningSlotPhotoItems(slot),index=items.findIndex(item=>item.photoId===element.dataset.livePhotoId);if(index>=0)markup=liveCleaningPhotoPreviewMarkup(items[index],index,{...slot,attemptId:payload.attemptId},element.querySelector('[data-action="cleaning-photo-delete"]')?.disabled===false);}}
+            else{
+              const photo=photos.get(element.dataset.livePhotoId);
+              if(photo)markup=liveCleaningPhotoPreviewMarkup(photo.item,photo.index,photo.slot,element.querySelector('[data-action="cleaning-photo-delete"]')?.disabled===false);
+            }
             if(markup){const template=document.createElement('template');template.innerHTML=markup;const next=template.content.firstElementChild;if(!element.isEqualNode(next))element.replaceWith(next);}
           }
           if(detail&&!detail.readOnly){const template=document.createElement('template');template.innerHTML=renderLiveInspectionDetailPage(detail);for(const selector of ['.inspection-decision','[data-inspection-photo-status]','[data-inspection-photo-warning]','[data-inspection-bomb-actions]']){const target=document.querySelector(selector),next=template.content.querySelector(selector);if(target&&next&&!target.isEqualNode(next))target.replaceWith(next);}}
@@ -12987,11 +12997,20 @@
         const url=LIVE_CLEANING_ACTIVE_PHOTO_URLS.get(item.photoId),error=LIVE_CLEANING_ACTIVE_PHOTO_ERRORS.get(item.photoId),loading=LIVE_CLEANING_ACTIVE_PHOTO_LOADING.has(item.photoId),collection=Number(slot.maxPhotos)>1&&!!item.photoItemId,label=`${index+1}번째 사진`,visual=url?`<img src="${esc(url)}" alt="${esc(label)}">`:`<span class="live-cleaning-photo-placeholder">${loading?'사진 불러오는 중':photoThumbnailUnavailable(error)?'원본 보기':error?'미리보기 조회 실패':'사진 불러오기 대기'}</span>`,remove=collection?`<button class="task-multi-photo-remove" type="button" data-action="cleaning-photo-delete" data-attempt="${esc(slot.attemptId||'')}" data-slot="${esc(slot.slotId)}" data-photo-item="${esc(item.photoItemId)}" data-item-revision="${Number(item.itemRevision)}" aria-label="${esc(label)} 삭제" ${canDelete?'':'disabled'}>${icon('x','icon-sm')}</button>`:`<button class="task-multi-photo-remove" type="button" aria-label="삭제할 수 없는 사진" title="새 사진으로 교체할 수 있습니다." disabled>${icon('x','icon-sm')}</button>`;
         return `<article class="task-multi-photo-item ${item.uploadStatus==='failed'?'failed':''}" data-live-photo-id="${esc(item.photoId)}" data-cleaning-photo-item="${esc(item.photoItemId||item.photoId)}"><button class="task-multi-photo-visual" type="button" data-action="${error&&!photoThumbnailUnavailable(error)?'cleaning-photo-preview-retry':'live-cleaning-photo'}" data-id="${esc(item.photoId)}" aria-label="${esc(label)} ${photoThumbnailUnavailable(error)?'원본 보기':error?'다시 불러오기':'크게 보기'}" ${url||error?'':'disabled'}>${visual}</button><span class="task-multi-photo-copy"><strong>${esc(label)}</strong>${item.uploadStatus==='verified'?'등록 완료':esc(CLEANING_PHOTO_STATUS_LABELS[item.uploadStatus]||item.uploadStatus)}</span>${remove}</article>`;
       }
+      function liveQueuedPhotoStatus(job){
+        return job.error?.code==='PHOTO_UPLOAD_IN_FLIGHT'?'서버 처리 중':job.error?(job.receipt?'저장 상태 확인 필요':'업로드 실패'):job.receipt?'저장 확인 중':job.phase==='uploading'?'업로드 중':'업로드 대기';
+      }
+      function liveQueuedPhotoUrl(job){
+        // 작은 첫 장은 바로 보여 주고, 나머지 사진은 전송 준비가 끝나는 순서로 표시한다.
+        const source=job.blob||(job===LIVE_PHOTO_QUEUE[0]&&job.file?.size<=512*1024?job.file:null);
+        if(!job.previewUrl&&source&&['image/jpeg','image/webp'].includes(source.type))job.previewUrl=URL.createObjectURL(source);
+        return job.previewUrl;
+      }
       function liveQueuedPhotoMarkup(slot,offset){
         const known=new Set(liveCleaningSlotPhotoItems(slot).map(item=>item.photoId));
         return LIVE_PHOTO_QUEUE.filter(job=>job.slotId===slot.slotId&&job.generation===LIVE_RUNTIME.authGeneration&&!known.has(job.receipt?.photoId)).map((job,index)=>{
-          const source=job.blob||job.file;if(!job.previewUrl&&source&&['image/jpeg','image/webp'].includes(source.type))job.previewUrl=URL.createObjectURL(source);
-          const label=`${offset+index+1}번째 사진`,processing=job.error?.code==='PHOTO_UPLOAD_IN_FLIGHT',status=processing?'서버 처리 중':job.error?(job.receipt?'저장 상태 확인 필요':'업로드 실패'):job.receipt?'저장 확인 중':job.phase==='uploading'?'업로드 중':'업로드 대기';
+          const label=`${offset+index+1}번째 사진`,processing=job.error?.code==='PHOTO_UPLOAD_IN_FLIGHT',status=liveQueuedPhotoStatus(job);
+          liveQueuedPhotoUrl(job);
           return `<article class="task-multi-photo-item ${job.error?'failed':''}" data-queued-photo="${esc(job.photoItemId)}"><div class="task-multi-photo-visual">${job.previewUrl?`<img src="${esc(job.previewUrl)}" loading="lazy" decoding="async" alt="${esc(label)} · ${status}">`:'<span class="live-cleaning-photo-placeholder">미리보기 준비 중</span>'}</div><span class="task-multi-photo-copy"><strong>${esc(label)}</strong>${status}</span>${job.error?button(processing||job.receipt?'상태 확인':'재시도','live-photo-retry','outline',`data-id="${esc(job.photoItemId)}" aria-label="${esc(label)} ${processing||job.receipt?'저장 상태 확인':'업로드 재시도'}" ${livePhotoRetryBlocked(job.error)?'disabled':''}`):''}</article>`;
         }).join('');
       }
@@ -13002,15 +13021,20 @@
         return `<section class="card cleaning-workflow-row" data-cleaning-photo-slots="${esc(attempt.attemptId)}"><div class="mobile-section-title"><div><h3>구역별 청소 사진</h3><p>구역별 최대 ${MAID_ZONE_PHOTO_LIMIT}장 · 필수 ${ready}/${required.length}</p></div>${statusBadge(ready===required.length&&required.length?'필수 충족':'필수 확인',ready===required.length&&required.length?'green':'amber')}</div><div class="task-zone-safety">${icon('shield','icon-sm')}<span><strong>촬영 전 확인</strong><br>얼굴, 연락처, 고객 물품, 거울에 비친 사람은 찍지 마세요.</span></div><div class="task-zone-grid live-cleaning-photo-sections">${sections||'<div class="inline-empty"><h3>등록할 사진 항목이 없습니다.</h3></div>'}</div><p class="audit-note">JPEG/WebP/HEIC/HEIF 원본은 파일당 최대 5MiB입니다.</p></section>`;
       }
       function renderFlatCleaningPhotos(assignment,attempt){
-        const slice=cleaningState(),slots=slice.photoSlots.get(attempt.attemptId)?.slots||[],canUpload=['in_progress','field_completed','upload_pending','rejected'].includes(attempt.status)&&!slice.busy;
-        return '<div class="view-stack" data-flat-cleaning-photos>'+slots.map(raw=>{
-          const slot={...raw,attemptId:attempt.attemptId},items=liveCleaningSlotPhotoItems(slot),general=slot.slotKey==='cleaning-proof',label=general?'청소 사진':slot.slotKey==='bomb-proof'?'폭탄방 증빙':'특이사항 증빙',limit=Number(slot.maxPhotos),locked=!canUpload||items.length+liveSlotPhotoPending(slot.slotId)>=limit,local=slice.uploadStates.get(slot.slotId);
-          const attrs=`data-cleaning-upload data-attempt="${esc(attempt.attemptId)}" data-assignment="${esc(assignment.assignmentId)}" data-assignment-revision="${Number(assignment.revision)}" data-slot="${esc(slot.slotId)}" data-photo-revision="${Number(slot.currentRevision)}" data-max-photos="${limit}" data-zone="${esc(label)}"`;
-          const queued=liveQueuedPhotoMarkup(slot,items.length),gallery=items.length||queued?'<div class="task-multi-photo-grid">'+items.map((item,index)=>liveCleaningPhotoPreviewMarkup(item,index,slot,canUpload&&!liveAttemptPhotoPending(attempt.attemptId))).join('')+queued+'</div>':'<p class="meta">'+(general?(attempt.status==='scheduled'?'청소를 시작하면 사진을 등록할 수 있습니다.':'청소 사진을 1장 이상 등록하세요.'):'등록된 사진 없음')+'</p>';
-          const controls='<div class="task-multi-photo-actions"><label class="btn btn-primary">'+icon('camera','icon-sm')+'촬영<input class="sr-only" type="file" accept="image/jpeg,image/webp,image/heic,image/heif" capture="environment" aria-label="'+label+' 촬영" data-upload-source="camera" '+attrs+' '+(locked?'disabled':'')+'></label><label class="btn btn-outline">'+icon('camera','icon-sm')+'사진 선택<input class="sr-only" type="file" accept="image/jpeg,image/webp,image/heic,image/heif" multiple aria-label="'+label+' 사진 선택" data-upload-source="gallery" '+attrs+' '+(locked?'disabled':'')+'></label></div>';
-          const report=slot.slotKey==='issue-proof'&&canUpload?'<div class="field"><label for="cleaning-issue-memo-'+esc(attempt.attemptId)+'">특이사항 메모</label><textarea class="input-control" id="cleaning-issue-memo-'+esc(attempt.attemptId)+'" maxlength="500" data-control="cleaning-issue-memo" data-attempt="'+esc(attempt.attemptId)+'">'+esc(slice.issueDrafts.get(attempt.attemptId)||'')+'</textarea></div>'+button('특이사항 등록','cleaning-issue-save','outline','data-id="'+esc(assignment.assignmentId)+'" '+(items.length?'':'disabled')):'';
-          return '<section class="cleaning-workflow-row flat-evidence-section" data-slot-kind="'+esc(slot.slotKey)+'" data-photo-slot="'+esc(slot.slotId)+'"><div class="section-head"><h3>'+label+'</h3>'+statusBadge(items.length+' / '+limit+'장',general&&!items.length?'amber':'neutral')+'</div>'+gallery+controls+report+(local?'<p role="status" data-upload-progress="'+esc(slot.slotId)+'">'+(local.status==='error'?'확인 필요':local.status==='complete'?'업로드 완료':'업로드 중')+' · '+Number(local.completed||0)+'/'+Number(local.total||0)+'장</p>':'')+(local?.error?'<p role="alert">'+esc(livePhotoErrorCopy(local.error))+'</p>'+button(local.error.code==='PHOTO_UPLOAD_IN_FLIGHT'?'저장 상태 확인':'업로드 재시도','live-photo-retry','outline','data-id="'+esc(slot.slotId)+'" '+(livePhotoRetryBlocked(local.error)?'disabled':''))+button('대기 사진 취소','live-photo-discard','outline','data-id="'+esc(slot.slotId)+'"'):'')+'</section>';
-        }).join('')+'</div>';
+        const slots=cleaningState().photoSlots.get(attempt.attemptId)?.slots||[];
+        return '<div class="view-stack" data-flat-cleaning-photos>'+slots.map(slot=>renderFlatCleaningPhotoSlot(assignment,attempt,slot)).join('')+'</div>';
+      }
+      function canUploadFlatCleaningPhotos(attempt){
+        return ['in_progress','field_completed','upload_pending','rejected'].includes(attempt.status)&&!cleaningState().busy;
+      }
+      function renderFlatCleaningPhotoSlot(assignment,attempt,raw){
+        const slice=cleaningState(),canUpload=canUploadFlatCleaningPhotos(attempt),canDelete=canUpload&&!liveAttemptPhotoPending(attempt.attemptId);
+        const slot={...raw,attemptId:attempt.attemptId},items=liveCleaningSlotPhotoItems(slot),general=slot.slotKey==='cleaning-proof',label=general?'청소 사진':slot.slotKey==='bomb-proof'?'폭탄방 증빙':'특이사항 증빙',limit=Number(slot.maxPhotos),pending=liveSlotPhotoPending(slot.slotId),locked=!canUpload||items.length+pending-liveReplaceablePhotoJobs(slot.slotId).length>=limit,local=slice.uploadStates.get(slot.slotId);
+        const attrs=`data-cleaning-upload data-attempt="${esc(attempt.attemptId)}" data-assignment="${esc(assignment.assignmentId)}" data-assignment-revision="${Number(assignment.revision)}" data-slot="${esc(slot.slotId)}" data-photo-revision="${Number(slot.currentRevision)}" data-max-photos="${limit}" data-zone="${esc(label)}"`;
+        const queued=liveQueuedPhotoMarkup(slot,items.length),gallery=items.length||queued?'<div class="task-multi-photo-grid">'+items.map((item,index)=>liveCleaningPhotoPreviewMarkup(item,index,slot,canDelete)).join('')+queued+'</div>':'<p class="meta">'+(general?(attempt.status==='scheduled'?'청소를 시작하면 사진을 등록할 수 있습니다.':'청소 사진을 1장 이상 등록하세요.'):'등록된 사진 없음')+'</p>';
+        const controls='<div class="task-multi-photo-actions"><label class="btn btn-primary">'+icon('camera','icon-sm')+'촬영<input class="sr-only" type="file" accept="image/jpeg,image/webp,image/heic,image/heif" capture="environment" aria-label="'+label+' 촬영" data-upload-source="camera" '+attrs+' '+(locked?'disabled':'')+'></label><label class="btn btn-outline">'+icon('camera','icon-sm')+'사진 선택<input class="sr-only" type="file" accept="image/jpeg,image/webp,image/heic,image/heif" multiple aria-label="'+label+' 사진 선택" data-upload-source="gallery" '+attrs+' '+(locked?'disabled':'')+'></label></div>';
+        const report=slot.slotKey==='issue-proof'&&canUpload?'<div class="field"><label for="cleaning-issue-memo-'+esc(attempt.attemptId)+'">특이사항 메모</label><textarea class="input-control" id="cleaning-issue-memo-'+esc(attempt.attemptId)+'" maxlength="500" data-control="cleaning-issue-memo" data-attempt="'+esc(attempt.attemptId)+'">'+esc(slice.issueDrafts.get(attempt.attemptId)||'')+'</textarea></div>'+button('특이사항 등록','cleaning-issue-save','outline','data-id="'+esc(assignment.assignmentId)+'" '+(!pending&&items.some(item=>item.uploadStatus==='verified')?'':'disabled')):'';
+        return '<section class="cleaning-workflow-row flat-evidence-section" data-slot-kind="'+esc(slot.slotKey)+'" data-photo-slot="'+esc(slot.slotId)+'"><div class="section-head"><h3>'+label+'</h3>'+statusBadge(items.length+' / '+limit+'장',general&&!items.length?'amber':'neutral')+'</div>'+gallery+controls+report+(local?'<p role="status" data-upload-progress="'+esc(slot.slotId)+'">'+(local.status==='error'?'확인 필요':local.status==='complete'?'업로드 완료':'업로드 중')+' · '+Number(local.completed||0)+'/'+Number(local.total||0)+'장</p>':'')+(local?.error?'<p role="alert">'+esc(livePhotoErrorCopy(local.error))+'</p>'+button(local.error.code==='PHOTO_UPLOAD_IN_FLIGHT'?'저장 상태 확인':'업로드 재시도','live-photo-retry','outline','data-id="'+esc(slot.slotId)+'" '+(livePhotoRetryBlocked(local.error)?'disabled':''))+button('대기 사진 취소','live-photo-discard','outline','data-id="'+esc(slot.slotId)+'"'):'')+'</section>';
       }
       function renderCleaningRoomPicker(rooms,id){
         const ordered=[...rooms].sort((a,b)=>(LIVE_ROOM_TYPE_ORDER.indexOf(a.type)<0?99:LIVE_ROOM_TYPE_ORDER.indexOf(a.type))-(LIVE_ROOM_TYPE_ORDER.indexOf(b.type)<0?99:LIVE_ROOM_TYPE_ORDER.indexOf(b.type))||String(a.number).localeCompare(String(b.number),'ko',{numeric:true})),groups=new Map();
@@ -13036,7 +13060,7 @@
         const action=visible?button('숨기기','live-pin-hide','outline',`data-id="${esc(assignment.roomId)}"`):button(available?'비밀번호 보기':'조회 불가','live-pin-show','outline',`data-id="${esc(assignment.roomId||'')}" data-assignment="${esc(assignment.assignmentId)}" ${available&&!busy?'':'disabled'}`);
         return `<div class="room-list-pin-manager" data-cleaning-pin="${esc(assignment.assignmentId)}"><div class="room-list-pin-copy"><span>객실 비밀번호</span><strong class="${visible?'sensitive-value':''}">${visible?esc(livePinRevealSecret.credential):'••••'}</strong></div><div class="room-list-pin-actions">${action}</div></div>`;
       }
-      function renderMaidCleaningAssignment(assignment,group=maidRoomGroup(assignment)){
+      function renderMaidCleaningAssignment(assignment,group=maidRoomGroup(assignment),controlsOnly=false){
         const slice=cleaningState(),attempt=cleaningAttemptForAssignment(assignment),read=slice.maidReads?.get(assignment.assignmentId),statusLabel=read?.summaryStatus==='error'?(attempt?(CLEANING_STATUS_LABELS[attempt.status]||attempt.status)+' · 갱신 실패':'상태 확인 필요'):attempt?CLEANING_STATUS_LABELS[attempt.status]||attempt.status:read?.summaryStatus==='ready'?(liveAssignmentCleaningDate(assignment)>liveKstIsoDate()?'청소 예정':'미착수'):'상태 조회 중';
         if(!slice.expandedMaidAssignments.has(assignment.assignmentId))return renderLiveMaidTaskShell(assignment,group,statusLabel,'');
         if(read?.summaryStatus==='error'||read?.detailStatus==='error')return renderLiveMaidTaskShell(assignment,group,statusLabel,cleaningErrorMarkup(read.summaryError||read.detailError)+button('다시 불러오기','cleaning-maid-detail-retry','outline','data-id="'+esc(assignment.assignmentId)+'"'));
@@ -13052,16 +13076,18 @@
         }
         if(!attempt||read&&read.detailStatus!=='ready')return renderLiveMaidTaskShell(assignment,group,statusLabel,'<p role="status">'+(read?.summaryStatus==='ready'&&!attempt?(liveAssignmentCleaningDate(assignment)>liveKstIsoDate()?'청소일이 되면 시작할 수 있습니다.':'이 객실에서 시작할 수 있는 청소가 없습니다.'):'업무 상세 불러오는 중')+'</p>');
         const submission=cleaningCurrentSubmission(attempt.attemptId),slotsReady=cleaningRequiredSlotsReady(attempt.attemptId),disabled=slice.busy||slice.status!=='ready'||liveAttemptPhotoPending(attempt.attemptId)||LIVE_OFFLINE_COMPLETIONS.has(attempt.attemptId),actual=attempt.startedAt&&attempt.fieldCompletedAt?Math.max(0,Math.round((Date.parse(attempt.fieldCompletedAt)-Date.parse(attempt.startedAt))/60000)):null;
-        const details=`<article class="card cleaning-workflow-row maid-work-overview" data-cleaning-assignment="${esc(assignment.assignmentId)}">
-          <div class="mobile-section-title"><div><h3>업무 정보</h3><p>${esc(assignment.maidDisplayName)}</p></div></div>
-          <div class="info-grid"><div class="info-item"><span>시작 가능</span><strong>${esc(liveAssignmentStartLabel(assignment))}</strong></div><div class="info-item"><span>업무 마감</span><strong>${esc(assignment.dueAt?liveKstDateTimeLabel(assignment.dueAt):assignment.dueAt===null?'없음':'미확인')}</strong></div><div class="info-item"><span>청소 소요 시간</span><strong>${actual===null?'완료 후 표시':`${actual}분`}</strong></div></div>
-          ${liveAssignmentScheduleMarkup(assignment,{showSummary:false})}${renderLiveMaidPinManager(assignment)}${renderMaidCleaningActions(assignment,attempt,disabled)}
-        </article>${renderCleaningPhotoSlots(assignment,attempt)}
-        <section class="card cleaning-workflow-row" data-cleaning-submission="${esc(attempt.attemptId)}">
+        const actions=renderMaidCleaningActions(assignment,attempt,disabled),submissionControls=`<section class="card cleaning-workflow-row" data-cleaning-submission="${esc(attempt.attemptId)}">
           <div class="mobile-section-title"><div><h3>검수 요청</h3></div>${submission?statusBadge(`${CLEANING_SUBMISSION_STATUS_LABELS[submission.status]||submission.status}`,submission.status==='approved'?'green':submission.status==='rejected'?'red':'blue'):statusBadge('미제출','amber')}</div>
           <div class="field"><label for="cleaning-candles-${esc(attempt.attemptId)}">${submission?'제출 당시 촛불 수량':'확인한 촛불 수량'}</label><input id="cleaning-candles-${esc(attempt.attemptId)}" class="input-control" type="number" min="0" step="1" value="${esc(submission?submission.candleCount:cleaningState().candleDrafts?.get(attempt.attemptId)??0)}" ${disabled||!['in_progress','field_completed','upload_pending','rejected'].includes(attempt.status)?'disabled':''}></div>
           ${!slotsReady&&['in_progress','field_completed','upload_pending','rejected'].includes(attempt.status)?'<p class="room-action-reason">필수 사진을 등록하면 검수를 요청할 수 있습니다.</p>':''}<div class="job-actions">${button('검수 요청 제출','cleaning-submit','primary',`data-id="${esc(assignment.assignmentId)}" ${disabled||!slotsReady||!['in_progress','field_completed','upload_pending','rejected'].includes(attempt.status)?'disabled':''}`)}</div>
-        </section><div data-maid-post-operations="${esc(assignment.assignmentId)}">${submission?renderLiveHistoryOperations(submission):''}</div>`;
+        </section>`;
+        if(controlsOnly)return '<div data-cleaning-assignment>'+actions+'</div>'+submissionControls;
+        const details=`<article class="card cleaning-workflow-row maid-work-overview" data-cleaning-assignment="${esc(assignment.assignmentId)}">
+          <div class="mobile-section-title"><div><h3>업무 정보</h3><p>${esc(assignment.maidDisplayName)}</p></div></div>
+          <div class="info-grid"><div class="info-item"><span>시작 가능</span><strong>${esc(liveAssignmentStartLabel(assignment))}</strong></div><div class="info-item"><span>업무 마감</span><strong>${esc(assignment.dueAt?liveKstDateTimeLabel(assignment.dueAt):assignment.dueAt===null?'없음':'미확인')}</strong></div><div class="info-item"><span>청소 소요 시간</span><strong>${actual===null?'완료 후 표시':`${actual}분`}</strong></div></div>
+          ${liveAssignmentScheduleMarkup(assignment,{showSummary:false})}${renderLiveMaidPinManager(assignment)}${actions}
+        </article>${renderCleaningPhotoSlots(assignment,attempt)}
+        ${submissionControls}<div data-maid-post-operations="${esc(assignment.assignmentId)}">${submission?renderLiveHistoryOperations(submission):''}</div>`;
         return renderLiveMaidTaskShell(assignment,group,CLEANING_STATUS_LABELS[attempt.status]||attempt.status,details);
       }
       function renderMaidCleaningActions(assignment,attempt,disabled){
@@ -14005,45 +14031,61 @@
       async function saveLiveRoomIssue(assignmentId){
         let context;try{context=liveExecutionContext(assignmentId);}catch(error){cleaningState().error=error;render();return;}
         const memo=document.getElementById('cleaning-issue-memo-'+context.attempt.attemptId)?.value.trim()||'',slot=cleaningState().photoSlots.get(context.attempt.attemptId)?.slots.find(item=>item.slotKey==='issue-proof'),evidencePhotoIds=liveCleaningSlotPhotoItems(slot).filter(item=>item.uploadStatus==='verified').map(item=>item.photoId);
+        if(slot&&liveSlotPhotoPending(slot.slotId)){toast('특이사항 사진 전송 상태를 확인하세요.','error');return;}
         if(!memo||!evidencePhotoIds.length){toast('특이사항 메모와 사진을 등록하세요.','error');return;}
         const result=await runLiveCleaningMutation({path:`/v1/attempts/${encodeURIComponent(context.attempt.attemptId)}/room-issues`,body:{evidencePhotoIds,memo},label:'특이사항 등록'});if(result){cleaningState().issueDrafts.delete(context.attempt.attemptId);render();}
       }
       const LIVE_PHOTO_QUEUE=[];
       let livePhotoQueueRunning=false;
-      function livePhotoRetryBlocked(error){return ['PHOTO_STORAGE_QUOTA_EXCEEDED','PHOTO_UPLOAD_LEASE_LIMIT','PHOTO_OPERATION_TERMINAL'].includes(error?.code);}
-      function livePhotoErrorCopy(error){return (error?.localPhotoPreflight==='size'?'사진 용량이 5MiB를 초과합니다. 5MiB 이하 사진을 선택하세요.':error?.localPhotoPreflight==='type'?'지원하지 않는 사진 형식입니다. JPEG, WebP, HEIC 또는 HEIF를 선택하세요.':apiErrorCopy(error))+(error?.requestId?' · 문의 번호 '+error.requestId:'');}
+      function livePhotoRetryBlocked(error){return !!error?.localPhotoPreflight||['PHOTO_STORAGE_QUOTA_EXCEEDED','PHOTO_UPLOAD_LEASE_LIMIT','PHOTO_OPERATION_TERMINAL'].includes(error?.code);}
+      function livePhotoErrorCopy(error){return (error?.localPhotoPreflight==='size'?'사진이 5MiB보다 커서 서버에 전송하지 않았습니다. 더 작은 사진을 선택하세요.':error?.localPhotoPreflight==='type'?'지원하지 않는 사진 형식이라 서버에 전송하지 않았습니다. JPEG, WebP, HEIC 또는 HEIF를 선택하세요.':apiErrorCopy(error))+(error?.requestId?' · 문의 번호 '+error.requestId:'');}
       function livePhotoQueueStatusCopy(){
         const jobs=LIVE_PHOTO_QUEUE.filter(job=>job.generation===LIVE_RUNTIME.authGeneration);
         if(!jobs.length)return '';
-        const waiting=jobs.filter(job=>jobs.some(other=>other.slotId===job.slotId&&other.error)).length,active=jobs.length-waiting;
+        const blocked=new Set(jobs.filter(job=>job.error).map(job=>job.slotId));
+        const waiting=jobs.filter(job=>blocked.has(job.slotId)).length,active=jobs.length-waiting;
         return waiting?active?`사진 전송 ${active}장 · 확인 ${waiting}장`:`사진 확인 필요 ${waiting}장`:`사진 전송 중 ${active}장`;
       }
       function refreshLivePhotoQueueStatus(){
         const element=document.querySelector('[data-live-photo-queue-status]');if(!element)return;
-        const copy=cleaningActor('maid')?livePhotoQueueStatusCopy():'';element.textContent=copy;element.hidden=!copy;
+        const copy=cleaningActor('maid')?livePhotoQueueStatusCopy():'';if(element.textContent!==copy)element.textContent=copy;element.hidden=!copy;
         const strip=element.closest('.live-strip');if(strip&&!strip.classList.contains('preview'))strip.hidden=!copy;
       }
       function refreshLivePhotoTaskActions(assignmentId){
         const target=[...document.querySelectorAll('[data-maid-room-task]')].find(item=>item.dataset.maidRoomTask===assignmentId),assignment=cleaningState().assignments.find(item=>item.assignmentId===assignmentId);
         if(!target||!assignment)return;
-        const template=document.createElement('template');template.innerHTML=renderMaidCleaningAssignment(assignment);
+        const attempt=cleaningAttemptForAssignment(assignment),flat=target.querySelector('[data-flat-cleaning-photos]');
+        if(!attempt||!target.querySelector('[data-cleaning-submission]'))return;
+        const template=document.createElement('template');template.innerHTML=renderMaidCleaningAssignment(assignment,undefined,!!flat);
+        if(flat){
+          const locked=!canUploadFlatCleaningPhotos(attempt)||liveAttemptPhotoPending(attempt.attemptId);
+          for(const button of flat.querySelectorAll('[data-action="cleaning-photo-delete"]'))if(button.disabled!==locked)button.disabled=locked;
+        }
         for(const next of template.content.querySelectorAll('[data-cleaning-assignment] button,[data-cleaning-submission] button,[data-cleaning-submission] input,[data-action="cleaning-photo-delete"],[data-cleaning-upload]')){
           const selector=next.id?`#${CSS.escape(next.id)}`:next.dataset.cleaningUpload!==undefined?`[data-cleaning-upload][data-slot="${CSS.escape(next.dataset.slot)}"][data-upload-source="${CSS.escape(next.dataset.uploadSource)}"]`:`[data-action="${CSS.escape(next.dataset.action)}"]${next.dataset.photoItem?`[data-photo-item="${CSS.escape(next.dataset.photoItem)}"]`:''}`;
-          const current=target.querySelector(selector);if(current)current.disabled=next.disabled;
+          const current=target.querySelector(selector);if(!current)continue;
+          if(current.disabled!==next.disabled)current.disabled=next.disabled;
+          if(next.dataset.action==='cleaning-bomb-review'&&!next.hasAttribute('aria-describedby'))current.removeAttribute('aria-describedby');
         }
-        const reportHelp=target.querySelector('[data-maid-report-help]'),nextReportHelp=template.content.querySelector('[data-maid-report-help]');if(reportHelp&&nextReportHelp)reportHelp.textContent=nextReportHelp.textContent;
+        const reportHelp=target.querySelector('[data-maid-report-help]'),nextReportHelp=template.content.querySelector('[data-maid-report-help]');
+        if(reportHelp&&nextReportHelp&&!reportHelp.isEqualNode(nextReportHelp))reportHelp.replaceWith(nextReportHelp);
         const selector='[data-cleaning-submission] .room-action-reason',current=target.querySelector(selector),next=template.content.querySelector(selector);
         if(current&&!next)current.remove();else if(!current&&next)target.querySelector('[data-cleaning-submission] .job-actions')?.before(next.cloneNode(true));
       }
       function liveAttemptPhotoPending(attemptId){return LIVE_PHOTO_QUEUE.some(job=>job.attemptId===attemptId&&job.generation===LIVE_RUNTIME.authGeneration);}
+      function liveReplaceablePhotoJobs(slotId){
+        return LIVE_PHOTO_QUEUE.filter(job=>job.slotId===slotId&&job.generation===LIVE_RUNTIME.authGeneration&&!job.receipt&&[400,413,415,422].includes(job.error?.status));
+      }
       function liveSlotPhotoPending(slotId){return LIVE_PHOTO_QUEUE.filter(job=>job.slotId===slotId&&job.generation===LIVE_RUNTIME.authGeneration).length;}
       async function optimizeLivePhoto(file){
         if(!CLEANING_PHOTO_INPUT_MIMES.includes(file.type))throw Object.assign(new ApiRequestError('unsupported photo',{status:415,code:'VALIDATION_ERROR'}),{localPhotoPreflight:'type'});
-        let bitmap;
+        let bitmap,canvas;
         try{
-          bitmap=await createImageBitmap(file);const scale=Math.min(1,1920/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+          bitmap=await createImageBitmap(file);const scale=Math.min(1,1920/Math.max(bitmap.width,bitmap.height));
+          canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+          bitmap.close();bitmap=null;
           const optimized=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.82));if(optimized?.size&&optimized.size<file.size&&optimized.size<=CLEANING_PHOTO_INPUT_MAX_BYTES)return optimized;
-        }catch{}finally{bitmap?.close();}
+        }catch{}finally{bitmap?.close();if(canvas)canvas.width=0;}
         if(file.size>CLEANING_PHOTO_INPUT_MAX_BYTES)throw Object.assign(new ApiRequestError('photo too large',{status:413,code:'PHOTO_TOO_LARGE'}),{localPhotoPreflight:'size'});return file;
       }
       function updateLivePhotoQueueState(slotId){
@@ -14055,18 +14097,88 @@
       function releaseLivePhotoJob(job){clearLivePhotoJobPreview(job);job.file=null;job.blob=null;job.disposed=true;}
       function livePhotoJobCurrent(job){return !job.disposed&&job.generation===LIVE_RUNTIME.authGeneration&&LIVE_PHOTO_QUEUE.includes(job);}
       function prepareLivePhotoJob(job){
-        if(!job.preparation)job.preparation=(async()=>{try{const blob=await optimizeLivePhoto(job.file);if(livePhotoJobCurrent(job)){job.blob=blob;clearLivePhotoJobPreview(job);refreshLivePhotoUploadView(job);}}catch(error){if(livePhotoJobCurrent(job))job.preparationError=error;}})();
+        if(!job.preparation)job.preparation=(async()=>{try{const blob=await optimizeLivePhoto(job.file);if(livePhotoJobCurrent(job)){job.blob=blob;if(blob!==job.file)job.file=null;refreshLiveQueuedPhoto(job);}}catch(error){if(livePhotoJobCurrent(job))job.preparationError=error;}})();
         return job.preparation;
       }
       function nextLivePhotoJob(exclude=null){return LIVE_PHOTO_QUEUE.find(job=>job!==exclude&&job.generation===LIVE_RUNTIME.authGeneration&&!job.error&&!LIVE_PHOTO_QUEUE.some(other=>other.slotId===job.slotId&&other.error));}
+      function refreshLiveQueuedPhoto(job){
+        if(!livePhotoJobCurrent(job))return;
+        const tile=document.querySelector(`[data-queued-photo="${CSS.escape(job.photoItemId)}"]`);
+        if(!tile)return;
+        const copy=tile.querySelector('.task-multi-photo-copy'),status=liveQueuedPhotoStatus(job),url=liveQueuedPhotoUrl(job);
+        if(copy.lastChild.nodeValue!==status)copy.lastChild.nodeValue=status;
+        if(!url)return;
+        const visual=tile.querySelector('.task-multi-photo-visual');
+        let image=visual.querySelector('img');
+        if(!image){
+          image=document.createElement('img');image.loading='lazy';image.decoding='async';image.src=url;
+          visual.replaceChildren(image);
+        }
+        image.alt=copy.querySelector('strong').textContent+' · '+status;
+      }
+      function syncFlatPhotoGrid(grid,nextGrid){
+        // 이미 표시한 사진은 그대로 두고, 순서나 상태가 바뀐 항목만 교체한다.
+        const key=tile=>tile.dataset.cleaningPhotoItem||tile.dataset.queuedPhoto||tile.dataset.livePhotoId;
+        const previous=new Map([...grid.children].map(tile=>[key(tile),tile]));
+        let cursor=grid.firstElementChild;
+        for(const next of [...nextGrid.children]){
+          const current=previous.get(key(next));
+          previous.delete(key(next));
+          if(current){
+            const remove=current.querySelector('[data-action="cleaning-photo-delete"]'),updated=next.querySelector('[data-action="cleaning-photo-delete"]');
+            if(remove&&updated&&remove.disabled!==updated.disabled)remove.disabled=updated.disabled;
+          }
+          const tile=current?.isEqualNode(next)?current:next;
+          if(tile!==cursor)grid.insertBefore(tile,cursor);
+          if(current&&tile!==current)current.remove();
+          if(tile!==current&&tile.dataset.livePhotoId)livePhotoVisibilityObserver?.observe(tile);
+          cursor=tile.nextElementSibling;
+        }
+        for(const old of previous.values())old.remove();
+      }
+      function syncFlatPhotoSlot(target,next){
+        const header=target.querySelector('.section-head'),updated=next.querySelector('.section-head');
+        const grid=header.nextElementSibling,nextGrid=updated.nextElementSibling;
+        if(!header.isEqualNode(updated))header.replaceWith(updated);
+        if(grid.matches('.task-multi-photo-grid')&&nextGrid.matches('.task-multi-photo-grid'))syncFlatPhotoGrid(grid,nextGrid);
+        else if(!grid.isEqualNode(nextGrid))grid.replaceWith(nextGrid);
+        // 파일 선택창과 입력 중인 메모는 DOM에서 떼지 않는다. 한글 조합과 선택 범위가 유지된다.
+        for(const input of target.querySelectorAll('[data-cleaning-upload]')){
+          const fresh=next.querySelector(`[data-upload-source="${input.dataset.uploadSource}"]`);
+          for(const attr of fresh.attributes)if(input.getAttribute(attr.name)!==attr.value)input.setAttribute(attr.name,attr.value);
+          if(input.disabled!==fresh.disabled)input.disabled=fresh.disabled;
+        }
+        const save=target.querySelector('[data-action="cleaning-issue-save"]'),freshSave=next.querySelector('[data-action="cleaning-issue-save"]');
+        if(save&&freshSave)save.disabled=freshSave.disabled;
+        const tail=':scope > [data-upload-progress],:scope > [role="alert"],:scope > [data-action="live-photo-retry"],:scope > [data-action="live-photo-discard"]';
+        const before=target.querySelectorAll(tail),after=next.querySelectorAll(tail);
+        for(let i=0;i<Math.max(before.length,after.length);i++){
+          if(!after[i])before[i].remove();
+          else if(!before[i])target.append(after[i]);
+          else if(!before[i].isEqualNode(after[i]))before[i].replaceWith(after[i]);
+        }
+      }
       function refreshLivePhotoUploadView(job){
-        if(!livePhotoJobCurrent(job)&&job.generation!==LIVE_RUNTIME.authGeneration)return;
-        const slotTarget=[...document.querySelectorAll('[data-photo-slot]')].find(element=>element.dataset.photoSlot===job.slotId),target=slotTarget?.closest('[data-cleaning-zone]')||slotTarget,assignment=cleaningState().assignments.find(item=>item.assignmentId===job.assignmentId),attempt=assignment&&cleaningAttemptForAssignment(assignment);
-        if(!target||!attempt)return;
-        const active=document.activeElement,focus=historyFocusDescriptor(active),template=document.createElement('template');template.innerHTML=renderCleaningPhotoSlots(assignment,attempt);
-        const nextSlot=[...template.content.querySelectorAll('[data-photo-slot]')].find(element=>element.dataset.photoSlot===job.slotId),next=nextSlot?.closest('[data-cleaning-zone]')||nextSlot;if(next)target.replaceWith(next);
-        if(target.dataset.cleaningZone!==undefined){const selector=`[data-cleaning-photo-slots="${CSS.escape(job.attemptId)}"] .mobile-section-title`,current=document.querySelector(selector),updated=template.content.querySelector(selector);if(current&&updated)current.replaceWith(updated);}
+        if(job.generation!==LIVE_RUNTIME.authGeneration)return;
+        const selector=`[data-photo-slot="${CSS.escape(job.slotId)}"]`,slotTarget=document.querySelector(selector);
+        if(!slotTarget)return;
+        const slice=cleaningState(),assignment=slice.assignments.find(item=>item.assignmentId===job.assignmentId),attempt=assignment&&cleaningAttemptForAssignment(assignment);
+        if(attempt?.attemptId!==job.attemptId)return;
+        const active=document.activeElement,focus=historyFocusDescriptor(active),template=document.createElement('template');
+        if(slotTarget.matches('[data-slot-kind]')){
+          const slot=slice.photoSlots.get(job.attemptId)?.slots.find(item=>item.slotId===job.slotId);
+          if(!slot)return;
+          template.innerHTML=renderFlatCleaningPhotoSlot(assignment,attempt,slot);
+          syncFlatPhotoSlot(slotTarget,template.content.firstElementChild);
+        }else{
+          template.innerHTML=renderCleaningPhotoSlots(assignment,attempt);
+          const target=slotTarget.closest('[data-cleaning-zone]'),next=template.content.querySelector(selector)?.closest('[data-cleaning-zone]');
+          if(target&&next)target.replaceWith(next);
+          const title=`[data-cleaning-photo-slots="${CSS.escape(job.attemptId)}"] .mobile-section-title`,current=document.querySelector(title),updated=template.content.querySelector(title);
+          if(current&&updated)current.replaceWith(updated);
+        }
         if(active&&!active.isConnected)findHistoryFocusTarget(focus)?.focus({preventScroll:true});
+        if(job.receipt&&!job.error)void ensureLiveCleaningPhotoPreviews(job.attemptId);
       }
       function validLivePhotoSnapshot(data,job){
         if(!data||data.attemptId!==job.attemptId||data.assignmentId!==job.assignmentId||Number(data.assignmentRevision)!==Number(job.assignmentRevision)||!Array.isArray(data.slots))return false;
@@ -14081,10 +14193,10 @@
       async function uploadLiveCleaningPhoto(input){
         if(!cleaningActor('maid'))return;const files=[...(input.files||[])];input.value='';if(!files.length)return;
         const attemptId=input.dataset.attempt,slotId=input.dataset.slot,payload=cleaningState().photoSlots.get(attemptId),slot=payload?.slots?.find(item=>item.slotId===slotId);if(!slot){toast('사진 상태를 새로고침하세요.','error');return;}
-        const replaceable=LIVE_PHOTO_QUEUE.filter(job=>job.slotId===slotId&&!job.receipt&&[400,413,415,422].includes(job.error?.status));
+        const replaceable=liveReplaceablePhotoJobs(slotId);
         const collection=Number(slot.maxPhotos)>1,flat=['cleaning-proof','bomb-proof','issue-proof'].includes(slot.slotKey),limit=slot.slotKey==='cleaning-proof'?Math.min(20,Number(slot.maxPhotos)||1):flat?Number(slot.maxPhotos)||1:collection?Math.min(MAID_ZONE_PHOTO_LIMIT,Number(slot.maxPhotos)):1,capacity=limit-(collection?liveCleaningSlotPhotoItems(slot).length:0)-liveSlotPhotoPending(slotId)+replaceable.length;
         if(flat&&files.length>capacity||capacity<1){toast(`최대 ${limit}장입니다. ${Math.max(0,capacity)}장 이하로 선택하세요.`,'error');return;}
-        if(files.some(file=>!CLEANING_PHOTO_INPUT_MIMES.includes(file.type))){toast('지원하지 않는 사진 형식입니다. JPEG, WebP, HEIC 또는 HEIF를 선택하세요.','error');return;}
+        if(files.some(file=>!CLEANING_PHOTO_INPUT_MIMES.includes(file.type))){toast(livePhotoErrorCopy({localPhotoPreflight:'type'}),'error');return;}
         for(const job of replaceable){
           if(job.batch&&!job.batch.reserved){
             for(const member of job.batch.members){member.path=null;member.batch=null;}
@@ -14144,7 +14256,7 @@
         const current=()=>livePhotoJobCurrent(job);
         if(!current())return;
         if(!job.receipt){
-          job.phase='uploading';refreshLivePhotoUploadView(job);
+          job.phase='uploading';refreshLiveQueuedPhoto(job);
           const {data}=await apiRequest(job.path,{method:'POST',rawBody:job.blob,contentType:job.blob.type,idempotencyKey:job.key,timeoutMs:30000,canSend:current});
           if(!current())return;job.receipt=data||{};
         }
@@ -14159,7 +14271,6 @@
         const visible=state.liveView==='my'&&cleaningState().expandedMaidAssignments.has(job.assignmentId);
         if(visible&&job.blob!==job.file&&!LIVE_CLEANING_ACTIVE_PHOTO_URLS.has(job.receipt.photoId))LIVE_CLEANING_ACTIVE_PHOTO_URLS.set(job.receipt.photoId,URL.createObjectURL(job.blob));
         LIVE_PHOTO_QUEUE.splice(LIVE_PHOTO_QUEUE.indexOf(job),1);const progress=sliceUploadProgress(job.slotId);cleaningState().uploadStates.set(job.slotId,{...progress,completed:progress.completed+1});releaseLivePhotoJob(job);updateLivePhotoQueueState(job.slotId);
-        if(visible)void ensureLiveCleaningPhotoPreviews(job.attemptId);
       }
       function failLivePhotoJob(job,error){
         if(!livePhotoJobCurrent(job))return;
@@ -14180,7 +14291,14 @@
         }}finally{livePhotoQueueRunning=false;if(generation===LIVE_RUNTIME.authGeneration)refreshLivePhotoQueueStatus();if(cleaningActor('maid')&&nextLivePhotoJob())queueMicrotask(()=>void drainLivePhotoQueue());}
       }
       function retryLivePhotoQueue(id){
-        if(!cleaningActor('maid'))return;const batch=LIVE_PHOTO_QUEUE.find(job=>job.photoItemId===id)?.batch;let retried=false;for(const job of LIVE_PHOTO_QUEUE)if((job.slotId===id||job.photoItemId===id||(batch&&job.batch===batch))&&job.error&&!livePhotoRetryBlocked(job.error)){job.error=null;retried=true;updateLivePhotoQueueState(job.slotId);}if(!retried)return;render();void drainLivePhotoQueue();
+        if(!cleaningActor('maid'))return;
+        const batch=LIVE_PHOTO_QUEUE.find(job=>job.photoItemId===id)?.batch;
+        let retried=null;
+        for(const job of LIVE_PHOTO_QUEUE)if((job.slotId===id||job.photoItemId===id||(batch&&job.batch===batch))&&job.error&&!livePhotoRetryBlocked(job.error)){
+          job.error=null;retried=job;
+        }
+        if(!retried)return;
+        updateLivePhotoQueueState(retried.slotId);refreshLivePhotoUploadView(retried);refreshLivePhotoQueueStatus();void drainLivePhotoQueue();
       }
       async function discardLivePhotoQueue(slotId){
         if(!cleaningActor('maid'))return;const job=LIVE_PHOTO_QUEUE.find(item=>item.slotId===slotId&&item.error);if(!job)return;
@@ -14694,7 +14812,7 @@
       document.addEventListener('change',event=>{const input=event.target.closest?.('[data-cleaning-upload]');if(input)void uploadLiveCleaningPhoto(input);});
       document.addEventListener('change',event=>{const input=event.target.closest?.('[data-limited-upload]');if(input&&state.remote.auth.status==='limited')void uploadLimitedPhoto(input);});
       document.addEventListener('input',event=>{if(event.target.id==='post-issue-memo'){const draft=livePostRecords().get(event.target.dataset.source)?.draft;if(draft&&!draft.busy&&!draft.revision)draft.memo=event.target.value;}});
-      document.addEventListener('change',event=>{const input=event.target.closest?.('[data-post-issue-files]');if(!input||!cleaningActor())return;const id=input.dataset.postIssueFiles,draft=livePostRecords().get(id)?.draft,files=[...(input.files||[])];input.value='';if(!draft||draft.busy)return;if(files.length+draft.files.length>10){toast('남은 '+(10-draft.files.length)+'장 이하로 선택하세요.','error');return;}if(files.some(file=>!CLEANING_PHOTO_INPUT_MIMES.includes(file.type))){toast('지원하지 않는 사진 형식입니다. JPEG, WebP, HEIC 또는 HEIF를 선택하세요.','error');return;}for(const file of files)draft.files.push({id:crypto.randomUUID(),key:crypto.randomUUID(),file,blob:null,headers:null,accepted:false});openLivePostDraft(id);});
+      document.addEventListener('change',event=>{const input=event.target.closest?.('[data-post-issue-files]');if(!input||!cleaningActor())return;const id=input.dataset.postIssueFiles,draft=livePostRecords().get(id)?.draft,files=[...(input.files||[])];input.value='';if(!draft||draft.busy)return;if(files.length+draft.files.length>10){toast('남은 '+(10-draft.files.length)+'장 이하로 선택하세요.','error');return;}if(files.some(file=>!CLEANING_PHOTO_INPUT_MIMES.includes(file.type))){toast(livePhotoErrorCopy({localPhotoPreflight:'type'}),'error');return;}for(const file of files)draft.files.push({id:crypto.randomUUID(),key:crypto.randomUUID(),file,blob:null,headers:null,accepted:false});openLivePostDraft(id);});
 
       const rebuiltActions=new Set(['demo-instruction-save','toggle-demo','reset','switch-role','nav','filter-rooms','filter-room-type','back','close-modal','backdrop-close','room-detail','cleaning-detail','maid-detail','complaint-detail','pay-detail','admin-pay-detail','template','template-detail','template-back-list','template-edit','template-cancel-edit','template-review','template-save','inspection-photo','open-room-export','export-rooms-csv','export-rooms-xls','open-calendar','open-pay-calendar','open-work-history-calendar','calendar-backdrop','calendar-close','calendar-month','calendar-select','calendar-today','date-shift','date-today','toggle-section','clear-room-filters','edit-room-info','save-room-info','pin-show','pin-hide','pin-edit','pin-clear','pin-random','pin-review','pin-back','pin-save','room-reservation-status','reservation-edit','new-reservation','save-reservation-v2','create-stayover','confirm-stayover','toggle-room-cleaning','confirm-room-cleaning-on','confirm-room-cleaning-off','complete-checkout-inspection','confirm-checkout-inspection','operation-status','confirm-operation-stop','resume-operation','candle-change','task-candle-change','direct-assign','confirm-direct-assign','cleaning-tab','assignment-type-filter','admin-maid-tab','go-today','go-workforce','go-work-history','go-payroll','go-complaints','go-cleaning-drafts','go-cleaning-assignment','go-inspection','go-open','go-schedule','go-my','go-maid-pay','toggle-maid-pay-week','clear-maid-pay-week','new-cleaning','confirm-new-cleaning','toggle-week-day','submit-week-availability','edit-week-availability','save-assignments','set-availability','change-availability','confirm-off-active','claim-job','confirm-claim','start-cleaning','confirm-start','capture-task-photo','choose-task-photo','remove-task-photo','remove-task-photo-item','retry-task-photo','retry-all-task-photos','field-complete-v2','submit-cleaning-v2','approve-inspection-v2','reject-inspection-v2','confirm-approve-v2','confirm-reject-v2','toggle-payment','confirm-toggle-payment','confirm-finish-payment','mark-payment-check','confirm-payment-open-v2','confirm-reverse-payment','delete-complaint','undo-complaint','publish-selected','confirm-publish','retry-network','alerts','audit-log','rates','logout','request-cancel','confirm-request-cancel','cancel-review','confirm-cancel','rule-complaint-v2','ack-complaint','object-complaint','confirm-objection','close-complaint-v2','correct-complaint-v2','confirm-correct-complaint-v2','reclean-existing','demo-info','notification-permission','confirm-notification-permission']);
       ['cleaning-history-detail','cleaning-history-photo','clear-cleaning-history-search','open-room-pin-sheet-sync','confirm-room-pin-sheet-sync'].forEach(action=>rebuiltActions.add(action));
