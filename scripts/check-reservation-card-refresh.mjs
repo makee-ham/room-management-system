@@ -64,6 +64,7 @@ async function fixture({width=390,failProjection=false,delayProjection=60,delayC
   if(path===`/v1/reservations/${reservationId}/cancel`&&method==='POST'){version++;reservation={...reservation,status:'cancelled',version,cancelledAt:now};return reply({reservation});}
   if(path==='/v1/assignments')return reply({assignments:[]});
   if(path==='/v1/assignments/commit-impact')return reply({impact:{serviceDate:q.get('serviceDate'),committableDrafts:[],blockedDrafts:[],remainingUnassignedTargets:[]}});
+  if(path==='/v1/notifications/unread-count')return reply({unreadCount:0});
   if(path==='/v1/notifications')return reply({notifications:[],nextCursor:null});
   if(path===`/v1/rooms/${roomId}/candle-events`)return reply({events:[]});
   if(['events','operation-blocks','issues','reports'].some(kind=>path===`/v1/rooms/${roomId}/${kind}`))return reply({roomId,roomStateVersion:version,items:[],nextCursor:null});

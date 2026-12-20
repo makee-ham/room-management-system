@@ -26,8 +26,8 @@ for (const [path, pathItem] of Object.entries(document.paths)) {
 
 assert(document.openapi === '3.1.1', `Unexpected OpenAPI version: ${document.openapi}`);
 assert(document.info.version === '0.6.0', `Unexpected API version: ${document.info.version}`);
-assert(Object.keys(document.paths).length === 180, 'Backend path inventory changed; refresh and review the snapshot.');
-assert(operations.length === 196, 'Backend operation inventory changed; refresh and review the snapshot.');
+assert(Object.keys(document.paths).length === 183, 'Backend path inventory changed; refresh and review the snapshot.');
+assert(operations.length === 199, 'Backend operation inventory changed; refresh and review the snapshot.');
 assert(document.servers?.length === 1 && document.servers[0].url === '.', 'Snapshot must contain only the non-secret example server.');
 assert(!snapshotBytes.toString('utf8').includes('aodikrxcczbogjpsjwjt'), 'Production project ref must not be committed in the generated contract snapshot.');
 
@@ -116,10 +116,24 @@ assert(schema.AssignmentForceRecallResult.required.includes('reassignTargetId'),
 const candidates = document.paths['/v1/rooms/recovery-candidates']?.get.responses['200'].content['application/json'].schema;
 assert(candidates?.required.includes('candidates') && candidates.required.includes('evaluatedAt'), 'Room recovery list must distinguish an evaluated empty result.');
 
+const memoBatch=document.paths['/v1/rooms/fixed-memos/batch']?.post;
+const memoIds=memoBatch?.requestBody.content['application/json'].schema.properties.roomIds;
+assert(memoBatch?.operationId==='getRoomFixedMemosBatch' && memoBatch['x-required-roles']?.join()==='admin' &&
+  memoIds.minItems===1 && memoIds.maxItems===50 && memoIds.uniqueItems && memoIds.items.format==='uuid','Administrator fixed memo batch contract changed.');
+for(const [key,method] of [['readiness-resolution','get'],['readiness/confirm','post']]){
+  assert(document.paths['/v1/rooms/{roomId}/'+key]?.[method]?.['x-required-roles']?.join()==='admin','Field readiness must be limited to admins.');
+}
+assert(schema.RoomFieldReadinessRequest.required.includes('expectedRoomVersion') &&
+  schema.RoomFieldReadinessRequest.properties.confirmed.const===true,'Field confirmation needs the current room version and explicit confirmation.');
+for(const action of ['Create','Change','BookabilityPreview']){
+  const variants=schema['Reservation'+action+'Request'].oneOf.map(resolve=>resolveRef(resolve));
+  assert(variants.some(v=>v.properties.reservationType?.const==='day_use'&&v.required.includes('checkOutAt')),'Missing day use dates for '+action);
+}
 const allowedWithoutIdempotency = new Set([
   "confirmAssignmentDurationPolicy",
   "login",
   "listCurrentAttemptSummaries",
+  "getRoomFixedMemosBatch",
   "markNotificationRead",
   "previewAssignments",
   "previewCleaningPerformerCorrection",
@@ -246,7 +260,7 @@ const visitProperties = (value, location = '#') => {
 };
 visitProperties(document.components?.schemas);
 
-assert(manifest.backendSourceCommit === '23f5d915b109bf2396b26d580d5b83f900bd9960', 'Backend source commit identity changed without regeneration review.');
+assert(manifest.backendSourceCommit === '374184ca27a18de17256ad0d13f822afade2f778', 'Backend source commit identity changed without regeneration review.');
 assert(manifest.snapshotSha256 === sha256(snapshotBytes), 'OpenAPI snapshot hash does not match the manifest.');
 assert(manifest.generatedSha256 === sha256(generated), 'Generated TypeScript hash does not match the manifest.');
 assert(manifest.pathCount === Object.keys(document.paths).length && manifest.operationCount === operations.length, 'Manifest inventory is stale.');

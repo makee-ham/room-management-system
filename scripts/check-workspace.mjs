@@ -779,7 +779,9 @@ for (const action of ['room-reservation-status','operation-status','room-detail'
 }
 for (const contract of [
   'data-action="open-live-room-reservation-status"',
-  'function liveRoomReservationStatusMarkup(room,reservations)',
+  'function liveRoomReservationStatusMarkup(room,reservations,{singleDate=false}={})',
+  'function liveQuickRoundIndex(items,dates)',
+  'roundsByRoom.get(room.id)?.get(iso)',
   'async function openLiveRoomReservationStatus(roomId',
   "new URLSearchParams({roomId})",
   "confirmLabel:'새 예약 등록'",
@@ -851,7 +853,8 @@ for (const contract of [
   '--quick-room-col:112px',
   'class="quick-room-link"',
   'tabindex="${rowIndex===0?',
-  '${esc(no)}호 객실 상세 열기 · 오늘 ${esc(status.label)}',
+  'const label=quickStatusLabel(status)',
+  '${esc(no)}호 객실 상세 열기 · 오늘 ${esc(label)}',
   "if(state.adminView==='quickReservation'&&!state.detail)rememberQuickGridViewport()",
   '검색어 또는 객실 유형 필터를 바꿔 주세요.',
   'rowIndex===0&&iso===focusDate',
@@ -2576,19 +2579,21 @@ for(const contract of [
 }
 if(liveRoomRowSource.includes('disabled aria-describedby='))throw new Error('Current readiness must not disable a future reservation button.');
 const livePrimarySource=html.slice(html.indexOf('function liveRoomAxes'),html.indexOf('function roomAxisSummary'));
-for(const contract of ['occupied','roomWorkflow','allocationBlocked','allocationReady','liveRoomArrival','liveRoomCheckoutDue',"label:'청소 미완료'","label:'운영 제한'","label:'입실 가능'"]){
+for(const contract of ['occupied','roomWorkflow','allocationBlocked','allocationReady','liveRoomArrival','liveRoomCheckoutDue',"label:'청소 미완료'","label:'청소 배정 확인'","'청소 확인 중'","'청소 확인 필요'","label:'운영 제한'","label:'입실 가능'"]){
   if(!livePrimarySource.includes(contract))throw new Error(`Independent room axes contract missing: ${contract}`);
 }
 for(const forbidden of ['primaryDisplayStatus','displayStatusOverride']){
   if(livePrimarySource.includes(forbidden))throw new Error(`Cosmetic display override must not classify operational axes: ${forbidden}`);
 }
-for(const token of ['correctedRoomCardLabel(room,primary)',"'display-status-overrides'","'occupancy-corrections'"]){
+for(const token of ['roomDisplayCorrectionLabel(room)',"'display-status-overrides'","'occupancy-corrections'"]){
   if(!html.includes(token))throw new Error('Room correction controls missing: '+token);
 }
 for(const contract of ['function roomWorkflowFromRecords','function fetchLiveRoomProjection',"plan.remainingUnassignedTargets","'검수 대기'","'업로드 대기'","'퇴실 대기'","'재청소'",'function refreshLiveRoomState']){
   if(!html.includes(contract))throw new Error(`Independent cleaning workflow contract missing: ${contract}`);
 }
 const liveCalendarSource=html.slice(html.indexOf('function liveQuickActiveReservations'),html.indexOf('function liveKstIsoDate'));
+const quickStatusSource=html.slice(html.indexOf('function liveQuickAllocationStatus'),html.indexOf('function quickRoomHeader'));
+if(!quickStatusSource.includes('liveRoomPrimary(room,axes)'))throw new Error('Room card and quick reservation must share the live status resolver.');
 for(const contract of ["calendarRangeKey===range.key", "apiRequest(`/v1/reservations?${query.toString()}`)", "예약 기간 선택", 'data-bookable="true"']){
   if(!html.includes(contract))throw new Error(`Reservation range/calendar contract missing: ${contract}`);
 }

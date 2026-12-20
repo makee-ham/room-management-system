@@ -37,6 +37,10 @@ const hook=`
       apiRequest=async(path,options={})=>{
         const {mode}=qa;
         const room=rooms.find(r=>path.split('/')[3]===r.id);
+        // Visible cards also request their memo. Keep that independent GET out of the correction command log.
+        if(room&&path.endsWith('/fixed-memo')&&(options.method||'GET')==='GET'){
+          return {data:{fixedMemo:{roomId:room.id,version:0,memo:null,updatedAt:null}}};
+        }
         const plan=scenario.plans?.[room?.id]||{};
         qa.calls.push({path,method:options.method||'GET',body:options.body,idempotencyKey:options.idempotencyKey});
         if(path.endsWith('/recovery-candidates')){
@@ -169,7 +173,8 @@ try{
   await page.goBack();await dialog.waitFor({state:'hidden'});await page.evaluate(()=>qa.resolve());assert.equal(await dialog.count(),0);
   for(const role of ['maid','developer']){
     await setup();await page.evaluate(role=>qa.role(role),role);
-    await page.evaluate(id=>{qa.open(id);qa.open(null);},room.id);assert.equal((await calls()).length,0);
+    await page.evaluate(id=>{qa.open(id);qa.open(null);},room.id);
+    assert.equal((await calls()).length,0);assert.equal(await dialog.count(),0);
   }
   await verifyMultiRoomRecovery({page,dialog,setup,action,close,calls,assets,networkCommands});
   }

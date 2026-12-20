@@ -38,6 +38,7 @@ await page.route('**/*',async route=>{
  const req=route.request(),url=new URL(req.url());if(url.origin===origin){if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:source.replace(boot,hook)});if(url.pathname==='/runtime-config.json')return route.fulfill({json:{mode:'demo'}});return route.continue();}
  const path=url.pathname.replace('/functions/v1/api','');requests.push(path);
  if(req.method()==='GET'&&req.url().startsWith(api)){
+  if(path==='/v1/notifications/unread-count')return route.fulfill({json:{unreadCount:0}});
   if(path==='/v1/rooms')return route.fulfill({json:{rooms}});
   if(path==='/v1/assignments')return route.fulfill({json:{assignments}});
   if(path==='/v1/assignments/commit-impact')return route.fulfill({json:{impact:{serviceDate:date,committableDrafts:[],blockedDrafts:[],remainingUnassignedTargets:[]}}});
@@ -73,7 +74,7 @@ try{
     await page.locator('[data-control="live-room-filter"]').selectOption('late');assert.deepEqual(await page.locator('[data-live-room]').evaluateAll(es=>es.map(e=>e.dataset.liveRoom)),['211']);
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));await action('live-room-export').focus();await page.keyboard.press('Enter');await page.getByRole('dialog').waitFor();await page.keyboard.press('Tab');assert(await page.getByRole('dialog').evaluate(e=>e.contains(document.activeElement)));await page.keyboard.press('Escape');await page.waitForFunction(()=>document.activeElement?.dataset.action==='live-room-export');
     await action('live-room-export').click();await page.getByRole('dialog').waitFor();await page.goBack();await page.getByRole('dialog').waitFor({state:'hidden'});
-    await card('211').locator('[data-action="open-live-room-reservation-status"]').click();await page.getByRole('dialog').waitFor();assert.match(await page.getByRole('dialog').innerText(),/211호/);await page.keyboard.press('Escape');
+    await card('211').locator('[data-action="open-live-room-reservation-status"]').click();await page.locator('[data-live-room-reservation-status="room-211"]').waitFor();assert.match(await page.getByRole('dialog').innerText(),/211호/);await page.keyboard.press('Escape');
     await card('211').locator('[data-action="open-live-room-detail"]').click();await page.getByRole('heading',{name:/211호/}).first().waitFor();await action('back').click();await card('211').waitFor();
    }else{
     assert.equal(await page.locator('[data-maid-room-task="assignment-350"] .schedule-priority-badge').count(),0);const toggle=container.locator('button').first();assert.equal(await toggle.getAttribute('aria-expanded'),'false');assert(await toggle.evaluate(e=>{const r=e.getBoundingClientRect();return r.width>=44&&r.height>=44&&!!e.textContent.trim();}));await toggle.focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>document.querySelector('[data-maid-room-task="assignment-211"] button').getAttribute('aria-expanded')==='true');assert(await container.locator('.maid-room-task-heading .early').isVisible());await toggle.click();assert.equal(await toggle.getAttribute('aria-expanded'),'false');
