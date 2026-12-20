@@ -30,8 +30,8 @@ try {
     __CASTLE_TEST__.setOperationalMoment('2026-08-15','10:00');const future=__CASTLE_TEST__.reservationLifecycle('516');
     return {dayBefore,arrival,occupied,future};
   });
-  assert.equal(lifecycle.dayBefore.key,'reserved');assert.equal(lifecycle.arrival.key,'arrival');assert.equal(lifecycle.occupied.key,'occupied');assert.equal(lifecycle.future.key,'future');
-  passed.push('D-1 예약 있음 → D-day 시각 전 입실 예정 → 시각 도달 투숙 중, D+2 미래 예약은 현재 상태 비점유');
+  assert.equal(lifecycle.dayBefore.key,'future');assert.equal(lifecycle.arrival.key,'arrival');assert.equal(lifecycle.occupied.key,'occupied');assert.equal(lifecycle.future.key,'future');
+  passed.push('D-1 미래 예약 → D-day 시각 전 입실 예정 → 시각 도달 투숙 중, D+2 미래 예약은 현재 상태 비점유');
 
   await page.evaluate(()=>{__CASTLE_TEST__.resetScenario(0);__CASTLE_TEST__.setOperationalMoment('2026-08-15','10:32');__CASTLE_TEST__.setRoomFilter('all');});
   for(const width of [360,390,768,1440]){
@@ -39,7 +39,7 @@ try {
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`room list horizontal overflow at ${width}`);
     assert(await page.locator('.room-list-actions .btn:visible').evaluateAll(buttons=>buttons.every(button=>button.getBoundingClientRect().width>=44&&button.getBoundingClientRect().height>=44)),`room controls smaller than 44px at ${width}`);
   }
-  assert(await page.getByText('입실 예정',{exact:true}).count()>0);assert(await page.getByText('예약 있음',{exact:true}).count()>0);
+  assert(await page.getByText('입실 예정',{exact:true}).count()>0);assert.equal(await page.getByText('예약 있음',{exact:true}).count(),0);
   await page.evaluate(()=>document.querySelector('#toast-region')?.replaceChildren());
   await page.setViewportSize({width:390,height:900});await page.locator('article[data-room="623"]').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(screenshotDir,'admin-room-arrival-status-390.png')});
   await page.setViewportSize({width:1440,height:1000});await page.locator('article[data-room="350"]').scrollIntoViewIfNeeded();await page.screenshot({path:resolve(screenshotDir,'admin-room-arrival-status-1440.png')});

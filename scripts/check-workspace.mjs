@@ -2546,7 +2546,7 @@ for(const contract of [
   "button('삭제 영향 확인','live-catalog-deactivate'",
   "view==='rooms'?renderLiveDeveloperRooms()",
   'function loadLiveReservations({quiet=false}={}){',
-  'function loadLiveAvailability({quiet=false}={}){',
+  'function loadLiveAvailability({quiet=false,roster=null}={}){',
   'function loadLiveDeveloperStatus({quiet=false}={}){',
   "mutationApiRequest('/v1/reservations/cleaning-requests'",
   'pin-sync-events`',
