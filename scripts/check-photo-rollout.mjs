@@ -59,6 +59,8 @@ try {
     assert.equal(config.featureFlags.roomPinExport, true);
     assert.equal(config.featureFlags.roomPinTransfer, false);
     assert.equal(config.featureFlags.supplementalMemoOnly, true);
+    assert.equal(config.featureFlags.roomFixedMemoBatch, true);
+    assert.equal((await build({ RMS_DEPLOYMENT_CHANNEL: channel, RMS_ROOM_FIXED_MEMO_BATCH: "false" })).featureFlags.roomFixedMemoBatch, false);
     assert.equal((await build({ RMS_DEPLOYMENT_CHANNEL: channel, RMS_SUPPLEMENTAL_MEMO_ONLY: "false" })).featureFlags.supplementalMemoOnly, false);
     assert.equal((await build({ RMS_SUPPLEMENTAL_MEMO_ONLY: "true" })).featureFlags.supplementalMemoOnly, true);
     const rollback = await build({ RMS_DEPLOYMENT_CHANNEL: channel, RMS_ASSIGNMENT_PLANNING_DATE: "false", RMS_ROOM_PIN_EXPORT: "false" });
@@ -72,7 +74,7 @@ try {
   assert.equal((await build({ RMS_PHOTO_UPLOAD_SNAPSHOT: "true" })).featureFlags.photoUploadSnapshot, true);
   const serveConfig = overrides => JSON.parse(execFileSync(process.env.RMS_QA_PYTHON || "python3", ["-c", "import json,runpy; print(json.dumps(runpy.run_path('scripts/serve.py')['load_runtime_config']()))"], { cwd: fixture, env: { ...env, ...overrides }, encoding: "utf8" }));
   assert.deepEqual(serveConfig({}).featureFlags, (await build()).featureFlags);
-  const rollbackFlags = { RMS_ASSIGNMENT_PLANNING_DATE: "false", RMS_ROOM_PIN_EXPORT: "false", RMS_ROOM_PIN_TRANSFER: "true" };
+  const rollbackFlags = { RMS_ROOM_FIXED_MEMO_BATCH: "false", RMS_ASSIGNMENT_PLANNING_DATE: "false", RMS_ROOM_PIN_EXPORT: "false", RMS_ROOM_PIN_TRANSFER: "true" };
   assert.deepEqual(serveConfig(rollbackFlags).featureFlags, (await build(rollbackFlags)).featureFlags);
   assert.deepEqual(await build({ RMS_RUNTIME_MODE: "demo" }), { mode: "demo" });
   console.log("Rollout: production/preview photo snapshot, planning dates and PIN export and memo-only reports on; Drive import off; rollback, precedence and demo isolation passed.");

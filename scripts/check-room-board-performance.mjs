@@ -1,0 +1,197 @@
+#!/usr/bin/env node
+// Only synthetic sessions and intercepted data. Optional before/after HTML paths are local.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+const {chromium}=createRequire(import.meta.url)('playwright');
+const source=await readFile('WIREFRAME/index.html','utf8');
+const after=process.env.RMS_TEST_HTML?await readFile(process.env.RMS_TEST_HTML,'utf8'):source;
+const before=process.env.RMS_BEFORE_HTML?await readFile(process.env.RMS_BEFORE_HTML,'utf8'):null;
+const day='2026-12-20',now=day+'T12:00:00+09:00',next='2026-12-21',past='2026-12-19';
+const origin='http://127.0.0.1:4189',ref='aodikrxcczbogjpsjwjt',project='https://'+ref+'.supabase.co';
+const user={role:'admin',displayName:'합성 관리자',profileId:'11000000-0000-4000-8000-000000000001',mustChangePassword:false};
+const session={user,accessToken:'fixture',refreshToken:'fixture',expiresAt:Date.parse(now)+48*3600000,remember:true};
+const config={mode:'live',apiBaseUrl:project+'/functions/v1/api',supabaseUrl:project,supabasePublishableKey:'sb_publishable_local_test_fixture_1234567890',sessionPersistence:'local',
+  featureFlags:{optionalCleaningWorkflow:true,assignmentPlanningDate:true}};
+const rooms=Array.from({length:121},(_,i)=>({
+  id:'13000000-0000-4000-8000-'+String(100+i).padStart(12,'0'),roomNumber:String(300+i),roomTypeCode:'standard',roomTypeName:'스탠다드',
+  primaryDisplayStatus:'READY',elevatorZone:'A',dataStatus:'verified',stateVersion:1,occupied:false,reservationPhase:'none',evaluatedAt:now,serverTime:now,
+  allocationBlocked:false,allocationReady:true,blockingReasonCodes:[],readinessReasonCodes:[],pinSyncStatus:'verified',cleaningRequired:false,candleCount:0,
+  detailConditionCodes:[],arrival:{status:'NONE',reasonCodes:null,checkInReady:null,actualCheckInAt:null}
+}));
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const boot='      void bootApplication();';
+assert(source.includes(boot));
+const hooked=source.replace(boot,`window.boardQA={
+  today:()=>loadLiveViewData('rooms',{force:true}),pair:()=>Promise.all([refreshLiveRoomState(),refreshLiveRoomState()]),
+  date:selectLiveOperationalDate,signal:queueLiveRoomChange,day:noticeLiveOperationalDay,
+  change:role=>{LIVE_RUNTIME.authGeneration++;state.remote.auth.user={...state.remote.auth.user,role,profileId:crypto.randomUUID()};},
+  write:()=>apiRequest('/v1/rooms/fixture/candles',{method:'POST',body:{count:1},idempotencyKey:crypto.randomUUID()}),
+  progress:()=>navigateLiveCleaning('progress'),
+  snapshot:()=>{const r=state.remote.rooms,p=state.remote.roomProjection;return [r.status,p.status,r.items.length,p.items.length,r.items[0]?.stateVersion,p.items[0]?.stateVersion,p.date,p.partial];}
+};`+boot);
+const browser=await chromium.launch({headless:true,executablePath:process.env.RMS_QA_BROWSER_EXECUTABLE});
+async function fixture(html,{timed=false}={}){
+  const ctx=await browser.newContext({serviceWorkers:'block',locale:'ko-KR',timezoneId:'America/New_York',viewport:{width:390,height:844}});
+  const page=await ctx.newPage(),errors=[],reads=[],control={version:1,mode:'ok',incidentError:false};
+  page.setDefaultTimeout(6500);
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{if(['error','warning'].includes(m.type())&&!/Service Worker registration blocked|Failed to load resource.*503/.test(m.text()))errors.push(m.text());});
+  await page.clock.setFixedTime(new Date(now));
+  await page.addInitScript(({ref,session})=>{
+    window.WebSocket=undefined;
+    localStorage.setItem('castleTheArtLiveSessionV1:'+ref,JSON.stringify(session));
+    // Never log request URLs, credentials or business data. Only an allowlist of numeric durations.
+    window.serverDurations={};
+    const raw=window.fetch;
+    window.fetch=async(...args)=>{
+      const r=await raw(...args),timing=r.headers.get('Server-Timing');
+      if(timing)for(const entry of timing.split(',')){
+        const m=/^\s*((?:rooms|assignment_impact)_(?:auth|rpc|convert)|api_total)\s*;\s*dur=([\d.]+)/.exec(entry);
+        if(m&&Number.isFinite(+m[2]))(window.serverDurations[m[1]]??=[]).push(+m[2]);
+      }
+      return r;
+    };
+    const times=window.boardTimes={},started=performance.now();
+    new MutationObserver(()=>{
+      const row=document.querySelector('[data-live-room="300"]');
+      if(!row)return;
+      times.first??=Math.round(performance.now()-started);
+      if(row.dataset.allocationReady==='true')times.ready??=Math.round(performance.now()-started);
+      if(times.ready&&row.textContent.includes('일정 없음'))times.complete??=Math.round(performance.now()-started);
+    }).observe(document,{childList:true,subtree:true});
+  },{ref,session});
+  await page.route('**/*',async route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(url.origin===origin){
+      if(url.pathname==='/index.html')return route.fulfill({contentType:'text/html',body:html});
+      if(url.pathname==='/runtime-config.json')return route.fulfill({json:config});
+      return route.fulfill({status:204});
+    }
+    assert.equal(url.origin,project);
+    const path=url.pathname.replace('/functions/v1/api/v1/',''),date=url.searchParams.get('serviceDate')||day;
+    const reply=json=>route.fulfill({json}),fail=()=>route.fulfill({status:503,json:{error:{code:'TEST_UNAVAILABLE'}}});
+    if(path==='rooms/fixture/candles'){assert.equal(req.method(),'POST');assert(req.headers()['idempotency-key']);return reply({});}
+    assert.equal(req.method(),'GET');
+    if(path==='rooms'){
+      const {mode,version,hold}=control;
+      reads.push(date);
+      if(hold)await hold;
+      if(timed)await wait(70);
+      if(mode==='error')return fail();
+      if(mode==='bad')return reply({});
+      return reply({rooms:mode==='empty'?[]:rooms.map(r=>({...r,stateVersion:version,serviceDate:date,projectionMode:date===control.today?'LIVE':date<control.today?'PAST':'FUTURE',detailConditionCodes:mode==='partial'?null:[]}))});
+    }
+    if(path==='assignments/commit-impact'){
+      if(control.impact)await control.impact;
+      if(timed)await wait(450);
+      return reply({impact:{serviceDate:date,committableDrafts:[],blockedDrafts:[],remainingUnassignedTargets:[]}});
+    }
+    if(path==='reservations'&&timed)await wait(800);
+    if(path==='inspections'){
+      control.inspected=Date.now();
+      await wait(1500);
+      control.inspectionsDone=true;
+    }
+    if(path==='checkout-incidents'){
+      control.incidentAt=Date.now();control.incidents=(control.incidents||0)+1;
+      return control.incidentError?fail():reply({items:[{incidentId:'fixture',roomNumber:'300',status:'open',reportedAt:now}],nextCursor:null});
+    }
+    if(path.endsWith('/fixed-memo'))return reply({fixedMemo:{roomId:path.split('/')[1],memo:null,version:0,updatedAt:null}});
+    const payload={'auth/me':{user},'room-types':{items:[]},'notifications/unread-count':{unreadCount:0},notifications:{notifications:[],nextCursor:null},
+      accounts:{accounts:[],nextCursor:null},reservations:{reservations:[],nextCursor:null,serverTime:now},assignments:{assignments:[]},inspections:{submissions:[],nextCursor:null},
+      payroll:{payroll:[],nextCursor:null},'assignment-change-requests':{requests:[],nextCursor:null}}[path];
+    if(!payload)errors.push('unexpected read');
+    return reply(payload||{});
+  });
+  control.today=day;
+  return {page,control,reads,start:()=>page.goto(origin+'/index.html?view=rooms'),close:async()=>{await ctx.close();assert.deepEqual(errors,[]);}};
+}
+async function measure(html,expected){
+  const rows=[];
+  for(let run=0;run<3;run++){
+    const f=await fixture(html,{timed:true});
+    for(const pass of ['cold','return']){
+      f.reads.length=0;
+      await f.start();
+      await f.page.waitForFunction(()=>!!window.boardTimes.complete);
+      await wait(150);
+      assert.equal(f.reads.length,expected);
+      assert.equal(await f.page.locator('[data-live-room]').count(),121);
+      rows.push({pass,requests:f.reads.length,...await f.page.evaluate(()=>({...window.boardTimes,server:window.serverDurations}))});
+    }
+    await f.close();
+  }
+  console.log('room board ms',JSON.stringify(rows));
+}
+try{
+  const f=await fixture(hooked),{page:p,control:c,reads}=f;
+  const snap=()=>p.evaluate(()=>boardQA.snapshot());
+  let release;
+  c.impact=new Promise(r=>release=r);
+  await f.start();
+  const first=p.locator('[data-live-room="300"]');
+  await first.waitFor();
+  assert.match(await first.innerText(),/청소 확인 중/);
+  assert.equal(await first.getAttribute('data-allocation-ready'),'false');
+  assert.deepEqual(reads,[day]);
+  const focus=()=>p.evaluate(()=>[document.activeElement.id,document.activeElement.value,document.activeElement.selectionStart,document.activeElement.selectionEnd,scrollY]);
+  await p.locator('#live-room-search').fill('스탠다드');
+  await p.evaluate(()=>{document.activeElement.setSelectionRange(1,3);scrollTo(0,280);});
+  await p.waitForFunction(()=>scrollY===280);
+  const selection=await focus();
+  release();c.impact=null;
+  await p.locator('[data-live-room="300"][data-allocation-ready="true"]').waitFor();
+  await wait(120);assert.deepEqual(await focus(),selection);
+  reads.length=0;
+  await p.evaluate(()=>boardQA.pair());assert.deepEqual(reads,[day]);
+  for(const mode of ['empty','error','bad','partial','ok']){
+    c.mode=mode;await p.evaluate(()=>boardQA.today());
+    assert.deepEqual((await snap()).slice(0,4),({empty:['ready','ready',0,0],error:['error','error',0,0],bad:['error','error',0,0],partial:['ready','error',121,0],ok:['ready','ready',121,121]})[mode]);
+  }
+  async function delayed(){
+    let unblock;
+    c.hold=new Promise(r=>unblock=r);reads.length=0;
+    await p.evaluate(()=>{window.deferredBoard=boardQA.today();});
+    for(let i=0;i<60&&!reads.length;i++)await wait(10);
+    assert.equal(reads.length,1);
+    c.hold=null;c.version++;
+    return async()=>{unblock();await p.evaluate(()=>window.deferredBoard);};
+  }
+  for(const action of ['date','account','write','push','midnight']){
+    const done=await delayed();
+    if(action==='date'){
+      for(const d of [past,next,day])await p.evaluate(d=>boardQA.date(d),d);
+      assert.deepEqual([...reads].sort(),[past,day,day,day,day,next]);
+    }else if(action==='push'){
+      await p.evaluate(()=>{boardQA.signal();boardQA.signal();});
+      await p.waitForFunction(version=>boardQA.snapshot()[5]===version,c.version);
+    }else{
+      if(action==='account')await p.evaluate(async()=>{boardQA.change('maid');await boardQA.pair();boardQA.change('admin');});
+      if(action==='write')await p.evaluate(()=>boardQA.write());
+      if(action==='midnight'){
+        c.today=next;
+        await p.clock.setFixedTime(new Date(next+'T00:00:01+09:00'));
+        await p.evaluate(d=>{boardQA.day();return boardQA.date(d);},next);
+      }else await p.evaluate(()=>boardQA.today());
+    }
+    if(action!=='date')assert.deepEqual(reads,[day,c.today],action);
+    await done();
+    assert.deepEqual((await snap()).slice(4),[c.version,c.version,c.today,false],action);
+  }
+  c.incidentError=true;
+  await p.evaluate(()=>boardQA.progress());
+  const incident=p.locator('[data-checkout-incidents]');
+  await incident.locator('[data-action="cleaning-incident-retry"]').waitFor();
+  assert.doesNotMatch(await incident.innerText(),/확인할 신고가 없습니다/);
+  assert(c.inspected&&Math.abs(c.incidentAt-c.inspected)<700&&!c.inspectionsDone);
+  c.incidentError=false;
+  await incident.getByText('다시 조회').click();
+  await incident.getByText('300호').waitFor();
+  assert.equal(c.incidents,2);assert(!c.inspectionsDone);
+  await wait(1600);await incident.getByText('300호').waitFor();
+  assert(c.inspectionsDone);await f.close();
+  console.log('[ok] first read, pending, selection, scroll, concurrent refresh, empty, errors, date reversal, account, role, write, realtime, KST midnight, independent incidents and retry');
+  if(before)await measure(before,2);
+  await measure(after,1);
+}finally{await browser.close();}

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Contract-faithful browser fixtures. No production requests or mutations are allowed.
 import assert from 'node:assert/strict';
+import {emptyRoomFixedMemoFixture} from './empty-room-fixed-memo-fixture.mjs';
 import {readFile,mkdir} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
@@ -28,6 +29,7 @@ let roomReadFailure=false,roomReadHold=null,releaseRoomRead=null,roomSaveFailure
 let blocks=[{id:blockId,reasonCode:'MAINTENANCE',startsAt:now(),endsAt:null,status:'active',createdAt:now()}],issues=[{id:issueId,category:'MAINTENANCE',severity:'warning',blocksGuestAssignment:true,description:'QA 시설 확인',status:'open',reportedAt:now()}],resolution=null,conflict=false,notificationPages=0;
 const fixture=(route,value,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(value),headers:{'x-request-id':'qa-connections'}});
 await page.route('**/*',async route=>{
+  const memo=emptyRoomFixedMemoFixture(route,api);if(memo)return memo;
   const request=route.request(),url=new URL(request.url());
   if(url.origin===new URL(origin).origin){if(url.pathname.endsWith('/index.html'))return route.fulfill({contentType:'text/html',body:html});return route.continue();}
   if(!request.url().startsWith(api+'/')){missing.push(url.origin);return route.abort();}
@@ -53,6 +55,7 @@ await page.route('**/*',async route=>{
   if(path===`/v1/rooms/${roomId}/operation-blocks`&&method==='POST'){if(roomSaveFailure){const status=roomSaveFailure;roomSaveFailure=null;if(status===409)room.stateVersion++;return fixture(route,{error:{code:status===409?'STALE_VERSION':status===403?'FORBIDDEN':'UPSTREAM_UNAVAILABLE',message:'retry'}},status);}assert.deepEqual(body,{expectedRoomVersion:room.stateVersion,reasonCode:'ADMIN_ROOM_STATE_UPDATED'});assert(request.headers()['idempotency-key']);room.stateVersion++;blocks.push({id:blockId,status:'active',startsAt:now()});return fixture(route,{operation:{entityId:blockId}},201);}
   if(path==='/v1/reservations')return fixture(route,{reservations:[],nextCursor:null});
   if(path==='/v1/accounts')return fixture(route,{accounts,nextCursor:null});
+  if(path==='/v1/notifications/unread-count'&&method==='GET')return fixture(route,{unreadCount:2});
   if(path==='/v1/notifications'){notificationPages++;return fixture(route,{notifications:[{id:id(notificationPages+20),title:'QA',body:'QA',category:'assignment',roomId:null,cleaningTargetId:null,deepLink:null,groupId:null,requiresAction:false,readAt:null,resolvedAt:null,occurredAt:now()}],nextCursor:url.searchParams.has('cursor')?null:'next-page'});}
   if(path==='/v1/assignment-change-requests')return fixture(route,{requests:[{requestId,cleaningTargetId:targetId,sourceAssignmentRevision:2,status:'pending',reasonCode:'MAID_UNAVAILABLE',requestedAt:now()}],nextCursor:null});
   if(path==='/v1/assignments')return fixture(route,{assignments:currentAssignment?[assignment]:[]});
@@ -82,11 +85,25 @@ await page.route('**/*',async route=>{
 });
 async function setup(role){await page.goto(origin+'/index.html');await page.evaluate(role=>__connectionQA.setup(role),role);}
 const click=action=>page.locator(`[data-action="${action}"]:visible`).first().click();
+const templateRequests=()=>requests.filter(item=>item.path==='/v1/cleaning-templates');
+async function assertNoTemplateAccess(){
+  assert.equal(await page.locator('[data-action="cleaning-template-edit"]').count(),0);
+  const count=templateRequests().length;
+  await page.evaluate(()=>{
+    for(const action of ['cleaning-template-edit','cleaning-template-publish']){
+      const trigger=document.createElement('button');
+      trigger.dataset.action=action;document.body.append(trigger);trigger.click();trigger.remove();
+    }
+    return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  });
+  assert.equal(templateRequests().length,count);
+  assert.equal(await page.locator('#modal-root [role="dialog"]').count(),0);
+}
 async function close(){await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.body.classList.contains('modal-open'));}
 async function confirmed(){await click('live-connection-confirm');await page.waitForFunction(()=>!document.body.classList.contains('modal-open')&&!__connectionQA.get().busy);}
 async function responsive(name){for(const width of [360,390,768,1440]){await page.setViewportSize({width,height:950});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`${name} overflow ${width}`);assert.equal(await page.locator('button:visible').evaluateAll(nodes=>nodes.filter(node=>!(node.getAttribute('aria-label')||node.textContent.trim())).length),0);if(width===390||width===1440){await page.evaluate(()=>{document.getElementById('toast-region').innerHTML='';window.scrollTo(0,0);});await page.waitForTimeout(180);await page.evaluate(()=>window.scrollTo(0,0));if(name.startsWith('operations'))await page.locator('#modal-root .modal-body').evaluate(node=>node.scrollTop=0);await page.screenshot({path:`WIREFRAME/QA/screenshots/live-connections-${name}-${width}.png`,fullPage:!name.startsWith('operations')});}}await page.setViewportSize({width:390,height:900});}
 try{
-  await mkdir('WIREFRAME/QA/screenshots',{recursive:true});await setup('developer');await page.getByRole('heading',{name:'객실 등록 관리',exact:true}).waitFor();await responsive('catalog');
+  await mkdir('WIREFRAME/QA/screenshots',{recursive:true});await setup('developer');await assertNoTemplateAccess();await page.getByRole('heading',{name:'객실 등록 관리',exact:true}).waitFor();await responsive('catalog');
   await page.locator(`#capacity-base-${typeId}`).fill('2');await page.locator(`#capacity-max-${typeId}`).fill('4');await click('live-capacity-review');await page.getByRole('heading',{name:'스탠다드 인원 변경',exact:true}).waitFor();await confirmed();
   await click('live-capacity-review');await page.getByRole('heading',{name:'스탠다드 인원 변경',exact:true}).waitFor();await page.evaluate(()=>__connectionQA.expire());const writes=requests.filter(r=>r.method==='PATCH').length;await click('live-connection-confirm');assert.equal(requests.filter(r=>r.method==='PATCH').length,writes);await close();
   conflict=true;await click('live-capacity-review');await confirmed();assert.equal(conflict,false);assert.equal((await page.evaluate(()=>__connectionQA.get().catalog.data.roomTypes[0].maxOccupancy)),3);
@@ -95,7 +112,7 @@ try{
   // Read-only tool entry points use the same command dispatcher as visible controls.
   for(const action of ['live-audit-open','live-activity-open','live-diagnostics']){await click(action);await page.locator('#modal-root .modal').waitFor();assert((await page.locator('#modal-root').innerText()).length>20);await close();}
   await setup('admin');await page.evaluate(id=>__connectionQA.open(id),roomId);await page.getByText('QA 시설 확인',{exact:false}).waitFor();await responsive('room');
-  await click('review-live-room-resolution');await page.locator('[data-action="room-operations-save"]').waitFor();await click('room-operations-save');await page.waitForFunction(()=>__connectionQA.get().editor&&!__connectionQA.get().editor.pending&&!__connectionQA.get().editor.loading);assert.equal(issues.length,0);await close();await page.waitForFunction(()=>document.activeElement?.dataset.action==='live-room-operations');
+  await click('review-live-room-resolution');await page.locator('[data-action="room-operations-save"]').waitFor();await click('room-operations-save');await page.locator('.room-operations-editor[aria-busy="false"]').getByText('특이사항 해결 완료',{exact:true}).waitFor();assert.equal(issues.length,0);await close();await page.waitForFunction(()=>document.activeElement?.dataset.action==='live-room-operations');
   const correctionWrites=()=>requests.filter(r=>r.path.endsWith('/display-status-overrides')).length;
   const waitEditor=()=>page.waitForFunction(()=>__connectionQA.get().editor&&!__connectionQA.get().editor.loading&&!__connectionQA.get().editor.busy);
   async function openEditor(){await click('live-room-operations');await waitEditor();await page.getByRole('heading',{name:'211호 운영 상태',exact:true}).waitFor();}
@@ -123,19 +140,26 @@ try{
   await page.evaluate(()=>__connectionQA.view('rooms'));await click('live-room-export');await page.getByRole('heading',{name:'객실 현황 내보내기·동기화',exact:true}).waitFor();const downloading=page.waitForEvent('download');await click('live-export-csv');const download=await downloading;assert(download.suggestedFilename().endsWith('.csv'));assert(!String(await readFile(await download.path(),'utf8')).includes('PIN'));
   await click('live-room-export');await click('live-pin-sheet-review');await confirmed();assert(requests.some(r=>r.path.endsWith('full-resync')&&r.key));
   await page.evaluate(()=>__connectionQA.view('more'));assert.equal(await page.locator('[data-action="live-accounts-open"]').count(),0);await setup('developer');await page.evaluate(()=>__connectionQA.view('accounts'));await page.getByRole('heading',{name:'계정 관리',exact:true,level:2}).waitFor();await responsive('accounts');await setup('admin');
-  await page.evaluate(()=>__connectionQA.view('more'));assert.equal(await page.locator('[data-action="cleaning-template-edit"]').count(),0);const templateReads=requests.filter(item=>item.path==='/v1/cleaning-templates').length;await page.evaluate(()=>{const b=document.createElement('button');b.dataset.action='cleaning-template-edit';document.body.append(b);b.click();b.remove();});assert.equal(requests.filter(item=>item.path==='/v1/cleaning-templates').length,templateReads);assert.equal(await page.getByRole('heading',{name:'청소 템플릿',exact:true}).count(),0);
+  // The catalog contract allows admin reads and new-type edits. Built-in types remain read-only.
+  await page.evaluate(()=>__connectionQA.view('more'));
+  assert.equal(await page.locator('[data-action="cleaning-template-edit"]').count(),1);
+  await click('cleaning-template-edit');await page.getByRole('dialog',{name:'퇴실 청소 기준',exact:true}).waitFor();
+  assert.equal(await page.locator('#modal-root .rail-row').count(),4);
+  assert.equal(await page.locator('#modal-root [data-action="cleaning-template-edit"],#modal-root [data-action="cleaning-template-publish"]').count(),0);
+  assert.deepEqual(templateRequests().map(({method,query})=>[method,query]),[['GET','?cleaningKind=checkout']]);await close();
   await page.evaluate(()=>__connectionQA.view('more'));await click('live-quarantines');await click('live-quarantine-open');await page.locator('[data-resolution="correction_link"]').click();await confirmed();assert.equal(resolution,'correction_link');
-  notificationPages=0;await page.evaluate(()=>__connectionQA.notifications({quiet:true}));assert.equal(await page.evaluate(()=>__connectionQA.get().notifications.length),2);assert.equal(notificationPages,2);
+  notificationPages=0;await page.evaluate(()=>__connectionQA.notifications({quiet:true}));assert.equal(notificationPages,0);
+  await page.evaluate(()=>__connectionQA.notifications({quiet:true,list:true}));assert.equal(await page.evaluate(()=>__connectionQA.get().notifications.length),2);assert.equal(notificationPages,2);
   await page.evaluate(assignment=>__connectionQA.seed(assignment),assignment);await page.locator('[data-action="cleaning-tab"][data-tab="progress"]').click();await click('cleaning-assignment-manage');await click('cleaning-unavailable-review');await confirmed();
   await page.evaluate(entityId=>__connectionQA.notify({deepLink:{kind:'cleaningTarget',entityId}}),targetId);assert.equal(await page.evaluate(()=>__connectionQA.get().date),workDate);assert.equal(await page.evaluate(()=>__connectionQA.get().focus),roomId);
   await page.evaluate(entityId=>__connectionQA.notify({deepLink:{kind:'assignmentRequest',entityId}}),requestId);await page.getByRole('heading',{name:'담당 취소 요청',exact:true}).first().waitFor();assert(await page.locator(`#modal-root [data-id="${requestId}"]`).first().isVisible());await close();
   await page.evaluate(entityId=>__connectionQA.notify({deepLink:{kind:'payrollCycle',entityId}}),cycleId);assert.equal(await page.evaluate(()=>__connectionQA.get().week),'2026-09-21');await page.getByText('QA 메이드 · 주급 내역',{exact:true}).waitFor();
   currentAssignment=false;await setup('maid');await page.evaluate(entityId=>__connectionQA.notify({deepLink:{kind:'cleaningTarget',entityId}}),targetId);await page.getByRole('heading',{name:'배정 이력',exact:true}).waitFor();await close();
-  await setup('maid');const before=requests.length;await page.evaluate(id=>{const el=document.createElement('button');el.dataset.action='live-room-operations';el.dataset.id=id;document.body.append(el);el.click();el.remove();},roomId);assert.equal(await page.locator('.room-operations-editor').count(),0);await page.evaluate(()=>__connectionQA.guard());assert.equal(requests.length,before);assert.equal(await page.evaluate(()=>__connectionQA.gate()),false);
+  await setup('maid');await assertNoTemplateAccess();const before=requests.length;await page.evaluate(id=>{const el=document.createElement('button');el.dataset.action='live-room-operations';el.dataset.id=id;document.body.append(el);el.click();el.remove();},roomId);assert.equal(await page.locator('.room-operations-editor').count(),0);await page.evaluate(()=>__connectionQA.guard());assert.equal(requests.length,before);assert.equal(await page.evaluate(()=>__connectionQA.gate()),false);
   assert.deepEqual(missing,[]);assert.deepEqual(errors,[]);assert.deepEqual(consoleProblems,[]);
   console.log('[ok] catalog: load, capacity preview/CAS/expiry/409, create, deactivate');
   console.log('[ok] room: persisted events/issues/blocks, resolution, override UI removed, actual issue/block commands, no occupancy mutation, modal keyboard/Back/focus');
-  console.log('[ok] export CSV, PIN-sheet queued sync fence, developer-only accounts, template feature removal');
+  console.log('[ok] export CSV, PIN-sheet queued sync fence, developer-only accounts, admin-only template list and read-only built-in types');
   console.log('[ok] audit/activity/diagnostics, offline quarantine, notification pagination, role guard');
   console.log('[ok] unavailable cancel exact CAS, notification target/date/request/week, maid historical assignment');
   console.log('[ok] 360/390/768/1440px overflow, accessible button names, screenshots, console');

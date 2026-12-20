@@ -154,6 +154,7 @@ def load_runtime_config() -> dict[str, object]:
                     ("manualPenalties", "RMS_MANUAL_PENALTIES", "true"),
                     ("roomPinTransfer", "RMS_ROOM_PIN_TRANSFER", "false"),
                     ("supplementalMemoOnly", "RMS_SUPPLEMENTAL_MEMO_ONLY", "true"),
+                    ("roomFixedMemoBatch", "RMS_ROOM_FIXED_MEMO_BATCH", "true"),
                     ("assignmentInstructionMemo", "RMS_ASSIGNMENT_INSTRUCTION_MEMO", "true"),
                 )
             },

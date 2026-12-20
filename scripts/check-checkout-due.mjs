@@ -9,7 +9,7 @@ import {createRequire} from 'node:module';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const origin=process.env.RMS_QA_ORIGIN||'http://127.0.0.1:4177';
 const api='https://aodikrxcczbogjpsjwjt.supabase.co/functions/v1/api';
-const date='2026-10-30',now=date+'T10:00:00+09:00',output='WIREFRAME/QA/screenshots';
+const date='2026-10-30',now=date+'T10:00:00+09:00',output=process.env.RMS_QA_SCREENSHOTS||'WIREFRAME/QA/screenshots';
 const before=process.env.RMS_QA_BASE_REF;
 const source=before?execFileSync('git',['show',before+':WIREFRAME/index.html'],{encoding:'utf8',maxBuffer:8*1024*1024}):await readFile('WIREFRAME/index.html','utf8');
 const boot='      void bootApplication();';assert.equal(source.split(boot).length,2);
@@ -45,6 +45,7 @@ await page.route('**/*',async route=>{
  const path=url.pathname.replace('/functions/v1/api','');
  if(req.method()==='GET'&&req.url().startsWith(api)){
   if(path==='/v1/room-pin-sheet-sync/status')return route.fulfill({json:{sync:{version:1,pending:0,failed:0,operatorBlocked:false,lastSuccessAt:now}}});
+  if(path==='/v1/notifications/unread-count')return route.fulfill({json:{unreadCount:0}});
   if(path==='/v1/reservations')return route.fulfill({json:{reservations:[],nextCursor:null}});
   if(path==='/v1/rooms')return route.fulfill({json:{rooms,nextCursor:null}});
   if(path==='/v1/assignments/commit-impact')return route.fulfill({json:{impact:{serviceDate:url.searchParams.get('serviceDate'),committableDrafts:[],blockedDrafts:[],remainingUnassignedTargets:[]}}});
@@ -85,7 +86,7 @@ try{
    await action('live-room-export').click();await page.getByRole('dialog').waitFor();await page.keyboard.press('Tab');assert(await page.getByRole('dialog').evaluate(e=>e.contains(document.activeElement)));await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
    await page.waitForFunction(()=>document.activeElement?.dataset.action==='live-room-export');
    await action('live-room-export').click();await page.getByRole('dialog').waitFor();await page.goBack();await page.getByRole('dialog').waitFor({state:'hidden'});assert.equal((await page.evaluate(()=>__checkoutQA.snapshot())).filter,'checkout-due');
-   await card('211').locator('[data-action="open-live-room-reservation-status"]').click();await page.getByRole('dialog').waitFor();assert.match(await page.getByRole('dialog').innerText(),/211호/);await page.keyboard.press('Escape');
+   await card('211').locator('[data-action="open-live-room-reservation-status"]').click();await page.getByRole('dialog').waitFor();await page.getByRole('dialog').getByText(/211호/).first().waitFor();await page.keyboard.press('Escape');
    await card('211').locator('[data-action="open-live-room-detail"]').click();await page.getByRole('heading',{name:/211호/}).first().waitFor();await action('back').click();await card('211').waitFor();assert.deepEqual(await shown(),['211','350']);
    if([390,1440].includes(width)){await page.evaluate(()=>scrollTo(0,0));await shot(`filtered-${width}`);await card('211').scrollIntoViewIfNeeded();await shot(`card-${width}`);}
    await page.evaluate(()=>__checkoutQA.home());assert.equal(await page.locator('.today-summary > button').count(),4);assert.match(await shortcut().innerText(),/퇴실 예정 2개/);
@@ -95,7 +96,7 @@ try{
   }
   console.log('[ok] 360/390/768/1440px: count/filter/search/home, existing destinations, keyboard/focus/modal/Back, overflow, 44px, accessible names');
   await page.locator('[data-action="filter-room-type"][data-type="premium"]').click();await page.locator('[data-control="live-room-filter"]').selectOption('checkout-due');assert.deepEqual(await shown(),['350']);assert.match(await shortcut().innerText(),/2개/);await shortcut().click();assert.deepEqual(await shown(),['211','350']);
-  await action('live-room-export').click();await page.locator('#export-filtered').check();const downloaded=page.waitForEvent('download');await action('live-export-csv').click();const file=await downloaded;await file.saveAs('/tmp/rms-checkout-due.csv');const csv=await readFile('/tmp/rms-checkout-due.csv','utf8');assert.equal(csv.trim().split(/\r?\n/).length,3);assert(csv.includes('211')&&csv.includes('350')&&!csv.includes('516'));
+  await action('live-room-export').click();await page.locator('#export-filtered').check();const downloaded=page.waitForEvent('download');await action('live-export-csv').click();const file=await downloaded;const csv=await readFile(await file.path(),'utf8');assert.equal(csv.trim().split(/\r?\n/).length,3);assert(csv.includes('211')&&csv.includes('350')&&!csv.includes('516'));
   const due=async changes=>page.evaluate(room=>__checkoutQA.due(room),{...rooms[0],...changes});
   assert.equal(await due({evaluatedAt:date+'T10:59:59+09:00'}),true);
   assert.equal(await due({evaluatedAt:date+'T11:00:00+09:00'}),false);
@@ -111,7 +112,7 @@ try{
   const ended=rooms.map(r=>({...r,reservationPhase:'none',displayReservationId:null,displayCheckOutAt:null}));
   await page.evaluate(rooms=>__checkoutQA.replace(rooms,'2026-10-30'),ended);assert.match(await shortcut().innerText(),/0개/);assert.deepEqual(await shown(),[]);await action('clear-room-filters').click();assert.equal((await shown()).length,6);
   await page.evaluate(rooms=>__checkoutQA.replace(rooms,'2026-10-30','loading'),rooms);assert(await shortcut().isDisabled());assert.match(await shortcut().innerText(),/조회 중/);
-  await page.evaluate(rooms=>__checkoutQA.replace(rooms,'2026-10-30'),rooms.map(r=>({...r,reservationPhase:undefined})));assert(await shortcut().isDisabled());assert.match(await shortcut().innerText(),/API 미제공/);await page.locator('[data-control="live-room-filter"]').selectOption('checkout-due');assert.match(await page.locator('.inline-empty').innerText(),/API 미제공/);
+  await page.evaluate(rooms=>__checkoutQA.replace(rooms,'2026-10-30'),rooms.map(r=>({...r,reservationPhase:undefined})));assert(await shortcut().isDisabled());assert.match(await shortcut().innerText(),/확인 필요/);await page.locator('[data-control="live-room-filter"]').selectOption('checkout-due');assert.match(await page.locator('.inline-empty').innerText(),/확인 필요/);
   const reservation={id:'qa-demo',room:'211',status:'active',checkInAt:'2026-08-14T16:00',checkOutAt:'2026-08-15T13:00'};
   const demo=async(r,day,time)=>page.evaluate(args=>__checkoutQA.demo(...args),[r,day,time]);
   assert.equal(await demo([reservation],'2026-08-15','12:00'),true);assert.equal(await demo([reservation],'2026-08-15','13:00'),false);
