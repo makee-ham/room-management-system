@@ -24,6 +24,7 @@ async function fixture({old=false,gated=false,mode=''}={}){
     calls.push({path,cursor:url.searchParams.get('cursor'),date:url.searchParams.get('serviceDate')});started.get(path)?.();
     if(gated&&paths.includes(path)&&!url.searchParams.has('cursor'))await gates.get(path);
     const reply=(data,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
+    if(path==='/v1/notifications/unread-count')return reply({unreadCount:0});
     if(path.endsWith('/force-recall'))return reply({candidate:null});
     if(path==='/v1/assignments')return reply({assignments:[{assignmentId:id(1),cleaningTargetId:id(2),roomId:id(3),roomNumber:'101',maidDisplayName:'데모 메이드',maidProfileId:id(5),serviceDate:url.searchParams.get('serviceDate'),revision:1,isCurrent:true,notifiedAt:date+'T00:00:00Z',availableFrom:date+'T02:00:00Z',dueAt:null}]});
     if(path==='/v1/assignment-change-requests'||path==='/v1/inspections'){
@@ -78,7 +79,7 @@ try{
       assert(await lists.page.locator(selector+' button').evaluateAll(nodes=>nodes.every(n=>n.getBoundingClientRect().height>=44&&n.getBoundingClientRect().width>=44&&(n.getAttribute('aria-label')||n.textContent.trim()))));
       await lists.page.screenshot({path:`WIREFRAME/QA/screenshots/cleaning-list-${tab}-${width}.png`,fullPage:true});
     }
-    if(tab==='done'){assert.equal(await lists.page.getByText('7일 보관 만료 · 원본 삭제',{exact:true}).count(),1);assert.equal(await lists.page.locator('[data-live-cleaning-history] button:disabled').count(),1);}
+    if(tab==='done'){assert.equal(await lists.page.getByText('보관 기간(7일)이 지나 삭제됨',{exact:true}).count(),1);assert.equal(await lists.page.locator('[data-live-cleaning-history] button:disabled').count(),1);}
   }
   await lists.close();console.log('[ok] 3-row progress/inspection/history, long names/unset dates/expired media/disabled detail, all four widths and 44px controls');
   console.log('Playwright Chromium '+await browser.version()+'; Browser plugin not available. All API requests were intercepted synthetic GETs.');
