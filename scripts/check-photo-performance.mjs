@@ -17,7 +17,7 @@ const date=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul'}).format(new D
 const actor={id:id(1),profileId:id(1),role:'maid',displayName:'QA 메이드',loginId:'QA',status:'active'};
 const assignment={assignmentId:id(2),cleaningTargetId:id(3),roomId:id(4),roomNumber:'211',roomTypeCode:'standard',roomTypeName:'스탠다드',maidProfileId:actor.id,maidDisplayName:actor.displayName,serviceDate:date,revision:1,isCurrent:true,notifiedAt:date+'T01:00:00Z',feeSnapshot:16000,availableFrom:date+'T01:00:00Z'};
 const attempt={attemptId:id(5),assignmentId:assignment.assignmentId,assignmentRevision:1,executionVersion:1,status:'field_completed',startedAt:date+'T02:00:00Z',fieldCompletedAt:date+'T03:00:00Z'};
-const browser=await chromium.launch({headless:true});
+const browser=await chromium.launch({headless:true,executablePath:process.env.RMS_QA_BROWSER_EXECUTABLE});
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const metrics=[];
 let jpeg,thumbnail;
@@ -92,6 +92,7 @@ async function fixture({assignmentCount=1,old=false,beforeRecovery=false,snapsho
       if(path.endsWith('/thumbnail')&&mode.startsWith('thumb-'))return json(route,{error:{code:'PHOTO_THUMBNAIL_UNAVAILABLE'}},Number(mode.slice(6)));
       const bytes=path.endsWith('/thumbnail')?thumbnail:jpeg;calls.at(-1).downloadBytes=bytes.length;readsActive++;maxReads=Math.max(maxReads,readsActive);await wait(readMs);readsActive--;return route.fulfill({contentType:'image/jpeg',body:bytes});}
     if(path==='/v1/notifications')return json(route,{notifications:[],nextCursor:null});
+    if(method==='GET'&&path==='/v1/notifications/unread-count')return json(route,{unreadCount:0});
     if(path==='/v1/complaints')return json(route,{complaints:[],nextCursor:null});
     if(path==='/v1/assignments')return json(route,{assignments:[assignment]});
     if(path==='/v1/assignment-change-requests')return json(route,{requests:[],nextCursor:null});

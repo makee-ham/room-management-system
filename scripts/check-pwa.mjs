@@ -62,7 +62,7 @@ async function verifyServiceWorker() {
 
   assert.match(source, /request\.mode === "navigate"/);
   assert.match(source, /networkFirstNavigation/);
-  assert.match(source, /cache\.put\(APP_DOCUMENT, response\.clone\(\)\)/);
+  assert.match(source, /cache\.put\(APP_DOCUMENT, copy\)/);
   assert.match(source, /\[APP_DOCUMENT_PATH, APP_ROOT_PATH\]\.includes\(requestUrl\.pathname\)/);
   assert.match(source, /content-type.*includes\("text\/html"\)/);
   assert.match(source, /cacheFirstAppShell/);
@@ -119,7 +119,8 @@ async function verifyServiceWorkerBehavior(source) {
     "https://example.test/app/icons/icon-512.png",
     "https://example.test/app/icons/icon-maskable-512.png"
   ].map((url) => [url, "cached"]));
-  let failNetwork = false;
+  let failNetwork = false, networkGate, cacheGate;
+  const writes = [];
 
   const responseFor = (label, contentType = "text/plain") => new Response(label, {
     status: 200,
@@ -138,6 +139,7 @@ async function verifyServiceWorkerBehavior(source) {
       return label ? responseFor(label) : undefined;
     },
     async put(request, response) {
+      if (cacheGate) await cacheGate;
       cachedResponses.set(requestUrl(request), await response.text());
     }
   };
@@ -170,10 +172,11 @@ async function verifyServiceWorkerBehavior(source) {
     async fetch(request) {
       const url = requestUrl(request);
       fetches.push(url);
+      if (networkGate) await networkGate;
       if (failNetwork) throw new Error("offline");
       return responseFor("network", request.mode === "navigate" ? "text/html" : "text/plain");
     },
-    URL,
+    setTimeout, clearTimeout, URL,
     Response,
     Headers,
     console
@@ -190,6 +193,7 @@ async function verifyServiceWorkerBehavior(source) {
         cache: options.cache ?? "default",
         headers: new Headers(options.headers)
       },
+      waitUntil(value) { writes.push(value); },
       respondWith(value) { responsePromise = Promise.resolve(value); }
     };
     listeners.get("fetch")(event);
@@ -224,10 +228,21 @@ async function verifyServiceWorkerBehavior(source) {
   assert.equal(fetches.length, iconFetchCount, "Cached app-shell icon must not hit network");
   assert.equal(cacheReads.length, iconCacheCount + 1, "App-shell icon must use cache first");
 
+  let releaseCache;
+  cacheGate = new Promise(resolve => { releaseCache = resolve; });
   const navigationFetchCount = fetches.length;
   await dispatchFetch("https://example.test/app/index.html?view=more", { mode: "navigate" });
   assert.equal(fetches.length, navigationFetchCount + 1, "Navigation must use network first");
 
+  assert.equal(cachedResponses.get("https://example.test/app/index.html"), "cached");
+  releaseCache();
+  await Promise.all(writes);
+  let releaseNetwork;
+  networkGate = new Promise(resolve => { releaseNetwork = resolve; });
+  const slowNavigation = await dispatchFetch("https://example.test/app/", { mode: "navigate" });
+  assert.equal(await slowNavigation.text(), "network", "Slow navigation can use the last complete app shell");
+  releaseNetwork();
+  await Promise.all(writes);
   failNetwork = true;
   const offlineNavigation = await dispatchFetch(
     "https://example.test/app/index.html?view=more",
