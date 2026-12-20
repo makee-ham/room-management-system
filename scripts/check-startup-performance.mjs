@@ -72,7 +72,7 @@ async function fixture(html,mode=''){
     const reply=json=>route.fulfill({json});
     calls.push(path+url.search);
     if(path==='auth/me')return reply({user});
-    if((mode==='rooms'&&path==='rooms'&&!date)||(mode==='notify'&&path==='notifications'))await gate;
+    if((mode==='rooms'&&path==='rooms')||(mode==='notify'&&path==='notifications'))await gate;
     if(mode==='delay'&&path==='reservations')await pause(1600);
     if(path==='rooms')return reply({rooms:date?rooms.map(r=>({...r,projectionMode:'LIVE',serviceDate:date,detailConditionCodes:['VACANT'],arrival:{status:'NONE',reasonCodes:[]}})):rooms});
     if(path==='reservations')return reply({reservations,nextCursor:null,serverTime:stamp});
@@ -137,8 +137,9 @@ try{
     await widths(p);
     await p.screenshot({path:'WIREFRAME/QA/screenshots/loading-390.png'});
     await p.locator('[data-action="nav"][data-view="today"]:visible').first().click();
-    await p.locator('[data-action="go-cleaning-archive"]').click();
     f.unlock();
+    await p.locator('[data-action="go-cleaning-archive"]').click();
+    assert.equal(f.calls.filter(path=>path.startsWith('rooms?')||path==='rooms').length,1);
     await p.locator('[data-live-cleaning-history]').first().waitFor();
     assert.equal(await p.locator('[data-live-room]').count(),0);
     await widths(p);

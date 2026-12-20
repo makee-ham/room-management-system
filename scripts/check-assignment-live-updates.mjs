@@ -76,6 +76,11 @@ async function pageFor(n,role='maid',supported=true){
       const snapshot=structuredClone(fixture.rows);
       if(result.block){result.block=false;await new Promise(resolve=>result.release=resolve);}
       data={assignments:snapshot};
+    }else if(endpoint==='/v1/rooms'){
+      assert.equal(role,'admin');assert.equal(url.searchParams.get('serviceDate'),date);data={rooms:[]};
+    }else if(endpoint==='/v1/assignments/commit-impact'){
+      assert.equal(role,'admin');assert.equal(url.searchParams.get('serviceDate'),date);
+      data={impact:{serviceDate:date,committableDrafts:[],blockedDrafts:[],remainingUnassignedTargets:[]}};
     }else if(endpoint==='/v1/notifications/unread-count')data={unreadCount:fixture.notices.filter(n=>!n.readAt).length};
     else if(endpoint==='/v1/notifications')data={notifications:fixture.notices,nextCursor:null};
     else if(endpoint.endsWith('/fixed-memo')){
@@ -121,6 +126,8 @@ try{
   fixtures(1).notices.push(notice(82));await Promise.all([signal(a.p),signal(admin.p)]);
   await a.p.locator('[data-maid-room-task]').waitFor();await a.p.waitForFunction(()=>liveQA.get().amount===2);
   await admin.p.waitForFunction(()=>liveQA.get().home===1);
+  assert.equal(admin.reads.filter(path=>path==='/v1/rooms').length,1);
+  assert.equal(admin.reads.filter(path=>path==='/v1/assignments/commit-impact').length,1);
   assert.equal(await b.p.locator('[data-maid-room-task]').count(),0);
   await a.p.locator('[data-action="cleaning-maid-room-toggle"]').click();
   await a.p.getByText('고정 메모 QA '+aRow.roomId,{exact:true}).waitFor();
