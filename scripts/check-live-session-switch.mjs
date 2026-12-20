@@ -22,8 +22,8 @@ window.__race={
     visibleRoomMemoReads.set('synthetic',{});pendingRoomMemoSaves.set('synthetic',{});pendingPasswordChange={test:true};
     return {key:liveSessionKey(),generation:LIVE_RUNTIME.authGeneration};
   },
-  snapshot(){return {scopeState:[visibleRoomMemoReads.has('synthetic'),pendingRoomMemoSaves.has('synthetic'),!!pendingPasswordChange],generation:LIVE_RUNTIME.authGeneration,ids:state.remote.notifications.items.map(n=>n.id),draft:document.querySelector('#race-draft')?.value??null,stored:readStoredLiveSession()?.session?.accessToken};},
-  staleRead(){void loadLiveNotifications({quiet:true});},
+  snapshot(){return {scopeState:[visibleRoomMemoReads.has('synthetic'),pendingRoomMemoSaves.has('synthetic'),!!pendingPasswordChange],generation:LIVE_RUNTIME.authGeneration,unread:state.remote.notificationBadge.unreadCount,ids:state.remote.notifications.items.map(n=>n.id),draft:document.querySelector('#race-draft')?.value??null,stored:readStoredLiveSession()?.session?.accessToken};},
+  staleRead(){void loadLiveNotifications({quiet:true,list:true});},
   refresh(force){return refreshLiveSession({force}).then(()=>'ok',err=>err.code);},
   write(newSession){localStorage.setItem(liveSessionKey(),JSON.stringify(newSession));}
 };`);
@@ -44,6 +44,7 @@ async function scenario(mode){
     }
     assert.equal(req.method(),'GET');
     if(url.pathname.endsWith('/auth/me'))return route.fulfill({json:{user}});
+    if(url.pathname.endsWith('/notifications/unread-count'))return route.fulfill({json:{unreadCount:req.headers().authorization==='Bearer '+old.accessToken?50:51}});
     assert(url.pathname.endsWith('/notifications'),url.pathname);
     const isOld=req.headers().authorization==='Bearer '+old.accessToken;
     if(isOld){resolveOld();await new Promise(r=>releaseOld=r);}
@@ -69,7 +70,10 @@ async function scenario(mode){
       assert.equal(await pending,'SESSION_CHANGED');
     }
     await p.waitForFunction(prev=>__race.snapshot().generation>prev,generation);
-    releaseOld();await p.waitForFunction(id=>__race.snapshot().ids.includes(id),uuid(51));
+    await p.waitForFunction(()=>__race.snapshot().unread===51);
+    await p.evaluate(()=>__race.staleRead());
+    await p.waitForFunction(id=>__race.snapshot().ids.includes(id),uuid(51));
+    releaseOld();await p.waitForTimeout(60);await p.waitForFunction(id=>__race.snapshot().ids.includes(id),uuid(51));
     const model=await p.evaluate(()=>__race.snapshot());
     assert.deepEqual(model.scopeState,[false,false,false]);assert.equal(model.draft,null);assert.deepEqual(model.ids,[uuid(51)]);assert.equal(model.stored,fresh.accessToken);
     assert.deepEqual(errors,[]);

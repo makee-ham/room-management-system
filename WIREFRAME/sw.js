@@ -1,6 +1,6 @@
 "use strict";
 
-const SW_VERSION = "2026-12-20-1";
+const SW_VERSION = "2026-12-20-2";
 const CACHE_PREFIX = "castle-the-art-shell-";
 const CACHE_NAME = `${CACHE_PREFIX}${SW_VERSION}`;
 const APP_DOCUMENT_URL = new URL("./index.html", self.location.href);
@@ -109,12 +109,32 @@ async function cacheFirstAppShell(request) {
   return response;
 }
 
-async function networkFirstNavigation(request) {
+async function networkFirstNavigation(request, event) {
   const requestUrl = new URL(request.url);
   const isAppDocument = requestUrl.origin === self.location.origin && [APP_DOCUMENT_PATH, APP_ROOT_PATH].includes(requestUrl.pathname);
-  let response;
+  // Stream the shell as soon as headers arrive. Cache writes must not block first paint.
+  // On slow starts, only the versioned static shell can stand in for the network.
+  const network = fetch(request);
+  let response, timer;
+  if (isAppDocument) {
+    event.waitUntil(network.then(async response => {
+      if (!response.ok || !response.headers.get("content-type")?.toLowerCase().includes("text/html")) return;
+      const copy = response.clone();
+      const cache = await caches.open(CACHE_NAME);
+      await cache.put(APP_DOCUMENT, copy);
+    }).catch(() => {}));
+  }
   try {
-    response = await fetch(request);
+    if (!isAppDocument) return await network;
+    const slow = new Promise(resolve => { timer = setTimeout(() => resolve(null), 1200); });
+    response = await Promise.race([network, slow]);
+    if (!response) {
+      const cached = await caches.match(APP_DOCUMENT, { cacheName: CACHE_NAME }).catch(() => null);
+      if (cached) return cached;
+      const deadline = new Promise(resolve => { timer = setTimeout(() => resolve(null), 8800); });
+      response = await Promise.race([network, deadline]);
+      if (!response) throw new Error("App shell timeout");
+    }
   } catch {
     if (isAppDocument) {
       try {
@@ -129,14 +149,8 @@ async function networkFirstNavigation(request) {
       statusText: "Service Unavailable",
       headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }
     });
-  }
-  if (isAppDocument && response.ok && response.headers.get("content-type")?.toLowerCase().includes("text/html")) {
-    try {
-      const cache = await caches.open(CACHE_NAME);
-      await cache.put(APP_DOCUMENT, response.clone());
-    } catch {
-      // The online response is still usable when storage is full or unavailable.
-    }
+  } finally {
+    clearTimeout(timer);
   }
   return response;
 }
@@ -301,7 +315,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (request.mode === "navigate") {
-    event.respondWith(networkFirstNavigation(request));
+    event.respondWith(networkFirstNavigation(request, event));
     return;
   }
 
