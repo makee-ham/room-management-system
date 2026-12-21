@@ -22,8 +22,15 @@ const rooms=Array.from({length:121},(_,i)=>({
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const boot='      void bootApplication();';
 assert(source.includes(boot));
-const hooked=source.replace(boot,`window.boardQA={
+const hook=html=>html.replace(boot,`window.boardQA={
   today:()=>loadLiveViewData('rooms',{force:true}),pair:()=>Promise.all([refreshLiveRoomState(),refreshLiveRoomState()]),
+  recovery:before=>{
+    const open=()=>openReadyRecovery(null,null,document.querySelector('[data-action="recovery-list"]'));
+    if(before)open();
+    const pending=refreshLiveRoomState({quiet:true});
+    if(!before)open();
+    return pending;
+  },
   date:selectLiveOperationalDate,signal:queueLiveRoomChange,day:noticeLiveOperationalDay,
   change:role=>{LIVE_RUNTIME.authGeneration++;state.remote.auth.user={...state.remote.auth.user,role,profileId:crypto.randomUUID()};},
   write:()=>apiRequest('/v1/rooms/fixture/candles',{method:'POST',body:{count:1},idempotencyKey:crypto.randomUUID()}),
@@ -82,7 +89,9 @@ async function fixture(html,{timed=false}={}){
       if(mode==='bad')return reply({});
       return reply({rooms:mode==='empty'?[]:rooms.map(r=>({...r,stateVersion:version,serviceDate:date,projectionMode:date===control.today?'LIVE':date<control.today?'PAST':'FUTURE',detailConditionCodes:mode==='partial'?null:[]}))});
     }
+    if(path==='rooms/recovery-candidates')return reply({candidates:[],evaluatedAt:now});
     if(path==='assignments/commit-impact'){
+      control.impactReads=(control.impactReads||0)+1;
       if(control.impact)await control.impact;
       if(timed)await wait(450);
       return reply({impact:{serviceDate:date,committableDrafts:[],blockedDrafts:[],remainingUnassignedTargets:[]}});
@@ -124,8 +133,35 @@ async function measure(html,expected){
   }
   console.log('room board ms',JSON.stringify(rows));
 }
+async function concurrentReads({page:p,control:c,reads},baseline=false){
+  const snap=()=>p.evaluate(()=>boardQA.snapshot());
+  reads.length=0;
+  c.impactReads=0;
+  await p.evaluate(()=>boardQA.pair());assert.deepEqual(reads,[day]);
+  const impactReads=c.impactReads,combined=[];
+  if(!baseline)assert.equal(impactReads,1,'concurrent refresh should share the in-flight impact read');
+  // Either entry point may reach the network first. A later refresh must read afresh.
+  for(const recoveryFirst of [true,false]){
+    reads.length=0;
+    await p.evaluate(value=>boardQA.recovery(value),recoveryFirst);
+    await p.locator('[data-recovery-room-selector]').waitFor();
+    combined.push(reads.length);
+    if(!baseline)assert.deepEqual(reads,[day]);
+    assert.deepEqual((await snap()).slice(0,4),['ready','ready',121,121]);
+    await p.keyboard.press('Escape');
+    await p.getByRole('dialog').waitFor({state:'hidden'});
+  }
+  console.log(baseline?'dev':'candidate',{impactReads,combined});
+}
 try{
-  const f=await fixture(hooked),{page:p,control:c,reads}=f;
+  if(before&&process.env.RMS_BEFORE_ROOM_READS==='1'){
+    const previous=await fixture(hook(before));
+    await previous.start();
+    await previous.page.waitForFunction(()=>!!window.boardTimes.complete);
+    await concurrentReads(previous,true);
+    await previous.close();
+  }
+  const f=await fixture(hook(source)),{page:p,control:c,reads}=f;
   const snap=()=>p.evaluate(()=>boardQA.snapshot());
   let release;
   c.impact=new Promise(r=>release=r);
@@ -143,8 +179,7 @@ try{
   release();c.impact=null;
   await p.locator('[data-live-room="300"][data-allocation-ready="true"]').waitFor();
   await wait(120);assert.deepEqual(await focus(),selection);
-  reads.length=0;
-  await p.evaluate(()=>boardQA.pair());assert.deepEqual(reads,[day]);
+  await concurrentReads(f);
   for(const mode of ['empty','error','bad','partial','ok']){
     c.mode=mode;await p.evaluate(()=>boardQA.today());
     assert.deepEqual((await snap()).slice(0,4),({empty:['ready','ready',0,0],error:['error','error',0,0],bad:['error','error',0,0],partial:['ready','error',121,0],ok:['ready','ready',121,121]})[mode]);
@@ -192,6 +227,6 @@ try{
   await wait(1600);await incident.getByText('300호').waitFor();
   assert(c.inspectionsDone);await f.close();
   console.log('[ok] first read, pending, selection, scroll, concurrent refresh, empty, errors, date reversal, account, role, write, realtime, KST midnight, independent incidents and retry');
-  if(before)await measure(before,2);
+  if(before)await measure(before,Number(process.env.RMS_BEFORE_ROOM_READS||2));
   await measure(after,1);
 }finally{await browser.close();}
