@@ -1,5 +1,19 @@
 # 클릭형 와이어프레임 QA
 
+## 2026-12-23 노쇼로 퇴실 청소 취소
+
+[브라우저 검증](https://github.com/makee-ham/room-management-system/actions/runs/51235830904)은 격리된 GitHub Actions에서 Playwright 1.56.1과 Chrome 159로 실행했다. 로컬 브라우저가 작업 폴더의 서버에 연결되지 않아 러너에서 `http://127.0.0.1:4175/index.html` 요청에 앱을 제공하고 로그인·배정·수행·응답을 모두 합성했다. 아래 화면은 데모 데이터다.
+
+- `node scripts/check-workspace.mjs`와 `node scripts/check-cleaning-no-show.mjs`를 통과했다. 양쪽 역할의 배정 직후·시작 전·진행 중, 중복 클릭과 동일 객실의 다른 회차 보존을 확인했다. 다른 메이드, 권한·버전 변경, 사진 전송 중, 오프라인 완료 대기, 현장 완료 및 제출 뒤 요청은 차단했다. 응답 유실·대상 불일치·서버 오류에는 성공으로 표시하지 않고 같은 키로 재확인했다.
+- `RMS_QA_SCOPE=no-show node scripts/check-cleaning-workflow.mjs`에서 기존 응답과 취소 가능 응답을 비교했다. 메이드는 시작 전 확인창에서 돌아간 뒤 청소를 시작하고 같은 화면에서 바로 취소했다. 관리자는 진행 중 배정 관리에서 취소했다. 닫을 때는 취소 요청이 없고 최종 확인 때만 해당 대상에 한 번 전송했다.
+- 두 역할에서 360·390·768·1440px의 버튼 크기와 가로 넘침을 검사했다. Enter로 열기, Tab 포커스 유지, 메이드의 Esc와 관리자의 브라우저 뒤로가기로 닫기 및 포커스 복귀를 확인했다. 청소 시작 알림이 확인창의 청소비 안내를 가리던 문제도 수정해 재검증했다. 페이지 오류와 검사 대상 콘솔 경고·오류는 없었다. `node scripts/check-reservation-cancellation.mjs`로 기존 예약 취소를 별도 검증했다.
+- 실제 운영 배정·예약·정산에는 접근하지 않았다. [백엔드 #720](https://github.com/wrongstory/room-management-system-backend/issues/720) 적용 이후 서버 권한, 동시 처리, 재배정 제외, 청소비·알림·이력과 실기기 갱신을 확인해야 한다.
+
+| 390px | 미지원 서버 | 지원 서버 | 확인창 |
+|---|---|---|---|
+| 메이드 | [기존 동작](QA/screenshots/no-show-maid-before.png) | [문제 신고·취소](QA/screenshots/no-show-maid-actions.png) | [노쇼로 취소](QA/screenshots/no-show-maid-confirm.png) |
+| 관리자 | [기존 동작](QA/screenshots/no-show-admin-before.png) | [배정 관리](QA/screenshots/no-show-admin-actions.png) | [노쇼로 취소](QA/screenshots/no-show-admin-confirm.png) |
+
 ## 2026-12-20 대실·현장 준비·청소 및 객실 조회
 
 운영 v1.0.24와 대조한 계약은 183개 경로, 199개 작업이다. 서버 주소를 정규화한 스냅샷과 생성 타입, 기존 숙박·장기 투숙 입력, 변경된 대실 요청 및 관리자 전용 명령을 검사했다. 데이터와 세션은 합성했다. 원격 업무 요청과 운영 데이터 변경은 없었다.
