@@ -16,6 +16,11 @@ jobs:
         with:
           node-version: 22
       - run: node scripts/check-workspace.mjs && node scripts/check-cleaning-no-show.mjs
+      - name: Install Korean fonts for screenshots
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fc-match :lang=ko
       - name: Run browser tests with the runner's Chrome and synthetic data only
         run: |
           npm install --prefix "$RUNNER_TEMP/rms-ui" --ignore-scripts --no-audit --no-fund playwright@1.56.1
