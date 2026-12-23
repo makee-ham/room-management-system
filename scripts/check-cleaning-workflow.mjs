@@ -209,6 +209,8 @@ try{
         }
         await review.press('Enter');await confirm.waitFor();
         assert.match(await page.getByRole('dialog').innerText(),/청소비는 새로 적립되지 않습니다/);
+        assert(await page.locator('.modal-backdrop').evaluate(el=>
+          Number(getComputedStyle(el).zIndex)>Number(getComputedStyle(document.getElementById('toast-region')).zIndex)));
         await page.keyboard.press('Tab');assert(await page.locator('.modal').evaluate(el=>el.contains(document.activeElement)));
         for(const width of [360,390,768,1440]){
           await page.setViewportSize({width,height:900});

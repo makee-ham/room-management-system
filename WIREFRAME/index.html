@@ -559,6 +559,8 @@
     @keyframes shimmer { to { background-position: -200% 0; } }
 
     .modal-backdrop { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 18px; background: rgba(10, 25, 39, .58); }
+    /* Keep the previous start notification behind the cancellation details. */
+    .modal-backdrop:has([data-action="cleaning-no-show-submit"]) { z-index: 301; }
     .modal { display: flex; flex-direction: column; width: min(560px, 100%); max-height: min(760px, calc(100vh - 36px)); max-height: min(760px, calc(100dvh - 36px)); overflow: hidden; border-radius: 16px; background: #fff; box-shadow: 0 30px 90px rgba(0,0,0,.25); }
     .modal-lg { width: min(760px, 100%); }
     .modal:has(.room-operations-editor) { width: min(960px, 100%); }
