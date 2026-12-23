@@ -68,6 +68,8 @@ await page.route(`${api}/**`,async route=>{
   if(method==='POST'&&path==='/v1/assignments/'+ids.target+'/cancel-no-show'){
     assert.equal(payload.expectedCurrentAssignmentId,ids.assignment);assert.equal(payload.expectedAttemptId,ids.attempt);
     assert.equal(payload.reasonCode,'GUEST_NO_SHOW');assert.equal(payload.confirmed,true);
+    assert.equal(payload.expectedAssignmentVersion,assignments[0].targetAssignmentVersion);
+    assert.equal(payload.expectedExecutionVersion,attempt.executionVersion);
     assignments=assignments.filter(a=>a.cleaningTargetId!==ids.target);
     return sendMutation({status:'cancelled',assignmentId:ids.assignment,cleaningTargetId:ids.target,attemptId:ids.attempt,reasonCode:'GUEST_NO_SHOW'});
   }
@@ -131,7 +133,15 @@ await page.route(`${api}/**`,async route=>{
   if(method==='POST'&&path.endsWith('/change')){const index=assignments.findIndex(item=>item.cleaningTargetId===ids.target);assert.equal(payload.expectedAssignmentVersion,assignments[index].targetAssignmentVersion);assignments[index]={...assignments[index],maidProfileId:payload.maidProfileId,maidDisplayName:'QA 메이드 2',sequenceNumber:payload.sequenceNumber,targetAssignmentVersion:assignments[index].targetAssignmentVersion+1};return sendMutation(assignments[index]);}
   if(method==='POST'&&path.endsWith('/unassign')){const found=assignments.find(item=>item.cleaningTargetId===ids.target2);assignments=assignments.filter(item=>item.cleaningTargetId!==ids.target2);return sendMutation(found);}
   if(method==='POST'&&path.includes('/assignment-change-requests/')&&path.endsWith('/decision')){changeRequests=changeRequests.map(item=>item.requestId===ids.request?{...item,status:payload.decision,decision:payload.decision,decisionReasonCode:payload.reasonCode,decidedAt:`${date}T10:00:00+09:00`}:item);return sendMutation(changeRequests[0]);}
-  if(method==='POST'&&path.endsWith('/start-with-lease')){assert.equal(payload.expectedExecutionVersion,attempt.executionVersion);attempt={...attempt,status:'in_progress',executionVersion:attempt.executionVersion+1,startedAt:`${date}T11:00:00+09:00`};return sendMutation({attempt,lease:{leaseId:'b0000000-0000-4000-8000-000000000001',version:1,attemptId:ids.attempt,assignmentId:ids.assignment,assignmentRevision:2,issuedAt:`${date}T11:00:00+09:00`,expiresAt:`${date}T13:00:00+09:00`,metadataExpiresAt:`${date}T13:00:00+09:00`,allowedActions:['complete_field_work']},serverTime:`${date}T11:00:00+09:00`});}
+  if(method==='POST'&&path.endsWith('/start-with-lease')){
+    assert.equal(payload.expectedExecutionVersion,attempt.executionVersion);
+    if(assignments[0]?.noShowCancellation){
+      const row=assignments[0];
+      row.targetStatus=row.attemptStatus='in_progress';
+      row.targetAssignmentVersion++;
+      row.noShowCancellation.executionVersion=attempt.executionVersion+1;
+    }
+    attempt={...attempt,status:'in_progress',executionVersion:attempt.executionVersion+1,startedAt:`${date}T11:00:00+09:00`};return sendMutation({attempt,lease:{leaseId:'b0000000-0000-4000-8000-000000000001',version:1,attemptId:ids.attempt,assignmentId:ids.assignment,assignmentRevision:2,issuedAt:`${date}T11:00:00+09:00`,expiresAt:`${date}T13:00:00+09:00`,metadataExpiresAt:`${date}T13:00:00+09:00`,allowedActions:['complete_field_work']},serverTime:`${date}T11:00:00+09:00`});}
   if(method==='POST'&&path.endsWith('/complete-field-work')){assert.equal(attempt.status,'in_progress');assert.deepEqual(payload,{expectedExecutionVersion:attempt.executionVersion,expectedAssignmentId:ids.assignment,expectedAssignmentRevision:attempt.assignmentRevision});if(invalidCompletion)return sendMutation({attempt:null});attempt={...attempt,status:'field_completed',executionVersion:attempt.executionVersion+1,fieldCompletedAt:`${date}T11:37:00+09:00`};return sendMutation({attempt});}
   if(method==='POST'&&path==='/v1/offline-events'){assert(payload.leaseId);assert(Number.isInteger(payload.serverOffsetMs));attempt={...attempt,status:'field_completed',executionVersion:attempt.executionVersion+1,fieldCompletedAt:`${date}T11:37:00+09:00`};return sendMutation({outcome:'applied',eventId:payload.eventId,attempt,receivedAt:new Date().toISOString(),metadataExpiresAt:new Date().toISOString()});}
   if(method==='POST'&&path.includes('/photo-slots/')&&path.includes('/photos/')&&path.endsWith('/upload')){if(uploadDelay){uploadsActive++;maxUploadsActive=Math.max(maxUploadsActive,uploadsActive);await new Promise(resolve=>setTimeout(resolve,uploadDelay));uploadsActive--;}if(failCollectionAfter!==null){if(failCollectionAfter===0){failCollectionAfter=null;return json(route,{error:{code:'UPLOAD_STORAGE_FAILED',message:'SAFE UPLOAD FAILURE'},requestId:'qa-upload-failure'},503);}failCollectionAfter--;}const parts=path.split('/'),slotId=parts[parts.indexOf('photo-slots')+1],photoItemId=parts.at(-2),slot=(path.includes(queueAttemptId)?queueSlots:photoSlots).find(item=>item.slotId===slotId);assert(slot);assert.equal(url.searchParams.get('expectedCollectionRevision'),String(slot.collectionRevision));assert.equal(url.searchParams.get('expectedItemRevision'),'0');const position=slot.photos.length,photoId=slot.slotKey==='extra-proof'?(position===0?ids.photo3:position===1?ids.photo4:`70000000-0000-4000-8000-${String(position+3).padStart(12,'0')}`):`71000000-0000-4000-8000-${String((path.includes(queueAttemptId)?10:photoSlots.indexOf(slot))*100+position+1).padStart(12,'0')}`;slot.collectionRevision+=1;slot.photoCount+=1;slot.uploadStatus='verified';slot.photos.push({photoItemId,itemRevision:1,displayOrder:position,photoId,photoVersion:1,uploadStatus:'verified',retentionPolicy:'cleaning_submission',retentionStartsAt:null,expiresAt:null,purgedAt:null,mediaAvailability:'available'});return sendMutation({operationId:crypto.randomUUID(),objectId:crypto.randomUUID(),attemptId:ids.attempt,targetSlotId:slotId,photoItemId,status:'accepted',leaseVersion:1,leaseExpiresAt:null,photoId,photoVersion:1,collectionRevision:slot.collectionRevision,itemRevision:1,uploadedAt:`${date}T11:45:00+09:00`,purgeAfter:null,expiresAt:null,retentionPolicy:'cleaning_submission',retentionStartsAt:null,purgedAt:null,compensationAllowed:false,quotaWarning:false});}
@@ -159,10 +169,24 @@ try{
     for(const role of ['maid','admin']){
       for(const enabled of [false,true]){
         resetMaid();requests.length=0;
-        attempt.status='in_progress';
-        Object.assign(assignments[0],{attemptStatus:'in_progress',targetStatus:'in_progress'});
+        const startHere=role==='maid'&&enabled;
+        if(!startHere){
+          attempt.status='in_progress';
+          Object.assign(assignments[0],{attemptStatus:'in_progress',targetStatus:'in_progress'});
+        }
         if(enabled)assignments[0].noShowCancellation={attemptId:attempt.attemptId,executionVersion:attempt.executionVersion};
         await setup(role);
+        if(startHere){
+          await review.waitFor();
+          await review.click();
+          await confirm.waitFor();
+          await page.getByRole('button',{name:'돌아가기',exact:true}).click();
+          assert.equal(writes().length,0);
+          await click('cleaning-start');await settled();
+          assert.equal(attempt.status,'in_progress');
+          await review.waitFor();
+          assert.equal(writes().length,1);
+        }
         if(role==='admin'){
           await page.locator('[data-action="cleaning-tab"][data-tab="progress"]').click();
           await page.getByRole('button',{name:'배정 관리',exact:true}).click();
