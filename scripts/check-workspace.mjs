@@ -1908,9 +1908,12 @@ for (const contract of [
   'function quickGridAnchorScrollLeft(',
   'reservation-demo-cross-month-516',
   'reservation-demo-cross-month-623',
-  '선택한 29일 기준',
+  '29일 객실별 간편 예약',
 ]) {
   if (!html.includes(contract)) throw new Error(`Quick reservation 29-day contract missing: ${contract}`);
+}
+if (html.includes('class="card quick-booking-summary"')) {
+  throw new Error('Quick reservation summary cards should not displace the booking grid.');
 }
 if (html.includes('function quickMonthDates(') || html.includes('function reservationInMonth(')) {
   throw new Error('Legacy month-bounded quick reservation helpers remain.');
