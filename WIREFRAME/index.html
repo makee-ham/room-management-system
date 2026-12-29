@@ -3245,20 +3245,20 @@
         }
       };
       const SCENARIOS = {
-        0: { title:'기본 운영판', role:'admin', view:'today', next:'오늘 조치 큐와 일별 객실 현황을 탐색하세요.' },
+        0: { title:'기본 운영판', role:'admin', view:'rooms', next:'일별 객실 현황을 탐색하세요.' },
         1: { title:'다음 주 근무 가능일 상시 제출', role:'maid', view:'schedule', next:'월·화·목·금을 선택하고 다음 주 가능일을 제출하세요.' },
         2: { title:'자동 청소대상 → 담당 지정 → 통보', role:'admin', view:'cleaning', next:'자동·직접 등록 대상을 확인하고 담당을 지정하세요.' },
         3: { title:'구역별 사진 → 업로드 실패/재시도 → 제출', role:'maid', view:'my', next:'528호 청소 상세에서 인증 사진을 완료하세요.' },
         4: { title:'전체 검수 → 승인 또는 반려·재청소', role:'admin', view:'cleaning', next:'검수 대상 목록 탭에서 639호 전체 제출을 검수하세요.' },
         5: { title:'촛불 1개 입실 차단 → 회수 → 준비 완료', role:'admin', view:'rooms', next:'350호 상세에서 촛불 1개를 회수하세요.' },
         6: { title:'레이트 체크아웃 → PIN·청소 충돌 해결', role:'admin', view:'rooms', next:'332호 영향 확인에서 조율·재계획·PIN 교체를 완료하세요.' },
-        7: { title:'메이드 담당 취소 요청 → 관리자 결정', role:'admin', view:'today', next:'취소 요청 카드에서 승인 또는 거절하고 후속 처리를 고르세요.' },
+        7: { title:'메이드 담당 취소 요청 → 관리자 결정', role:'admin', view:'rooms', next:'알림함에서 담당 취소 요청을 열어 처리하세요.' },
         8: { title:'활성 예약 → 연박 청소 → 배정 준비 작업', role:'admin', view:'rooms', next:'142호 상세에서 연박 청소를 생성하세요.' },
         9: { title:'메이드 비활성 → 인계 → 업로드 전용', role:'admin', view:'maids', next:'김민지1 상세에서 영향을 확인하고 비활성 처리하세요.' },
         10:{ title:'메이드별 지급 진행 → 외부 송금 완료 기록', role:'admin', view:'maids', next:'주급 정산에서 한 메이드의 지급 진행을 시작하고 외부 송금 완료까지 기록하세요.' },
         11:{ title:'컴플레인 판정 → 확인/이의 → 종결', role:'admin', view:'maids', next:'김민지1 컴플레인 상세에서 판정하세요.' },
         12:{ title:'날짜·필터·스크롤 복원', role:'admin', view:'rooms', next:'날짜와 필터를 바꾼 뒤 객실 상세에 들어갔다가 돌아오세요.' },
-        13:{ title:'목록 4상태와 오래된 데이터 행동 잠금', role:'admin', view:'today', next:'목록 상태 선택에서 불러오기·0건·필터 없음·오류를 전환하세요.' },
+        13:{ title:'목록 4상태와 오래된 데이터 행동 잠금', role:'admin', view:'rooms', next:'목록 상태 선택에서 불러오기·0건·필터 없음·오류를 전환하세요.' },
         14:{ title:'전날 미배정·미완료 청소 다음 날 이월', role:'admin', view:'cleaning', next:'전일 이월된 청소의 담당과 진행 중인 사진이 유지되는지 확인하세요.' }
       };
 
@@ -3971,7 +3971,7 @@
       function safeLiveActor(value){if(!value||!['developer','admin','maid'].includes(value.role)||typeof value.profileId!=='string'||typeof value.displayName!=='string')return null;return {authUserId:String(value.authUserId||''),profileId:value.profileId,displayName:value.displayName,role:value.role,mustChangePassword:!!value.mustChangePassword};}
       function sameLiveActorIdentity(left,right){const a=safeLiveActor(left),b=safeLiveActor(right);return !!a&&!!b&&a.profileId===b.profileId&&a.role===b.role&&(!a.authUserId||!b.authUserId||a.authUserId===b.authUserId);}
       function liveActorSession(actor=safeLiveActor(state?.remote?.auth?.user)){return actor?{id:actor.profileId,role:actor.role,name:actor.displayName,maidId:null}:null;}
-      function defaultLiveView(role){return role==='admin'?'today':role==='developer'?'overview':'my';}
+      function defaultLiveView(role){return role==='admin'?'rooms':role==='developer'?'overview':'my';}
       function requestedLiveView(role){const requested=new URLSearchParams(location.search).get('view');const allowed=role==='admin'?liveAdminNav:role==='developer'?liveDeveloperNav:liveMaidNav;return allowed.some(item=>item.id===requested)?requested:null;}
       function syncLiveViewUrl(){if(state.remote.auth.status==='authenticated')syncUrlState();}
       function liveRouteSnapshot(scrollY=modalPageScrollY??window.scrollY){
@@ -4006,7 +4006,8 @@
       }
       let liveHistoryRestoreSequence=0;
       async function restoreLiveHistory(entry){
-        const sequence=++liveHistoryRestoreSequence,route=historyTraversalOverride||entry.route,actor=state.remote.auth.user;
+        const sequence=++liveHistoryRestoreSequence,previous=historyTraversalOverride||entry.route,actor=state.remote.auth.user;
+        const route=previous.role==='admin'&&previous.view==='today'?{...previous,view:'rooms',scrollY:0}:previous;
         historyTraversalOverride=null;historyTraversalPending=false;
         if(!actor||route.actorId!==actor.profileId||route.role!==actor.role){rawCloseModal();syncLiveViewUrl();return;}
         const allowed=currentNav().some(item=>item.id===route.view);if(!allowed)return;
@@ -5063,7 +5064,7 @@
       function baseState(scenario = 0) {
         const cfg = SCENARIOS[scenario] || SCENARIOS[0];
         return {
-          scenario:Number(scenario), role:cfg.role, currentMaidId:'m1', adminView:cfg.role === 'admin' ? cfg.view : 'today', maidView:cfg.role === 'maid' ? cfg.view : 'my', liveView:'rooms',
+          scenario:Number(scenario), role:cfg.role, currentMaidId:'m1', adminView:cfg.role === 'admin' ? cfg.view : 'rooms', maidView:cfg.role === 'maid' ? cfg.view : 'my', liveView:'rooms',
           detail:null, returnContext:null, demoOpen:false, time:'10:32', network:'online', listMode:'data', loggedIn:false, authSession:null, loginMode:'normal', remote:initialRemoteState(),
           selectedDate:'2026-08-15', calendarMonth:'2026-08', calendarContext:null, reservationWeekStart:'2026-08-10', reservationWeekRoom:null, roomFilter:'all', roomTypeFilter:'all', roomNumberSort:'default', roomSearch:'', selectedDrafts:[], reservationSaved:false,
           quickReservationAnchorDate:'2026-08-15', quickReservationFollowsToday:true, quickReservationType:'all', quickReservationSearch:'', quickGridScrollLeft:null, quickGridScrollTop:0, quickReservationFullscreen:false, quickLastCreated:null,
@@ -5267,7 +5268,7 @@
       }
 
       const adminNav = [
-        {id:'today',label:'오늘',icon:'home'}, {id:'rooms',label:'객실',icon:'rooms'}, {id:'quickReservation',label:'간편 예약',mobileLabel:'예약',icon:'calendar'}, {id:'cleaning',label:'청소',icon:'briefcase'}, {id:'maids',label:'메이드',icon:'users'}, {id:'more',label:'더보기',icon:'more'}
+        {id:'rooms',label:'객실',icon:'rooms'}, {id:'quickReservation',label:'간편 예약',mobileLabel:'예약',icon:'calendar'}, {id:'cleaning',label:'청소',icon:'briefcase'}, {id:'maids',label:'메이드',icon:'users'}, {id:'more',label:'더보기',icon:'more'}
       ];
       const maidNav = [
         {id:'my',label:'내 업무',icon:'briefcase'}, {id:'schedule',label:'근무 일정',icon:'calendar'}, {id:'done',label:'청소 내역',icon:'check'}, {id:'pay',label:'주급',icon:'wallet'}, {id:'more',label:'더보기',icon:'more'}
@@ -6954,7 +6955,7 @@
         if(Number(route.scenario)!==Number(state.scenario)){protectedPinOverrides.clear();state=makeScenario(Number(route.scenario)||0);hydrateTemplateSnapshotsForState();}
         const authSession=syncAuthState(state);
         if(authSession?.role==='maid'&&MAIDS.some(maid=>maid.id===authSession.maidId)){state.currentMaidId=authSession.maidId;syncSignedInMaidAvailability();}
-        if(state.role==='admin'&&adminNav.some(item=>item.id===route.view))state.adminView=route.view;
+        if(state.role==='admin')state.adminView=adminNav.some(item=>item.id===route.view)?route.view:'rooms';
         if(state.role==='maid'&&maidNav.some(item=>item.id===route.view))state.maidView=route.view;
         if(/^2026-08-(0[1-9]|[12]\d|3[01])$/.test(route.date||''))applyOperationalDate(state,route.date);
         const routeRoomFilter=normalizeRoomFilter(route.filter);
@@ -7472,7 +7473,7 @@
         let special='';
         if (no==='350') special=`<section class="card card-pad"><div class="section-head"><h3>입실 준비 조건</h3>${statusBadge(p.status,p.tone)}</div><div class="info-grid"><div class="info-item"><span>청소 검수</span><strong>${state.jobs['350']==='approved'?'승인':'미검수'}</strong></div><div class="info-item"><span>촛불 전체 수량</span><strong>${state.candles['350']}개</strong></div><div class="info-item"><span>운영 상태</span><strong>정상</strong></div><div class="info-item"><span>미해결 차단</span><strong>${state.candles['350']>0?'촛불 회수 필요':'없음'}</strong></div></div>${state.candles['350']>0?`<div style="margin-top:12px">${button('촛불 1개 회수','recover-candle','danger',isLocked()?'disabled':'')}</div>`:`<div class="notice notice-success" style="margin:12px 0 0">${timeMinutes(state.time)>=timeMinutes('16:00')?'입실 시각 후 조건이 해소되어 예약상 투숙 중 전이를 한 번 기록했습니다.':'검수 승인·촛불 0·차단 없음으로 입실 준비가 완료됐습니다.'}</div>`}</section>`;
         if (no==='332'&&state.conflict==='active') special=`<section class="card card-pad"><div class="section-head"><h3>레이트 체크아웃·청소 출입 충돌</h3>${statusBadge('즉시 조치','red','alert')}</div><p>11:00 자동 체크아웃 뒤 PIN이 조회되고 청소가 시작된 상태에서 체크아웃이 13:00으로 변경됐습니다. 단순 재잠금으로 해결할 수 없습니다.</p><div class="info-grid"><div class="info-item"><span>변경 전 / 후</span><strong>11:00 → 13:00</strong></div><div class="info-item"><span>PIN 조회</span><strong>11:06 · 김민지1</strong></div><div class="info-item"><span>수행 단계</span><strong>청소 중</strong></div><div class="info-item"><span>필요 항목</span><strong>조율 · 재계획 · PIN 교체</strong></div></div><div style="margin-top:12px">${button('영향 확인·충돌 해결','resolve-conflict','danger',isLocked()?'disabled':'')}</div></section>`;
-        if (no==='142') special=`<section class="card card-pad"><div class="section-head"><h3>현재 예약 · 연박 청소</h3>${statusBadge('예약상 투숙 중','neutral')}</div><p>연박 청소는 투숙객 요청이 있을 때만 만들며 예약 점유를 종료하거나 다음 예약 입실 준비로 사용하지 않습니다.</p>${state.stayoverCreated?`<div class="notice notice-success">연박 청소 배정 준비 작업이 관리자 내일 배정 목록에 추가됐습니다.</div>${button('오늘 운영 보기','go-today','outline')}`:button('연박 청소 생성','create-stayover','primary',isLocked()?'disabled':'')}</section>`;
+        if (no==='142') special=`<section class="card card-pad"><div class="section-head"><h3>현재 예약 · 연박 청소</h3>${statusBadge('예약상 투숙 중','neutral')}</div><p>연박 청소는 투숙객 요청이 있을 때만 만들며 예약 점유를 종료하거나 다음 예약 입실 준비로 사용하지 않습니다.</p>${state.stayoverCreated?`<div class="notice notice-success">연박 청소 배정 준비 작업이 관리자 내일 배정 목록에 추가됐습니다.</div>${button('객실 현황 보기','nav','outline','data-view="rooms"')}`:button('연박 청소 생성','create-stayover','primary',isLocked()?'disabled':'')}</section>`;
         return renderCoach()+renderNetworkNotice()+detailHeader(`${no}호 · 데모`,type.name)+`<div class="detail-grid"><div class="detail-stack">${special}<section class="card card-pad"><h3>예약·일정</h3><div class="info-grid"><div class="info-item"><span>체크인 일시</span><strong>${room.checkin}</strong></div><div class="info-item"><span>체크아웃 일시</span><strong>${room.checkout}</strong></div><div class="info-item"><span>청소요금 · 8월 시트</span><strong>${money(type.rate)}</strong></div><div class="info-item"><span>예상시간 · 데모</span><strong>${type.minutes}분</strong></div></div>${no==='211'?`<div class="notice notice-info" style="margin:12px 0 0"><strong>고객 이름</strong>&nbsp; 홍길동 (데모) · 관리자 예약 상세에서만 표시</div>`:''}</section></div><aside class="detail-stack"><section class="card card-pad"><h3>객실 변경 이력</h3>${renderTimeline(no)}</section><section class="card card-pad"><h3>객실 비밀번호</h3><p class="cell-sub">목록·알림·영속 저장소에는 원문을 두지 않습니다.</p><div class="pin-box"><span class="pin-value">••••</span>${button('변경 이력','demo-info','outline')}</div></section></aside></div>`;
       }
 
@@ -8115,14 +8116,14 @@
           if(state.remote.cleaning?.inspectionDetail){const roomNumber=state.remote.cleaning.inspectionDetail.submission?.reviewContext?.roomNumber;return roomNumber?`${roomNumber}호 청소 상세`:'청소 상세';}
           if(state.role==='admin'&&state.detail?.type==='liveMaid')return `${liveAccountDisplayName(state.detail.id)} 상세`;
           if(state.remote.cleaning?.focusRoomId){const room=liveRoomById(state.remote.cleaning.focusRoomId);if(room)return `${room.roomNumber}호 청소 상세`;}
-          const admin={today:'오늘 할 일',rooms:'객실 현황',quickReservation:'간편 예약',cleaning:'청소',maids:'메이드',more:'더보기'},maid={my:'내 업무',schedule:'근무 일정',done:'청소 내역',pay:'주급',more:'더보기'},developer={overview:'운영 상태',rooms:'객실 관리',accounts:'계정 관리',more:'더보기'};
+          const admin={rooms:'객실 현황',quickReservation:'간편 예약',cleaning:'청소',maids:'메이드',more:'더보기'},maid={my:'내 업무',schedule:'근무 일정',done:'청소 내역',pay:'주급',more:'더보기'},developer={overview:'운영 상태',rooms:'객실 관리',accounts:'계정 관리',more:'더보기'};
           return (state.role==='admin'?admin:state.role==='maid'?maid:developer)[currentView()]||'객실관리';
         }
         if (state.detail) {
           const historyRoom=cleaningHistoryRecord(state.detail.id)?.room,map={room:`${state.detail.id}호 객실 상세`,cleaning:`${state.detail.id}호 청소 상세`,cleaningHistory:`${historyRoom?`${historyRoom}호`:'과거'} 청소 이력`,maid:`${maidById(state.detail.id)?.name||'메이드'} 상세`,complaint:'컴플레인·벌점 상세',pay:'주급 정산 상세',templates:'청소 템플릿 설정',template:'청소 템플릿 상세'};
           return map[state.detail.type]||'상세';
         }
-        const admin={today:'오늘 할 일',rooms:'객실 현황',quickReservation:'간편 예약',cleaning:'청소',maids:'메이드',more:'더보기'};
+        const admin={rooms:'객실 현황',quickReservation:'간편 예약',cleaning:'청소',maids:'메이드',more:'더보기'};
         const maid={my:'내 업무',schedule:'다음 주 근무 가능일',done:'청소 내역',pay:'내 주급',more:'더보기'};
         return (state.role==='admin'?admin:maid)[currentView()]||'객실관리';
       }
@@ -8139,7 +8140,6 @@
             if(state.remote.payroll?.detail)return renderLivePayrollDetail(state.remote.payroll.detail);
             if(state.remote.complaints?.detail)return renderLiveComplaintDetail(state.remote.complaints.detail);
             if(view==='maids'&&state.detail?.type==='liveMaid')return renderLiveMaidDetail(state.detail.id);
-            if(view==='today')return renderLiveAdminToday();
             if(view==='rooms')return renderLiveRooms();
             if(view==='quickReservation')return renderLiveReservations();
             if(view==='maids')return renderLiveMaids();
@@ -8160,7 +8160,6 @@
         if(LIVE_BUILD)return renderLogin();
         if (state.detail) return renderDetail();
         if (state.role==='admin') {
-          if (state.adminView==='today') return renderAdminToday();
           if (state.adminView==='rooms') return renderRooms();
           if (state.adminView==='quickReservation') return renderQuickReservation();
           if (state.adminView==='cleaning') return renderCleaningHub();
@@ -16059,7 +16058,7 @@
       document.addEventListener('input',event=>{if(event.target.id==='post-issue-memo'){const draft=livePostRecords().get(event.target.dataset.source)?.draft;if(draft&&!draft.busy&&!draft.revision)draft.memo=event.target.value;}});
       document.addEventListener('change',event=>{const input=event.target.closest?.('[data-post-issue-files]');if(!input||!cleaningActor())return;const id=input.dataset.postIssueFiles,draft=livePostRecords().get(id)?.draft,files=[...(input.files||[])];input.value='';if(!draft||draft.busy)return;if(files.length+draft.files.length>10){toast('남은 '+(10-draft.files.length)+'장 이하로 선택하세요.','error');return;}if(files.some(file=>!CLEANING_PHOTO_INPUT_MIMES.includes(file.type))){toast(livePhotoErrorCopy({localPhotoPreflight:'type'}),'error');return;}for(const file of files)draft.files.push({id:crypto.randomUUID(),key:crypto.randomUUID(),file,blob:null,headers:null,accepted:false});openLivePostDraft(id);});
 
-      const rebuiltActions=new Set(['demo-instruction-save','toggle-demo','reset','switch-role','nav','filter-rooms','filter-room-type','back','close-modal','backdrop-close','room-detail','cleaning-detail','maid-detail','complaint-detail','pay-detail','admin-pay-detail','template','template-detail','template-back-list','template-edit','template-cancel-edit','template-review','template-save','inspection-photo','open-room-export','export-rooms-csv','export-rooms-xls','open-calendar','open-pay-calendar','open-work-history-calendar','calendar-backdrop','calendar-close','calendar-month','calendar-select','calendar-today','date-shift','date-today','toggle-section','clear-room-filters','edit-room-info','save-room-info','pin-show','pin-hide','pin-edit','pin-clear','pin-random','pin-review','pin-back','pin-save','room-reservation-status','reservation-edit','new-reservation','save-reservation-v2','create-stayover','confirm-stayover','toggle-room-cleaning','confirm-room-cleaning-on','confirm-room-cleaning-off','complete-checkout-inspection','confirm-checkout-inspection','operation-status','confirm-operation-stop','resume-operation','candle-change','task-candle-change','direct-assign','confirm-direct-assign','cleaning-tab','assignment-type-filter','admin-maid-tab','go-today','go-workforce','go-work-history','go-payroll','go-complaints','go-cleaning-drafts','go-cleaning-assignment','go-inspection','go-open','go-schedule','go-my','go-maid-pay','toggle-maid-pay-week','clear-maid-pay-week','new-cleaning','confirm-new-cleaning','toggle-week-day','submit-week-availability','edit-week-availability','save-assignments','set-availability','change-availability','confirm-off-active','claim-job','confirm-claim','start-cleaning','confirm-start','capture-task-photo','choose-task-photo','remove-task-photo','remove-task-photo-item','retry-task-photo','retry-all-task-photos','field-complete-v2','submit-cleaning-v2','approve-inspection-v2','reject-inspection-v2','confirm-approve-v2','confirm-reject-v2','toggle-payment','confirm-toggle-payment','confirm-finish-payment','mark-payment-check','confirm-payment-open-v2','confirm-reverse-payment','delete-complaint','undo-complaint','publish-selected','confirm-publish','retry-network','alerts','audit-log','rates','logout','request-cancel','confirm-request-cancel','cancel-review','confirm-cancel','rule-complaint-v2','ack-complaint','object-complaint','confirm-objection','close-complaint-v2','correct-complaint-v2','confirm-correct-complaint-v2','reclean-existing','demo-info','notification-permission','confirm-notification-permission']);
+      const rebuiltActions=new Set(['demo-instruction-save','toggle-demo','reset','switch-role','nav','filter-rooms','filter-room-type','back','close-modal','backdrop-close','room-detail','cleaning-detail','maid-detail','complaint-detail','pay-detail','admin-pay-detail','template','template-detail','template-back-list','template-edit','template-cancel-edit','template-review','template-save','inspection-photo','open-room-export','export-rooms-csv','export-rooms-xls','open-calendar','open-pay-calendar','open-work-history-calendar','calendar-backdrop','calendar-close','calendar-month','calendar-select','calendar-today','date-shift','date-today','toggle-section','clear-room-filters','edit-room-info','save-room-info','pin-show','pin-hide','pin-edit','pin-clear','pin-random','pin-review','pin-back','pin-save','room-reservation-status','reservation-edit','new-reservation','save-reservation-v2','create-stayover','confirm-stayover','toggle-room-cleaning','confirm-room-cleaning-on','confirm-room-cleaning-off','complete-checkout-inspection','confirm-checkout-inspection','operation-status','confirm-operation-stop','resume-operation','candle-change','task-candle-change','direct-assign','confirm-direct-assign','cleaning-tab','assignment-type-filter','admin-maid-tab','go-workforce','go-work-history','go-payroll','go-complaints','go-cleaning-drafts','go-cleaning-assignment','go-inspection','go-open','go-schedule','go-my','go-maid-pay','toggle-maid-pay-week','clear-maid-pay-week','new-cleaning','confirm-new-cleaning','toggle-week-day','submit-week-availability','edit-week-availability','save-assignments','set-availability','change-availability','confirm-off-active','claim-job','confirm-claim','start-cleaning','confirm-start','capture-task-photo','choose-task-photo','remove-task-photo','remove-task-photo-item','retry-task-photo','retry-all-task-photos','field-complete-v2','submit-cleaning-v2','approve-inspection-v2','reject-inspection-v2','confirm-approve-v2','confirm-reject-v2','toggle-payment','confirm-toggle-payment','confirm-finish-payment','mark-payment-check','confirm-payment-open-v2','confirm-reverse-payment','delete-complaint','undo-complaint','publish-selected','confirm-publish','retry-network','alerts','audit-log','rates','logout','request-cancel','confirm-request-cancel','cancel-review','confirm-cancel','rule-complaint-v2','ack-complaint','object-complaint','confirm-objection','close-complaint-v2','correct-complaint-v2','confirm-correct-complaint-v2','reclean-existing','demo-info','notification-permission','confirm-notification-permission']);
       ['go-cleaning-archive','archive-range','cleaning-history-detail','cleaning-history-photo','clear-cleaning-history-search','open-room-pin-sheet-sync','confirm-room-pin-sheet-sync'].forEach(action=>rebuiltActions.add(action));
       ['focus-assignment-room','quick-reservation-edit','quick-month-shift','quick-month-today','quick-reservation-enter-fullscreen','quick-reservation-exit-fullscreen','quick-reservation-undo','reservation-week-shift','open-reservation-week-calendar','reservation-add','reservation-guest-change','reservation-room-move','confirm-reservation-room-move','cancel-cleaning-target','confirm-cancel-cleaning-target','reservation-cancel-review','confirm-reservation-cancel'].forEach(action=>rebuiltActions.add(action));
       ['random-assignments','undo-random-assignment'].forEach(action=>rebuiltActions.add(action));
@@ -16779,7 +16778,6 @@
           requestAnimationFrame(()=>document.querySelector(`[data-action="admin-pay-week"][data-week="${state.adminPayWeek}"]`)?.focus());
           return;
         }
-        if(a==='go-today'){if(liveMode()){state.liveView='today';syncLiveViewUrl('today');render();return;}pushPageTransition(()=>{state.detail=null;state.adminView='today';});return;}
         if(a==='go-workforce'){if(liveMode()){state.liveView='maids';state.adminMaidTab='workforce';syncLiveViewUrl('maids');render();return;}pushPageTransition(()=>{state.detail=null;state.adminView='maids';state.adminMaidTab='workforce';});return;}
         if(a==='go-work-history'){if(liveMode()){state.liveView='maids';state.adminMaidTab='history';syncLiveViewUrl('maids');render();void loadLiveWorkHistory();return;}pushPageTransition(()=>{state.detail=null;state.adminView='maids';state.adminMaidTab='history';});return;}
         if(a==='go-payroll'){if(liveMode()){state.remote.payroll.detail=null;state.liveView=state.role==='admin'?'maids':'pay';if(state.role==='admin')state.adminMaidTab='pay';syncLiveViewUrl(state.liveView);render();void loadLivePayroll({weekStart:/^\d{4}-\d{2}-\d{2}$/.test(el.dataset.week||'')?el.dataset.week:state.remote.payroll.weekStart||liveClosedPayrollWeekStart()});return;}const week=/^\d{4}-\d{2}-\d{2}$/.test(el.dataset.week||'')&&adminPayWeeks().some(item=>item.start===el.dataset.week)?el.dataset.week:null;pushPageTransition(()=>{state.detail=null;state.adminView='maids';state.adminMaidTab='pay';if(week)state.adminPayWeek=week;});return;}
@@ -17326,7 +17324,6 @@
           if(chosen==='hold'){state.jobs[no]='hold';}
           appendEvent(`${maid} 담당 취소 요청 처리`,chosen==='deny'?`거절 · ${no}호 담당 유지`:`승인 · ${no}호 ${chosen}`);closeModal();render();focusAfterRender('[data-key="cancel"]');toast('결정과 카드·타임라인을 함께 갱신했습니다.');
         }
-        else if(a==='go-today'){state.detail=null;state.adminView='today';render();}
         else if(a==='deactivate-maid')openDeactivate();
         else if(a==='confirm-deactivate'){const choice=document.querySelector('input[name="maid-handling"]:checked')?.value||'finish';state.maidStatus='업로드 전용 · 24시간';state.handoff=choice;appendEvent('김민지1 비활성 처리 시작',choice==='finish'?'현재 작업 마무리 허용':'즉시 중단 · 인계');closeModal();render();toast('신규 업무·새 PIN을 차단하고 인계 상태를 반영했습니다.');}
         else if(a==='start-payment'){if(state.role!=='admin'){toast('지급 상태 변경은 관리자만 할 수 있습니다.','error');return;}const paidAmount=maidPayAmount('김민지1','2026-08-03');showModal({title:'지난주 전액 지급 진행을 선점할까요?',subtitle:'실제 송금은 앱 밖에서 진행합니다.',body:`<div class="info-grid"><div class="info-item"><span>메이드</span><strong>김민지1</strong></div><div class="info-item"><span>전액</span><strong>${money(paidAmount)} · 객실별 합계</strong></div></div><div class="notice notice-warning" style="margin:14px 0 0">536호 폭탄방은 그 객실 기본 20,000원에 추가 20,000원만 반영됐습니다. PAYING 전환 시 금액·수익 ID·관리자를 잠그고 다른 관리자의 재지급을 막습니다.</div>`,confirmLabel:'지급 진행',confirmAction:'confirm-payment'});}
@@ -17382,7 +17379,7 @@
         if(e.target.id==='login-form'){
           e.preventDefault();e.stopImmediatePropagation();const loginId=document.getElementById('login-id')?.value.trim()||'',password=document.getElementById('login-password')?.value||'';
           if(liveMode()){if(state.remote.auth.status==='signing-in')return;void loginWithApi(loginId,password,!!document.getElementById('remember-login')?.checked);return;}
-          const account=authAccounts().find(item=>item.id===loginId.toLowerCase()&&item.password===password);if(!account){state.loginMode='error';render();requestAnimationFrame(()=>document.getElementById('login-id')?.focus());return;}writeAuthSession(account);state.loginMode='normal';state.detail=null;state.adminView='today';state.maidView='my';syncAuthState(state);syncSignedInMaidAvailability();render();toast(`${account.role==='admin'?'관리자':account.name} 계정으로 로그인했습니다.`);return;
+          const account=authAccounts().find(item=>item.id===loginId.toLowerCase()&&item.password===password);if(!account){state.loginMode='error';render();requestAnimationFrame(()=>document.getElementById('login-id')?.focus());return;}writeAuthSession(account);state.loginMode='normal';state.detail=null;state.adminView='rooms';state.maidView='my';syncAuthState(state);syncSignedInMaidAvailability();render();toast(`${account.role==='admin'?'관리자':account.name} 계정으로 로그인했습니다.`);return;
         }
         if(e.target.id==='live-password-form'){
           e.preventDefault();e.stopImmediatePropagation();if(!liveMode()||state.remote.auth.status==='changing-password')return;
@@ -17422,7 +17419,8 @@
         state=makeScenario(Number(params.get('scenario'))||0);hydrateTemplateSnapshotsForState();
         if(['admin','maid'].includes(params.get('role')))state.role=params.get('role');
         if(state.detail&&!detailAllowedForRole(state.detail.type,state.role))state.detail=null;
-        if(state.role==='admin'&&adminNav.some(n=>n.id===params.get('view')))state.adminView=params.get('view');
+        if(state.role==='admin'&&params.get('view')==='today')state.adminView='rooms';
+        else if(state.role==='admin'&&adminNav.some(n=>n.id===params.get('view')))state.adminView=params.get('view');
         if(state.role==='maid'&&maidNav.some(n=>n.id===params.get('view')))state.maidView=params.get('view');
         if(/^2026-08-(0[1-9]|[12]\d|3[01])$/.test(params.get('date')||''))applyOperationalDate(state,params.get('date'));
         if(['today','tomorrow'].includes(params.get('cleaningDay'))){state.cleaningTab=`assignment-${params.get('cleaningDay')}`;syncAssignmentDateForCleaningTab(state);}
