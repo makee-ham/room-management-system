@@ -2515,12 +2515,17 @@ for(const contract of [
 }
 const rawCloseModalSource=html.match(/function rawCloseModal\([^]*?\n\s*}\n\s*function dismissModal/)?.[0]||'';
 if(rawCloseModalSource.includes('clearCleaningPhotoUrls()'))throw new Error('Generic modal close must not revoke inspection photo URLs.');
+const adminMenu = html.slice(html.indexOf('const adminNav = ['), html.indexOf('const maidNav = ['));
+if ([...adminMenu.matchAll(/id:'([^']+)'/g)].map(match=>match[1]).join(',') !== 'rooms,quickReservation,cleaning,maids,more'
+    || html.includes('return renderLiveAdminToday();') || html.includes('return renderAdminToday();')) {
+  throw new Error('Admin navigation must open rooms and omit the retired Today dashboard.');
+}
 if(!html.includes('clearLivePinReveal();clearActiveCleaningPhotoUrls();clearCleaningPhotoUrls();'))throw new Error('Session cleanup must revoke inspection photo URLs.');
 for(const contract of [
-  "function defaultLiveView(role){return role==='admin'?'today':role==='developer'?'overview':'my';}",
+  "function defaultLiveView(role){return role==='admin'?'rooms':role==='developer'?'overview':'my';}",
   'const liveAdminNav=adminNav;',
   'const liveMaidNav=maidNav;',
-  'function renderLiveAdminToday(){',
+  "previous.role==='admin'&&previous.view==='today'",
   "const LIVE_ROOM_TYPE_ORDER=Object.freeze(['standard','premium','oceanPremium','oceanFamily']);",
   "const LIVE_ROOM_TYPE_LABELS=Object.freeze({standard:'스탠다드',premium:'프리미어',oceanPremium:'파셜 오션뷰',oceanFamily:'패밀리 투룸'});",
   'catalogOrder=new Map(ROOM_CATALOG.map(([roomNo],index)=>[roomNo,index]))',
@@ -2558,7 +2563,9 @@ for(const contract of [
   'pin-sync-events`',
   "mutationApiRequest(thisWeek?'/v1/availability/change-requests':'/v1/availability/submissions',{body})",
   'function renderLivePendingView(view){',
-  "if(view==='today')return renderLiveAdminToday();",
+  "if(view==='rooms')return renderLiveRooms();",
+  "if (state.adminView==='rooms') return renderRooms();",
+  "state.adminView='rooms';state.maidView='my';",
   "if(view==='quickReservation')return renderLiveReservations();",
   "if(view==='my')return renderLiveMaidMy();",
   "if(view==='schedule')return renderLiveMaidSchedule();",
