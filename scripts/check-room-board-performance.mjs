@@ -84,6 +84,8 @@ async function fixture(html,{timed=false,arrivals=false}={}){
     if(path==='reservations'&&url.searchParams.has('from')){const from=url.searchParams.get('from'),to=url.searchParams.get('to');assert((Date.parse(to)-Date.parse(from))<=31*86400000);
       if(arrivals&&!from.startsWith(day)){control.chunks??=[];control.chunks.push([from,to]);}
     }
+    if(/^rooms\/[0-9a-f-]+$/.test(path))return reply({room:rooms.find(r=>r.id===path.split('/')[1])});
+    if(/^rooms\/[^/]+\/(events|reports|operation-blocks)$/.test(path))return reply({roomId:path.split('/')[1],items:[],nextCursor:null,roomStateVersion:1});
     if(path.endsWith('/issues'))return reply({roomId:rooms[0].id,items:[{description:'창문 열어 두었습니다. 입실 전 확인 부탁드립니다.'}],nextCursor:null});if(path==='rooms'){
       const {mode,version,hold}=control;
       reads.push(date);
@@ -114,20 +116,29 @@ async function fixture(html,{timed=false,arrivals=false}={}){
     const payload={'auth/me':{user},'room-types':{items:[]},'notifications/unread-count':{unreadCount:0},notifications:{notifications:[],nextCursor:null},
       accounts:{accounts:[],nextCursor:null},reservations:{reservations:arrivals?bookings:[],nextCursor:null,serverTime:now},assignments:{assignments:[]},inspections:{submissions:[],nextCursor:null},
       payroll:{payroll:[],nextCursor:null},'assignment-change-requests':{requests:[],nextCursor:null}}[path];
-    if(!payload)errors.push('unexpected read');
+    if(!payload)errors.push('unexpected read '+path);
     return reply(payload||{});
   });
   control.today=day;
-  return {page,control,reads,start:()=>page.goto(origin+'/index.html?view=rooms'),close:async()=>{await ctx.close();assert.deepEqual(errors,[]);}};
+  return {page,control,reads,start:async()=>{
+    await page.goto(origin+'/index.html?view=rooms');
+    if(!arrivals)await page.locator('[data-room-section="all"]').click();
+  },close:async()=>{await ctx.close();assert.deepEqual(errors,[]);}};
 }
 const bookings=[0,1,2,3,4].map(i=>({id:'booking-'+i,version:1,roomId:rooms[i].id,guestCount:i===0?4:2,reservationType:'stay',status:i===3?'cancelled':'active',actualCheckInAt:i===1?now:null,checkInAt:(i===4?next:day)+'T'+(i===0?'15':'16')+':00:00+09:00',checkOutAt:next+'T'+(i===0?'12':'11')+':00:00+09:00'}));
 async function verifyArrivals(){
   const f=await fixture(hook(source),{arrivals:true}),p=f.page;
   p.on('pageerror',e=>console.log('error',e.message));await f.start();
-  await p.locator('[data-card-edit]').first().waitFor();await wait(650);
+  await p.locator('[data-room-section="arrivals"][aria-pressed="true"]').waitFor();await wait(650);
   for(const width of [1440,390,360]){
   await p.setViewportSize({width,height:880});
   await p.locator('[data-room-section="all"]').click();await wait(300);
+  await p.locator('.room-list-identity').first().click();
+  const dialog=p.locator('.catalog-dialog');await dialog.waitFor();
+  for(const title of ['전체 상세','객실 정보','예약 정보','객실 상태','고정 메모','특이사항'])assert((await dialog.innerText()).includes(title),title);
+  assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await dialog.locator('header [data-action="back"]').first().click();
+  await p.locator('[data-room-section="all"][aria-pressed="true"]').waitFor();
   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await p.locator('[data-room-section="arrivals"]').click();await wait(220);
   const rows=p.locator('article.arrival-row');
