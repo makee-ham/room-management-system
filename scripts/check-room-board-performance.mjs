@@ -14,7 +14,7 @@ const session={user,accessToken:'fixture',refreshToken:'fixture',expiresAt:Date.
 const config={mode:'live',apiBaseUrl:project+'/functions/v1/api',supabaseUrl:project,supabasePublishableKey:'sb_publishable_local_test_fixture_1234567890',sessionPersistence:'local',
   featureFlags:{optionalCleaningWorkflow:true,assignmentPlanningDate:true}};
 const rooms=Array.from({length:121},(_,i)=>({
-  id:'13000000-0000-4000-8000-'+String(100+i).padStart(12,'0'),roomNumber:String(300+i),roomTypeCode:'standard',roomTypeName:'스탠다드',
+  id:'13000000-0000-4000-8000-'+String(100+i).padStart(12,'0'),roomNumber:String(300+i),roomTypeCode:'standard',roomTypeName:'스탠다드',displayBaseOccupancy:2,
   primaryDisplayStatus:'READY',elevatorZone:'A',dataStatus:'verified',stateVersion:1,occupied:false,reservationPhase:'none',evaluatedAt:now,serverTime:now,
   allocationBlocked:false,allocationReady:true,blockingReasonCodes:[],readinessReasonCodes:[],pinSyncStatus:'verified',cleaningRequired:false,candleCount:0,
   detailConditionCodes:[],arrival:{status:'NONE',reasonCodes:null,checkInReady:null,actualCheckInAt:null}
@@ -23,7 +23,7 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const boot='      void bootApplication();';
 assert(source.includes(boot));
 const hook=html=>html.replace(boot,`window.boardQA={
-  today:()=>loadLiveViewData('rooms',{force:true}),pair:()=>Promise.all([refreshLiveRoomState(),refreshLiveRoomState()]),
+  calendar:async()=>{state.quickReservationAnchorDate='2026-12-31';return [quickWindowBounds(),(await loadLiveReservationCalendar({quiet:true,force:true})).length]},today:()=>loadLiveViewData('rooms',{force:true}),pair:()=>Promise.all([refreshLiveRoomState(),refreshLiveRoomState()]),
   recovery:before=>{
     const open=()=>openReadyRecovery(null,null,document.querySelector('[data-action="recovery-list"]'));
     if(before)open();
@@ -38,7 +38,7 @@ const hook=html=>html.replace(boot,`window.boardQA={
   snapshot:()=>{const r=state.remote.rooms,p=state.remote.roomProjection;return [r.status,p.status,r.items.length,p.items.length,r.items[0]?.stateVersion,p.items[0]?.stateVersion,p.date,p.partial];}
 };`+boot);
 const browser=await chromium.launch({headless:true,executablePath:process.env.RMS_QA_BROWSER_EXECUTABLE});
-async function fixture(html,{timed=false}={}){
+async function fixture(html,{timed=false,arrivals=false}={}){
   const ctx=await browser.newContext({serviceWorkers:'block',locale:'ko-KR',timezoneId:'America/New_York',viewport:{width:390,height:844}});
   const page=await ctx.newPage(),errors=[],reads=[],control={version:1,mode:'ok',incidentError:false};
   page.setDefaultTimeout(6500);
@@ -80,14 +80,18 @@ async function fixture(html,{timed=false}={}){
     const reply=json=>route.fulfill({json}),fail=()=>route.fulfill({status:503,json:{error:{code:'TEST_UNAVAILABLE'}}});
     if(path==='rooms/fixture/candles'){assert.equal(req.method(),'POST');assert(req.headers()['idempotency-key']);return reply({});}
     assert.equal(req.method(),'GET');
-    if(path==='rooms'){
+    if(path==='room-pin-sheet-sync/status')return reply({sync:{version:1}});
+    if(path==='reservations'&&url.searchParams.has('from')){const from=url.searchParams.get('from'),to=url.searchParams.get('to');assert((Date.parse(to)-Date.parse(from))<=31*86400000);
+      if(arrivals&&!from.startsWith(day)){control.chunks??=[];control.chunks.push([from,to]);}
+    }
+    if(path.endsWith('/issues'))return reply({roomId:rooms[0].id,items:[{description:'창문 열어 두었습니다. 입실 전 확인 부탁드립니다.'}],nextCursor:null});if(path==='rooms'){
       const {mode,version,hold}=control;
       reads.push(date);
       if(hold)await hold;
       if(timed)await wait(70);
       if(mode==='error')return fail();
       if(mode==='bad')return reply({});
-      return reply({rooms:mode==='empty'?[]:rooms.map(r=>({...r,stateVersion:version,serviceDate:date,projectionMode:date===control.today?'LIVE':date<control.today?'PAST':'FUTURE',detailConditionCodes:mode==='partial'?null:[]}))});
+      return reply({rooms:mode==='empty'?[]:rooms.map(r=>({...r,stateVersion:version,serviceDate:date,projectionMode:date===control.today?'LIVE':date<control.today?'PAST':'FUTURE',detailConditionCodes:mode==='partial'?null:arrivals&&r.id===rooms[0].id?['ROOM_ISSUE_PRESENT']:[]}))});
     }
     if(path==='rooms/recovery-candidates')return reply({candidates:[],evaluatedAt:now});
     if(path==='assignments/commit-impact'){
@@ -108,13 +112,43 @@ async function fixture(html,{timed=false}={}){
     }
     if(path.endsWith('/fixed-memo'))return reply({fixedMemo:{roomId:path.split('/')[1],memo:null,version:0,updatedAt:null}});
     const payload={'auth/me':{user},'room-types':{items:[]},'notifications/unread-count':{unreadCount:0},notifications:{notifications:[],nextCursor:null},
-      accounts:{accounts:[],nextCursor:null},reservations:{reservations:[],nextCursor:null,serverTime:now},assignments:{assignments:[]},inspections:{submissions:[],nextCursor:null},
+      accounts:{accounts:[],nextCursor:null},reservations:{reservations:arrivals?bookings:[],nextCursor:null,serverTime:now},assignments:{assignments:[]},inspections:{submissions:[],nextCursor:null},
       payroll:{payroll:[],nextCursor:null},'assignment-change-requests':{requests:[],nextCursor:null}}[path];
     if(!payload)errors.push('unexpected read');
     return reply(payload||{});
   });
   control.today=day;
   return {page,control,reads,start:()=>page.goto(origin+'/index.html?view=rooms'),close:async()=>{await ctx.close();assert.deepEqual(errors,[]);}};
+}
+const bookings=[0,1,2,3,4].map(i=>({id:'booking-'+i,version:1,roomId:rooms[i].id,guestCount:i===0?4:2,reservationType:'stay',status:i===3?'cancelled':'active',actualCheckInAt:i===1?now:null,checkInAt:(i===4?next:day)+'T'+(i===0?'15':'16')+':00:00+09:00',checkOutAt:next+'T'+(i===0?'12':'11')+':00:00+09:00'}));
+async function verifyArrivals(){
+  const f=await fixture(hook(source),{arrivals:true}),p=f.page;
+  p.on('pageerror',e=>console.log('error',e.message));await f.start();
+  await p.locator('[data-card-edit]').first().waitFor();await wait(650);
+  for(const width of [1440,390,360]){
+  await p.setViewportSize({width,height:880});
+  await p.locator('[data-room-section="all"]').click();await wait(300);
+  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await p.locator('[data-room-section="arrivals"]').click();await wait(220);
+  const rows=p.locator('article.arrival-row');
+  assert.match(await rows.first().innerText(),/창문 열어/);
+  assert.equal(await rows.count(),3);assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await p.locator('[data-arrival-filter="beforeArrival"]').check();assert.equal(await rows.count(),2);
+  await p.locator('[data-arrival-filter="specialOnly"]').check();assert.equal(await rows.count(),1);
+  if(width===390){
+      await p.locator('[data-action="live-room-export"]').click();
+      await p.locator('#export-filtered').check();
+      const download=p.waitForEvent('download',{timeout:5000});
+      await p.locator('[data-action="live-export-csv"]').click();
+      const csv=await readFile(await (await download).path(),'utf8');
+      assert(csv.includes('300')&&csv.includes('2인 추가')&&!csv.includes('301')&&!csv.includes('창문'));
+      console.log('ok filtered csv');
+    }
+    await p.locator('[data-arrival-filter="specialOnly"]').uncheck();await p.locator('[data-arrival-filter="beforeArrival"]').uncheck();
+  }
+  await p.locator('[data-room-section="all"]').click();await p.locator('[data-card-edit]').first().click();await p.locator('#room-fixed-memo-input').waitFor();
+  const [bounds,n]=await p.evaluate(()=>boardQA.calendar());assert.equal(bounds.end,'2027-02-28');assert.equal(n,5);assert.equal(f.control.chunks.length,3);for(let i=1;i<3;i++)assert.equal(f.control.chunks[i][0],f.control.chunks[i-1][1]);console.log('ok 3 windows, deduplicated, month-end');
+  await f.close();console.log('ok')
 }
 async function measure(html,expected){
   const rows=[];
@@ -229,4 +263,5 @@ try{
   console.log('[ok] first read, pending, selection, scroll, concurrent refresh, empty, errors, date reversal, account, role, write, realtime, KST midnight, independent incidents and retry');
   if(before)await measure(before,Number(process.env.RMS_BEFORE_ROOM_READS||2));
   await measure(after,1);
+  await verifyArrivals();
 }finally{await browser.close();}
