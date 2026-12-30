@@ -2582,16 +2582,19 @@ for(const contract of [
   'allocationReady=axes.ready===true',
   '체크인 <strong>일정 없음</strong>',
   '체크아웃 <strong>일정 없음</strong>',
-  'room-list-badges',
+  'roomReservationHighlights(liveRoomReservationSummary(room,reservation))',
   'renderLiveRoomPinManager(room)',
   "data-action=\"live-room-operations\"",
-  "data-action=\"open-live-cleaning-request\"",
+  'data-action="open-live-room-reservation-status"',
   "data-action=\"open-live-room-detail\"",
-  'room-list-actions',
+  'data-card-edit=',
 ]){
   if(!liveRoomRowSource.includes(contract))throw new Error(`Reservation room card contract missing: ${contract}`);
 }
 if(liveRoomRowSource.includes('disabled aria-describedby='))throw new Error('Current readiness must not disable a future reservation button.');
+for(const contract of ["button('청소 요청','open-live-cleaning-request'",'roomWorkButton(room)','class="catalog-dialog room-detail-page"','roomCandleSwitch(room,candleBusy)','catalogCurrentRoom(room)','function fillArrivalNotes()']){
+  if(!html.includes(contract))throw new Error(`Room catalog contract missing: ${contract}`);
+}
 const livePrimarySource=html.slice(html.indexOf('function liveRoomAxes'),html.indexOf('function roomAxisSummary'));
 for(const contract of ['occupied','roomWorkflow','allocationBlocked','allocationReady','liveRoomArrival','liveRoomCheckoutDue',"label:'청소 미완료'","label:'청소 배정 확인'","'청소 확인 중'","'청소 확인 필요'","label:'운영 제한'","label:'입실 가능'"]){
   if(!livePrimarySource.includes(contract))throw new Error(`Independent room axes contract missing: ${contract}`);
