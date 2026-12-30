@@ -12,7 +12,7 @@ const origin='http://127.0.0.1:4189',ref='aodikrxcczbogjpsjwjt',project='https:/
 const user={role:'admin',displayName:'합성 관리자',profileId:'11000000-0000-4000-8000-000000000001',mustChangePassword:false};
 const session={user,accessToken:'fixture',refreshToken:'fixture',expiresAt:Date.parse(now)+48*3600000,remember:true};
 const config={mode:'live',apiBaseUrl:project+'/functions/v1/api',supabaseUrl:project,supabasePublishableKey:'sb_publishable_local_test_fixture_1234567890',sessionPersistence:'local',
-  featureFlags:{optionalCleaningWorkflow:true,assignmentPlanningDate:true}};
+  featureFlags:{optionalCleaningWorkflow:true,assignmentPlanningDate:true,roomPinExport:true,roomPinTransfer:false}};
 const rooms=Array.from({length:121},(_,i)=>({
   id:'13000000-0000-4000-8000-'+String(100+i).padStart(12,'0'),roomNumber:String(300+i),roomTypeCode:'standard',roomTypeName:'스탠다드',displayBaseOccupancy:2,
   primaryDisplayStatus:'READY',elevatorZone:'A',dataStatus:'verified',stateVersion:1,occupied:false,reservationPhase:'none',evaluatedAt:now,serverTime:now,
@@ -23,6 +23,7 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const boot='      void bootApplication();';
 assert(source.includes(boot));
 const hook=html=>html.replace(boot,`window.boardQA={
+    setBadge(unreadCount){Object.assign(state.remote.notificationBadge,{status:'ready',unreadCount});syncLiveNotificationBadge();},
   calendar:async()=>{state.quickReservationAnchorDate='2026-12-31';return [quickWindowBounds(),(await loadLiveReservationCalendar({quiet:true,force:true})).length]},today:()=>loadLiveViewData('rooms',{force:true}),pair:()=>Promise.all([refreshLiveRoomState(),refreshLiveRoomState()]),
   recovery:before=>{
     const open=()=>openReadyRecovery(null,null,document.querySelector('[data-action="recovery-list"]'));
@@ -80,7 +81,7 @@ async function fixture(html,{timed=false,arrivals=false}={}){
     const reply=json=>route.fulfill({json}),fail=()=>route.fulfill({status:503,json:{error:{code:'TEST_UNAVAILABLE'}}});
     if(path==='rooms/fixture/candles'){assert.equal(req.method(),'POST');assert(req.headers()['idempotency-key']);return reply({});}
     assert.equal(req.method(),'GET');
-    if(path==='room-pin-sheet-sync/status')return reply({sync:{version:1}});
+    if(path==='room-pin-sheet-sync/status')return reply({sync:{version:1,pending:0,failed:0,lastSuccessAt:now}});
     if(path==='reservations'&&url.searchParams.has('from')){const from=url.searchParams.get('from'),to=url.searchParams.get('to');assert((Date.parse(to)-Date.parse(from))<=31*86400000);
       if(arrivals&&!from.startsWith(day)){control.chunks??=[];control.chunks.push([from,to]);}
     }
@@ -147,8 +148,26 @@ async function verifyArrivals(){
   await p.locator('[data-arrival-filter="beforeArrival"]').check();assert.equal(await rows.count(),2);
   await p.locator('[data-arrival-filter="specialOnly"]').check();assert.equal(await rows.count(),1);
   if(width===390){
+      await p.evaluate(()=>boardQA.setBadge(4));
+      assert.equal(await p.locator('.catalog-bell .count-dot').innerText(),'4');
+      await p.evaluate(()=>boardQA.setBadge(0));
+      assert.equal(await p.locator('.catalog-bell .count-dot').count(),0);
       await p.locator('[data-action="live-room-export"]').click();
+      assert.equal(await p.locator('.bottom-nav [data-action="alerts"]').count(),0);
+      await p.locator('.catalog-heading [data-action="alerts"]').waitFor();
+      const panel=p.locator('[data-live-room-export]');
+      await panel.locator('[data-action="live-pin-transfer-export"]').waitFor();
+      assert(await panel.locator('#export-arrivals').isChecked());
+      await panel.locator('[name="room-export-set"]').first().check();
+      assert(await panel.locator('#export-filtered').isDisabled());
+      await panel.locator('#export-arrivals').check();
       await p.locator('#export-filtered').check();
+      assert.equal(await panel.locator('[data-ex-count]').innerText(),'1건 · 1실');
+      await panel.locator('[data-action="live-room-export-refresh"]').click();
+      await panel.locator('[data-action="live-pin-sheet-review"]:enabled').first().waitFor();
+      assert.equal(await panel.locator('[data-action="live-pin-transfer-open"]').count(),0);
+      assert(await panel.evaluate(node=>node.scrollWidth<=node.clientWidth));
+      await p.screenshot({path:'WIREFRAME/QA/screenshots/v28-export-390.png'});
       const download=p.waitForEvent('download',{timeout:5000});
       await p.locator('[data-action="live-export-csv"]').click();
       const csv=await readFile(await (await download).path(),'utf8');
