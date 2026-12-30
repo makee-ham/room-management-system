@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "backendRepository": "https://github.com/wrongstory/room-management-system-backend",
-  "backendSourceCommit": "374184ca27a18de17256ad0d13f822afade2f778",
-  "backendSourceCommand": "Production v1.0.24, 2026-12-20: GET /openapi.json (servers normalized to .)",
+  "backendSourceCommit": "7bb034dc16c32d3f530c9f2361b651a2a1591c5e",
+  "backendSourceCommand": "Production v1.0.25, 2026-12-30: GET /openapi.json (servers normalized to .)",
   "backendSourcePath": "supabase/functions/_shared/openapi.ts",
   "productionOpenapiUrl": "https://aodikrxcczbogjpsjwjt.supabase.co/functions/v1/api/openapi.json",
   "openapiVersion": "3.1.1",
   "apiVersion": "0.6.0",
-  "pathCount": 183,
-  "operationCount": 199,
-  "snapshotSha256": "bc2ddffba8c2089bbab3792699efeebc7f6ca6fe2402aeedb89ca718cf49a5ee",
+  "pathCount": 186,
+  "operationCount": 202,
+  "snapshotSha256": "d6df54049491ae9f8b0fe81fd228e62064b2d0c0c0354e1779b5f81cd9d168bd",
   "generatedWith": "openapi-typescript@7.13.0",
-  "generatedSha256": "e49d517305f183707d6e2c72e39188e320d87049f8668771ee02e6184521cfb3"
+  "generatedSha256": "d5f59451a96ca5e785bab58edb864b52da7e890e00ff5dff7b89573e002f0c84"
 }
