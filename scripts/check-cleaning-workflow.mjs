@@ -65,7 +65,15 @@ await page.route(`${api}/**`,async route=>{
   if(forceNext&&path===forceNext.path&&method===forceNext.method){const forced=forceNext;forceNext=null;return json(route,{error:{code:forced.code,message:'SAFE CONTRACT MESSAGE'},requestId:'qa-request-forced'},forced.status);}
   if(method==='POST'&&key&&receipts.has(key)){const receipt=receipts.get(key);assert.equal(receipt.path,path);assert.deepEqual(receipt.payload,payload);return json(route,receipt.value,receipt.status,{'idempotency-replayed':'true'});}
   const sendMutation=(value,status=200)=>{assert(key,`Missing Idempotency-Key for ${method} ${path}`);receipts.set(key,{path,payload,value,status});if(loseOncePath===path){loseOncePath=null;return route.abort('failed');}return json(route,value,status);};
+  if(method==='POST'&&path==='/v1/assignments/'+ids.target+'/cancellation-requests'){
+    assert.equal(currentRole,'maid');
+    assert.deepEqual(payload,{expectedCurrentAssignmentId:ids.assignment,expectedAssignmentVersion:assignments[0].targetAssignmentVersion});
+    const request={requestId:ids.request,assignmentId:ids.assignment,cleaningTargetId:ids.target,maidProfileId:ids.maid,
+      requestType:'cancel_assignment',status:'pending',reasonCode:'OPERATIONAL_CHANGE',requestedAt:new Date().toISOString()};
+    changeRequests=[request];return sendMutation(request);
+  }
   if(method==='POST'&&path==='/v1/assignments/'+ids.target+'/cancel-no-show'){
+    assert.equal(currentRole,'admin');
     assert.equal(payload.expectedCurrentAssignmentId,ids.assignment);assert.equal(payload.expectedAttemptId,ids.attempt);
     assert.equal(payload.reasonCode,'GUEST_NO_SHOW');assert.equal(payload.confirmed,true);
     assert.equal(payload.expectedAssignmentVersion,assignments[0].targetAssignmentVersion);
@@ -169,6 +177,7 @@ try{
     for(const role of ['maid','admin']){
       for(const enabled of [false,true]){
         resetMaid();requests.length=0;
+        changeRequests=[];
         const startHere=role==='maid'&&enabled;
         if(!startHere){
           attempt.status='in_progress';
@@ -176,17 +185,24 @@ try{
         }
         if(enabled)assignments[0].noShowCancellation={attemptId:attempt.attemptId,executionVersion:attempt.executionVersion};
         await setup(role);
-        if(startHere){
-          await review.waitFor();
-          await review.click();
-          await confirm.waitFor();
-          await page.getByRole('button',{name:'돌아가기',exact:true}).click();
-          assert.equal(writes().length,0);
-          await click('cleaning-start');await settled();
-          assert.equal(attempt.status,'in_progress');
-          await review.waitFor();
-          assert.equal(writes().length,1);
+        if(role==='maid'){
+          const request=page.getByRole('button',{name:'담당 취소 요청',exact:true});
+          await request.waitFor();assert.equal(await review.count(),0);
+          if(startHere){await click('cleaning-start');await settled();assert.equal(attempt.status,'in_progress');}
+          await request.waitFor();assert.equal(await review.count(),0);
+          for(const width of [360,390,768,1440]){
+            await page.setViewportSize({width,height:900});
+            assert(await request.isEnabled());assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+          }
+          await request.press('Enter');await page.locator('#cleaning-cancel-request-form').waitFor();
+          assert.equal(await page.locator('#cleaning-cancel-reason').inputValue(),'');
+          await click('cleaning-cancel-request-save');await settled();
+          assert.equal(writes().filter(w=>w.path.endsWith('/cancellation-requests')).length,1);
+          assert.equal(writes().filter(w=>w.path.endsWith('/cancel-no-show')).length,0);
+          assert.equal(assignments[0].assignmentId,ids.assignment);assert.equal(changeRequests[0].status,'pending');
+          console.log('PASS maid request only',attempt.status);continue;
         }
+
         if(role==='admin'){
           await page.locator('[data-action="cleaning-tab"][data-tab="progress"]').click();
           await page.getByRole('button',{name:'배정 관리',exact:true}).click();
@@ -218,9 +234,9 @@ try{
           assert(await page.locator('.modal').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
           if(width===390)await page.getByRole('dialog').screenshot({path:'WIREFRAME/QA/screenshots/no-show-'+role+'-confirm.png'});
         }
-        if(role==='maid')await page.keyboard.press('Escape');else await page.goBack();
+        await page.goBack();
         await confirm.waitFor({state:'hidden'});
-        const focus=role==='maid'?'cleaning-no-show-review':'cleaning-assignment-manage';
+        const focus='cleaning-assignment-manage';
         await page.waitForFunction(a=>document.activeElement?.dataset.action===a,focus);
         assert.equal(writes().length,initial);
         if(role==='admin')await click('cleaning-assignment-manage');
@@ -238,16 +254,17 @@ try{
   }
   if(process.env.RMS_QA_SCOPE==='work-order'){
     resetMaid();
+    changeRequests=[];Object.assign(assignments[0],{attemptStatus:'in_progress',targetStatus:'in_progress'});
     attempt.status='in_progress';
     photoSlots=['issue-proof','bomb-proof','cleaning-proof'].map((slotKey,i)=>({...collectionSlot(),slotId:[ids.slot3,ids.slot2,ids.slot1][i],slotKey,displayOrder:i,required:i===2,maxPhotos:i===2?20:10}));
     await setup('maid');
     const task=page.locator('[data-maid-room-task]').first();
     const overview=task.locator('.maid-work-overview');
     const report=task.locator('.maid-report-actions');
-    const submit=task.getByRole('button',{name:'검수 요청 제출'});
+    const submit=task.getByRole('button',{name:'청소 제출'});
     const send=report.getByRole('button',{name:'폭탄방 신고',exact:true});
     assert(await report.getByRole('button',{name:'고객 미퇴실 신고'}).isVisible());
-    assert(await report.getByRole('button',{name:'담당 취소 요청'}).isDisabled());
+    assert(await report.getByRole('button',{name:'담당 취소 요청'}).isEnabled());
     assert(await submit.isDisabled());
     for(const width of [360,390,768,1440]){
       await page.setViewportSize({width,height:900});
@@ -565,7 +582,7 @@ try{
   await manageButton.click();await page.goBack();await page.waitForFunction(()=>!document.querySelector('.modal'));
   await page.waitForFunction(()=>document.activeElement?.dataset.action==='cleaning-assignment-manage');
   await manageButton.click();await page.getByRole('dialog').locator('[data-action="cleaning-change-review"]').click();await page.locator('#cleaning-change-maid').selectOption(ids.maid2);assert.equal(await page.locator('#cleaning-change-sequence').count(),0);await click('cleaning-change-save');await settled();assert.equal(assignments[0].maidProfileId,ids.maid2);
-  await page.locator('[data-action="cleaning-tab"][data-tab="assignment-today"]').click();await click('cleaning-change-request-approve');await settled();assert.equal(changeRequests[0].status,'approved');passed.push('진행중 두 버튼 · 관리 4개 목적지 · 키보드/모달/Back/포커스 · 담당 변경 CAS·취소 요청 결정');
+  await page.locator('[data-action="cleaning-tab"][data-tab="assignment-today"]').click();await click('cleaning-change-request-reject');await settled();assert.equal(changeRequests[0].status,'rejected');passed.push('진행중 두 버튼 · 관리 4개 목적지 · 키보드/모달/Back/포커스 · 담당 변경 CAS·취소 요청 결정');
 
   resetMaid();await setup('maid',{expand:false});const beforeDenied=requests.length;await page.evaluate(id=>__cleaningQA.manage(id),ids.assignment);assert.equal(await page.getByRole('dialog').count(),0);assert.equal(requests.length,beforeDenied);assert.equal((await page.evaluate(()=>__cleaningQA.get().assignments.length)),1);assert(!(await page.locator('body').innerText()).includes('212호'));
   const roomToggle=page.locator(`[data-action="cleaning-maid-room-toggle"][data-id="${ids.assignment}"]`),roomBody=page.locator(`#maid-room-task-${ids.assignment}`);assert.equal(await roomToggle.getAttribute('aria-expanded'),'false');assert.equal(await roomBody.isHidden(),true);await roomToggle.press('Enter');assert.equal(await roomToggle.getAttribute('aria-expanded'),'true');assert.equal(await roomBody.isVisible(),true);await page.locator('[data-cleaning-assignment]').waitFor();const cameraInput=page.locator(`[data-slot="${ids.slot1}"][data-upload-source="camera"]`),galleryInput=page.locator(`[data-slot="${ids.slot1}"][data-upload-source="gallery"]`);assert.equal(await cameraInput.getAttribute('capture'),'environment');assert.equal(await galleryInput.getAttribute('capture'),null);assert.equal(await cameraInput.getAttribute('accept'),'image/jpeg,image/webp,image/heic,image/heif');assert.equal(await galleryInput.getAttribute('accept'),'image/jpeg,image/webp,image/heic,image/heif');passed.push('객실 업무 접기·펼치기 · 키보드 · 카메라/갤러리 입력 분리');
@@ -618,7 +635,7 @@ try{
   passed.push('기존 현장 완료·업로드 대기·반려 작업은 완료 재호출 없이 제출');
   await readyToSubmit();
   for(const width of [360,390,768,1440]){
-    await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.equal(await page.getByRole('button',{name:'현장 청소 완료',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'검수 요청 제출',exact:true}).count(),1);
+    await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.equal(await page.getByRole('button',{name:'현장 청소 완료',exact:true}).count(),0);assert.equal(await page.getByRole('button',{name:'청소 제출',exact:true}).count(),1);
     if([390,1440].includes(width)){await page.setViewportSize({width,height:1600});await page.evaluate(()=>document.getElementById('toast-region').replaceChildren());await page.locator('[data-cleaning-assignment]').screenshot({path:resolve(`WIREFRAME/QA/screenshots/maid-submit-overview-${width}.png`)});await page.locator('[data-cleaning-submission]').screenshot({path:resolve(`WIREFRAME/QA/screenshots/maid-submit-ready-${width}.png`)});}
   }
   await page.getByRole('button',{name:'검수 요청 제출',exact:true}).press('Enter');await settled();assert.equal(attempt.status,'submitted');assert(await page.getByText('관리자 검수 대기',{exact:true}).first().isVisible());passed.push('4개 폭 완료 버튼 0개/제출 버튼 1개 · Enter 제출 → 관리자 검수 대기');
