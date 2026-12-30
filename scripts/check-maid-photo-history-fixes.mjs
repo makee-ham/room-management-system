@@ -28,7 +28,7 @@ const boot=`window.__fixQA={setup:({role='maid',view='done',assignment,attempt,p
   state.remote.accounts.items=[${JSON.stringify(maid)}];state.remote.rooms.items=[${JSON.stringify(room)}];Object.assign(state.remote.cleaningHistory,{items:[historyItem],date:'${date}',fromDate:'${date}',toDate:'${date}'});
   Object.assign(cleaningState(),{status:'ready',assignments:[assignment],attempts:new Map([[assignment.assignmentId,attempt]]),photoSlots:new Map([[attempt.attemptId,payload]]),expandedMaidAssignments:new Set([assignment.assignmentId]),maidAssignmentsInitialized:true});syncAuthState(state);rawCloseModal();render();
 },render:()=>render(),state:()=>({busy:cleaningState().busy,queue:LIVE_PHOTO_QUEUE.length,running:livePhotoQueueRunning,detail:cleaningState().inspectionDetail?.status,photoUrls:LIVE_CLEANING_PHOTO_URLS.size}),refresh:()=>loadLiveCleaning(),blocked:()=>{state.detail={type:'liveAccounts'};render();},accountRender:()=>renderLiveAccounts(),view:view=>{state.liveView=view;render();},attemptStatus:status=>{cleaningState().attempts.get('${assignment.assignmentId}').status=status;render();}};`;
-const browser=await chromium.launch({headless:true});
+const browser=await chromium.launch({headless:true,executablePath:process.env.RMS_QA_BROWSER_EXECUTABLE});
 const context=await browser.newContext({viewport:{width:390,height:900},serviceWorkers:'block'}),page=await context.newPage();
 page.setDefaultTimeout(10000);
 page.on('pageerror',error=>errors.push(error.message));
@@ -44,7 +44,7 @@ await page.route('**/*',async route=>{
   const path=url.pathname.replace('/functions/v1/api',''),method=req.method(),body=req.headers()['content-type']?.includes('application/json')?req.postDataJSON():null;
   requests.push({path,method,body,bytes:req.postDataBuffer()?.length||0});
   if(path==='/v1/cleaning-history/'+submission.id){await wait(detailDelay);return reply(route,failDetail?{error:{code:'CLEANING_HISTORY_ACCESS_REQUIRED'}}:{submission},failDetail?403:200);}
-  if(path.startsWith('/v1/photos/')){photoActive++;photoMax=Math.max(photoMax,photoActive);await wait(photoDelay);photoActive--;if(path.includes(failPhoto))return reply(route,{error:{code:'PHOTO_CONTENT_UNAVAILABLE'}},503);return route.fulfill({contentType:'image/jpeg',body:jpeg});}
+  if(path.startsWith('/v1/photos/')){photoActive++;photoMax=Math.max(photoMax,photoActive);await wait(photoDelay&&path.includes(id(26))?photoDelay*4:photoDelay);photoActive--;if(path.includes(failPhoto))return reply(route,{error:{code:'PHOTO_CONTENT_UNAVAILABLE'}},503);return route.fulfill({contentType:'image/jpeg',body:jpeg});}
   if(path.endsWith('/supplemental-room-issues'))return reply(route,{source:{sourceSubmissionId:submission.id,sourceStatus:submission.status},reports:[]});
   if(path==='/v1/rooms/candles')return reply(route,{items:[candle],nextCursor:null});
   if(path===`/v1/rooms/${room.id}/candles`){assert.equal(body.expectedRoomVersion,candle.roomStateVersion);if(failCandle)return reply(route,{error:{code:'STALE_VERSION'}},409);if(body.count<candle.count)assert.equal(body.physicallyVerified,true);candle={...candle,count:body.count,roomStateVersion:candle.roomStateVersion+1};return reply(route,{operation:{roomId:room.id,roomStateVersion:candle.roomStateVersion}});}
@@ -91,7 +91,7 @@ try{
   failDetail=true;await click('live-cleaning-history-detail');await page.getByRole('button',{name:'다시 불러오기'}).waitFor();failDetail=false;detailDelay=0;photoDelay=0;await click('live-cleaning-history-detail');await page.getByRole('heading',{name:'청소 사진',exact:true}).waitFor();await page.waitForFunction(()=>!document.querySelector('.inspection-gallery')?.textContent.includes('불러오는 중'));await shot('history-390');console.log('[ok] 내역 버튼 즉시 진입 · 4개 제한 점진 표시 · 실패 재시도 · 만료/확대/뒤로가기');
   await setup('maid','my');
   const section=page.locator('[data-cleaning-submission]');
-  const submit=section.getByRole('button',{name:'검수 요청 제출',exact:true});
+  const submit=section.getByRole('button',{name:'청소 제출',exact:true});
   assert.equal(await page.locator('[data-action="cleaning-complete"]').count(),0);
   assert.equal(await submit.count(),1);
   assert(await submit.isDisabled(),'required photos must be verified before review submission');
@@ -115,7 +115,7 @@ try{
   assert.deepEqual(attemptPosts(),[completePath,submitPath]);
   assert.equal(attempt.status,'submitted');assert.equal(candle.count,3);assert.equal(submission.candleCount,3);
   await page.waitForFunction(()=>document.querySelector('.candle-stepper-value strong')?.textContent==='3개');
-  console.log('[ok] 검수 요청 한 번으로 완료 후 제출 · 촛불 초안 유지 · 제출/현재 수량 3개 동기화 · 4개 폭');
+  console.log('[ok] 청소 제출 한 번으로 기존 검수 대기 처리 · 촛불 초안 유지 · 제출/현재 수량 3개 동기화 · 4개 폭');
   submitted=false;attempt.status='field_completed';await setup('maid','my');await input.fill('1');await click('cleaning-submit');await page.getByRole('heading',{name:'촛불을 회수했나요?',exact:true}).waitFor();assert.equal(submitted,false);candle.roomStateVersion++;await click('cleaning-submit-confirm');await settled();assert.equal(submitted,false,'stale confirmation cannot submit');await click('cleaning-submit');await page.getByRole('heading',{name:'촛불을 회수했나요?',exact:true}).waitFor();await click('cleaning-submit-confirm');await settled();assert.equal(submitted,true);assert.equal(candle.count,1);
   submitted=false;attempt.status='field_completed';await setup('maid','my');await input.fill('3');failCandle=true;await click('cleaning-submit');await settled();assert.equal(submitted,false);assert.equal(candle.count,1);failCandle=false;console.log('[ok] 촛불 감소 물리 확인 · stale CAS/저장 실패 시 제출 차단');
   await setup('maid','my');await input.fill('0');await click('cleaning-submit');

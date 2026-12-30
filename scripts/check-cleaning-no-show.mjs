@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {webcrypto} from 'node:crypto';
 import vm from 'node:vm';
 const source=readFileSync(new URL('../WIREFRAME/index.html',import.meta.url),'utf8');
-const functions=['noShowCommand','noShowButton','noShowAssignment','reviewNoShow','clearCancelledNoShow','submitNoShow',
+const functions=['maidCancelCandidate','reviewLiveCancelRequest','saveLiveCancelRequest','noShowCommand','noShowButton','noShowAssignment','reviewNoShow','clearCancelledNoShow','submitNoShow',
   'recallVersion','recallId','liveMode','liveRoleAllowed','cleaningActor','cleaningState','cleaningWorkflowEnabled',
   'currentMaidAssignment','cleaningAttemptForAssignment','cleaningCurrentSubmission','liveMaidAssignmentReadOnly',
   'unfinishedMaidAttempt','liveAssignmentCleaningDate','liveAttemptPhotoPending','mutationApiRequest','apiRequest',
@@ -15,7 +15,7 @@ function extract(name){
   assert(match,name);return match[0];
 }
 const uuid=n=>'10000000-0000-4000-8000-'+String(n).padStart(12,'0'),date='2026-12-23';
-function fixture(role='maid',stage='in_progress'){
+function fixture(role='admin',stage='in_progress'){
   const row={assignmentId:uuid(1),cleaningTargetId:uuid(2),maidProfileId:uuid(3),roomId:uuid(4),roomNumber:'303',
     targetAssignmentVersion:8,serviceDate:date,planningDate:date,revision:2,cleaningKind:'checkout',isCurrent:true,
     targetStatus:stage==='in_progress'?stage:'notified',notifiedAt:date+'T08:00:00+09:00',endedAt:null,submissionStatus:null,
@@ -52,7 +52,7 @@ function fixture(role='maid',stage='in_progress'){
   const review=()=>ctx.reviewNoShow(row.assignmentId,null),submit=()=>ctx.submitNoShow(dialog.noShowCommand);
   return {ctx,slice,row,next,attempt,user,review,submit,dialog,writes,toasts};
 }
-for(const role of ['admin','maid'])for(const stage of [null,'scheduled','in_progress']){
+for(const role of ['admin'])for(const stage of [null,'scheduled','in_progress']){
   const f=fixture(role,stage);
   assert.match(f.ctx.noShowButton(f.row),/노쇼로 청소 취소/);
   f.review();assert.match(f.ctx.modal.title,/303호/);assert.match(f.ctx.modal.body,/청소비/);assert.equal(f.writes.length,0);
@@ -64,9 +64,9 @@ for(const role of ['admin','maid'])for(const stage of [null,'scheduled','in_prog
     expectedExecutionVersion:stage?4:null,reasonCode:'GUEST_NO_SHOW',confirmed:true});
   assert.equal(f.ctx.loads,1);assert.equal(f.slice.busy,false);assert.equal(f.slice.preview,null);
   assert.deepEqual(f.slice.assignments,[f.next]);assert.deepEqual([...f.slice.manualEdits.keys()],[uuid(7)]);
-  if(role==='maid')assert.equal(f.ctx.livePinRevealSecret,null);
+
 }
-console.log('PASS admin and maid, assigned / scheduled / in progress, duplicate click, same room second round');
+console.log('PASS admin only, assigned / scheduled / in progress, duplicate click, same room second round');
 for(const patch of [{noShowCancellation:undefined},{noShowCancellation:null},{noShowCancellation:{}},{targetStatus:'approved'},
     {isCurrent:false},{endedAt:date},{cleaningKind:'reclean'},{cleaningKind:'stayover'},{cleaningKind:'additional'},
     {submissionStatus:'submitted'},{attemptStatus:'submitted'},{attemptStatus:'field_completed'},{attemptStatus:'upload_pending'},
@@ -76,7 +76,7 @@ for(const patch of [{noShowCancellation:undefined},{noShowCancellation:null},{no
   }
 }
 for(const change of [
-  f=>f.user.status='inactive',f=>f.user.role='admin', f=>f.user.profileId=uuid(9), f=>f.row.maidProfileId=uuid(8),f=>f.row.notifiedAt=null,
+  f=>f.user.status='inactive',f=>f.user.role='maid', f=>f.user.profileId=uuid(9), f=>f.row.isCurrent=false,f=>f.row.endedAt=date,
   f=>f.attempt.executionVersion++, f=>f.row.targetAssignmentVersion++, f=>f.attempt.fieldCompletedAt=date,
   f=>f.ctx.LIVE_RUNTIME.authGeneration++, f=>f.ctx.LIVE_OFFLINE_COMPLETIONS.set(uuid(5),{}),
   f=>f.ctx.LIVE_PHOTO_QUEUE.push({attemptId:uuid(5),generation:1}), f=>f.slice.serviceDate='2026-12-22',
@@ -103,3 +103,26 @@ const started=fixture('maid','scheduled');
 await started.ctx.reloadLiveCleaningMutationTarget('/v1/attempts/'+uuid(5)+'/start-with-lease');
 assert.equal(started.ctx.maidRefresh.conflictAssignmentId,uuid(1));
 console.log('PASS refresh after start, denied/conflict, uncertain response, verified same-key replay');
+
+for(const stage of [null,'scheduled','in_progress']){
+  const f=fixture('maid',stage),{ctx,row,slice}=f;
+  f.review();await f.submit();
+  assert.equal(ctx.noShowButton(row),'');assert.equal(f.writes.length,0);
+  ctx.reviewLiveCancelRequest(row.assignmentId,null);assert.match(ctx.modal.title,/담당 취소/);
+  ctx.document.getElementById=id=>id.endsWith('form')?{dataset:{assignment:row.assignmentId,version:'8'}}:{value:''};
+  ctx.response={assignmentId:row.assignmentId,cleaningTargetId:row.cleaningTargetId,status:'pending'};
+  ctx.runLiveCleaningMutation=async({path,body,canSend,validateResult})=>{
+    const {data}=await ctx.mutationApiRequest(path,{body,canSend,validateResult});slice.changeRequests=[data];
+  };
+  await ctx.saveLiveCancelRequest(row.assignmentId);
+  assert.equal(f.writes.length,1);
+  assert.equal(f.writes[0].url,'https://demo.invalid/v1/assignments/'+uuid(2)+'/cancellation-requests');
+  assert.deepEqual(f.writes[0].body,{expectedCurrentAssignmentId:uuid(1),expectedAssignmentVersion:8});
+  assert.equal(ctx.maidCancelCandidate(row.assignmentId),null);assert.equal(slice.assignments.length,2);
+  assert.ok(ctx.livePinRevealSecret);
+  slice.changeRequests=[];row.maidProfileId=uuid(8);assert.equal(ctx.maidCancelCandidate(row.assignmentId),null);
+}
+for(const stage of ['field_completed','submitted','approved','interrupted']){
+  const f=fixture('maid',stage);assert.equal(f.ctx.maidCancelCandidate(f.row.assignmentId),null);
+}
+console.log('PASS maid request only, pending ownership, foreign or completed assignment blocked');
