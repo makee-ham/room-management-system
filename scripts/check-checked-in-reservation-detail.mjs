@@ -40,7 +40,7 @@ function harness({record={},cached=null,previewFailure=null,detailFailure=null,p
 }
 const passed=[];
 {
-  const h=harness();await h.open();assert.equal(h.events.filter(e=>e[0]==='GET').length,1);assert.equal(h.events.filter(e=>e[0]==='preview').length,0);assert(h.events.find(e=>e[0]==='render')[1].title.includes('예약 상세·변경'));assert.equal(h.elements.get('confirm').disabled,false);assert.equal(h.context.liveReservationEditContext().guestName,undefined);
+  const h=harness();await h.open();assert.equal(h.events.filter(e=>e[0]==='GET').length,1);assert.equal(h.events.filter(e=>e[0]==='preview').length,0);assert(h.events.find(e=>e[0]==='render')[1].title.includes('예약 수정'));assert.equal(h.elements.get('confirm').disabled,false);assert.equal(h.context.liveReservationEditContext().guestName,undefined);
   h.elements.get('live-reservation-checkin').value='2026-12-10T07:42';h.elements.get('live-reservation-room').value=movedId;h.elements.get('live-reservation-long-stay').checked=true;h.elements.get('live-reservation-guests').value='3';h.elements.get('live-reservation-checkout').value='2026-12-10T12:00';h.context.scheduleLiveReservationRoomSelection();await h.context.refreshLiveReservationRoomSelection();assert.equal(h.events.filter(e=>e[0]==='timer'||e[0]==='preview').length,0);assert.equal(h.context.liveReservationPreviewInput(),null);
   await h.context.submitLiveReservationUpdate(reservationId,7);const patch=h.events.find(e=>e[0]==='PATCH')[2];assert.equal(patch.checkInAt,initial.checkInAt);assert.equal(patch.roomId,rootId);assert.equal(patch.reservationType,'standard');assert.equal(patch.checkOutAt,'2026-12-10T12:00:00+09:00');assert.equal(patch.guestCount,3);assert.equal(patch.expectedVersion,7);assert.equal(Object.hasOwn(patch,'expectedRoomVersion'),false);assert.equal(h.events.filter(e=>e[0]==='PATCH').length,1);assert(h.events.some(e=>e[0]==='closed'));passed.push('637 입실 후 상세·입력·PATCH: 원래 체크인/현재 객실/유형/CAS 유지, preview 0회');
 }
@@ -66,7 +66,7 @@ const passed=[];
   passed.push('목록에 새 입실 기록이 있으면 입실 전 상세 캐시를 사용하지 않음');
 }
 for(const failure of [error(503,'PREVIEW_UNAVAILABLE'),error(409,'STALE_VERSION'),error(409,'EXCLUDE_RESERVATION_NOT_ELIGIBLE')]){
-  const h=harness({record:{actualCheckInAt:null},previewFailure:failure});await h.open();assert(h.events.find(e=>e[0]==='render')[1].title.includes('예약 상세·변경'));assert.equal(h.elements.get('confirm').disabled,true);assert(h.elements.get('live-reservation-room-state').innerHTML.includes(failure.code));assert.equal(h.events.filter(e=>e[0]==='GET').length,failure.code==='EXCLUDE_RESERVATION_NOT_ELIGIBLE'?2:1);assert.equal(h.events.filter(e=>e[0]==='PATCH').length,0);
+  const h=harness({record:{actualCheckInAt:null},previewFailure:failure});await h.open();assert(h.events.find(e=>e[0]==='render')[1].title.includes('예약 수정'));assert.equal(h.elements.get('confirm').disabled,true);assert(h.elements.get('live-reservation-room-state').innerHTML.includes(failure.code));assert.equal(h.events.filter(e=>e[0]==='GET').length,failure.code==='EXCLUDE_RESERVATION_NOT_ELIGIBLE'?2:1);assert.equal(h.events.filter(e=>e[0]==='PATCH').length,0);
 }
 passed.push('preview 503/일반409/지속 exclude409: 상세 보존, 저장 차단, 재조회 범위 제한');
 {

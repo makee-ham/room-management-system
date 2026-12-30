@@ -319,7 +319,12 @@ async function checkOpenApi(apiBaseUrl) {
   const requiredQuery = (endpoint, name) => document.paths[endpoint].get.parameters?.some(
     (parameter) => parameter.in === "query" && parameter.name === name && parameter.required === true,
   );
-  assert(requiredQuery("/v1/cleaning-history", "date"), "cleaning-history의 필수 date query가 없습니다.");
+  const historyQuery = document.paths["/v1/cleaning-history"].get.parameters ?? [];
+  for (const name of ["date", "fromDate", "toDate", "roomNumber", "roomTypeCode", "cleaningKind", "maidProfileId", "query", "limit", "cursor"]) {
+    const field = historyQuery.find((parameter) => parameter.in === "query" && parameter.name === name);
+    assert(field && !field.required, `cleaning-history의 선택 검색 조건 ${name} 계약이 없습니다.`);
+    if (["date", "fromDate", "toDate"].includes(name)) assert(field.schema?.format === "date", `날짜 형식 오류 ${name}`);
+  }
   assert(requiredQuery("/v1/work-history", "weekStart"), "work-history의 필수 weekStart query가 없습니다.");
   assert(document.components?.schemas?.CleaningHistoryPage?.properties?.items, "CleaningHistoryPage.items가 없습니다.");
   assert(document.components?.schemas?.WorkHistoryPage?.properties?.summary, "WorkHistoryPage.summary가 없습니다.");
@@ -347,8 +352,8 @@ async function checkOpenApi(apiBaseUrl) {
     (count, item) => count + Object.keys(item).filter((key) => ["get", "post", "put", "patch", "delete", "head", "options"].includes(key)).length,
     0,
   );
-  assert(Object.keys(document.paths ?? {}).length === 154, "OpenAPI path 수가 배포 v0.9.5 이후 계약의 154개와 다릅니다.");
-  assert(operationCount === 166, "OpenAPI operation 수가 배포 v0.9.5 이후 계약의 166개와 다릅니다.");
+  assert(Object.keys(document.paths ?? {}).length === 186, "OpenAPI path 수가 배포 v1.0.25 계약의 186개와 다릅니다.");
+  assert(operationCount === 202, "OpenAPI operation 수가 배포 v1.0.25 계약의 202개와 다릅니다.");
 }
 
 async function checkCors(apiBaseUrl) {
@@ -393,7 +398,7 @@ async function main() {
     console.log("[ok] 운영 health 계약을 확인했습니다.");
 
     await checkOpenApi(apiBaseUrl);
-    console.log("[ok] 배포 OpenAPI의 154개 path와 166개 operation 및 가능일·PIN 전송 계약을 확인했습니다.");
+    console.log("[ok] 배포 OpenAPI의 186개 path와 202개 operation 및 가능일·PIN 전송 계약을 확인했습니다.");
 
   } catch (error) {
     console.error(`[fail] ${error instanceof Error ? error.message : "API 계약 검사에 실패했습니다."}`);

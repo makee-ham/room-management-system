@@ -39,7 +39,7 @@ const hook=`
   let scans=0,labels=0;
   liveQuickActiveReservations=(...args)=>{scans++;return active(...args);};
   quickDateLabel=iso=>{labels++;return label(iso);};
-  const preview=()=>updateQuickSelectionPreview('300',dates[28],dates[0]);
+  const preview=()=>updateQuickSelectionPreview('300',dates.at(-1),dates[0]);
   window.gridQA={
     mount(){
       const markup=renderLiveReservations();
@@ -87,11 +87,12 @@ async function check(file,baseline){
   await page.goto(origin);
   const {markup,count,scans,labels}=await page.evaluate(()=>gridQA.mount());
   assert.equal(scans,1);
+  const days=baseline?29:70; // 2026-12-13 through 2027-02-20 inclusive
   const cells=page.locator('.quick-date-cell');
-  assert.equal(await cells.count(),121*29);
+  assert.equal(await cells.count(),121*days);
   assert.equal(await page.locator('[data-quick-row]').first().getAttribute('data-quick-row'),'300');
   const row=no=>page.locator('[data-quick-row="'+no+'"] .quick-date-cell');
-  assert.equal(await row(417).and(page.locator('.is-reserved')).count(),29);
+  assert.equal(await row(417).and(page.locator('.is-reserved')).count(),days);
   assert.equal(await row(418).nth(7).innerText(),'취소 중');
   assert.equal(await row(418).nth(8).getAttribute('data-bookable'),'true');
   assert.equal(await row(419).nth(7).getAttribute('data-bookable'),'true');
@@ -100,8 +101,8 @@ async function check(file,baseline){
   assert.equal(await row(420).nth(7).innerText(),'저장 중');
   const result=await page.evaluate(()=>gridQA.inspect());
   assert.equal(result.rounds,3);assert(result.conflict&&result.free);
-  if(!baseline){assert.equal(result.scans,0);assert.equal(labels,29);}
-  assert.equal(await page.locator('.quick-date-cell.is-preview').count(),29);
+  if(!baseline){assert.equal(result.scans,0);assert.equal(labels,days);}
+  assert.equal(await page.locator('.quick-date-cell.is-preview').count(),days);
   assert.equal(await row(300).first().evaluate(el=>el.classList.contains('preview-start')),true);
   assert.equal(await row(300).last().evaluate(el=>el.classList.contains('preview-end')),true);
   const samples=[];
@@ -111,7 +112,7 @@ async function check(file,baseline){
     if(i>=3)samples.push(metrics);
   }
   const median=key=>+samples.map(s=>s[key]).sort((a,b)=>a-b)[7].toFixed(2);
-  console.log(baseline?'dev':'candidate',{input:count,cells:121*29,labels,interactionScans:result.scans,
+  console.log(baseline?'dev':'candidate',{input:count,cells:121*days,labels,interactionScans:result.scans,
     samples:samples.length,markupMs:median('renderMs'),selectionMs:median('previewMs')});
   const changes=await page.evaluate(()=>gridQA.change());
   console.log('move, remove duplicate versions, refresh',changes);
