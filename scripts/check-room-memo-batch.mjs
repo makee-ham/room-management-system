@@ -17,7 +17,7 @@ const html=source.replace('      void bootApplication();',`window.__memoBatch={
     state.role='admin';state.liveView='rooms';liveRoomDetail=null;
     const date=liveKstIsoDate();
     state.remote.roomProjection={status:'ready',items:rooms.map(room=>({...room,serviceDate:date})),date};
-    state.remote.rooms={...state.remote.rooms,status:'ready',items:rooms,typeFilter:filter,query};
+    state.remote.rooms={...state.remote.rooms,status:'ready',items:rooms,typeFilter:filter,query,arrivalsOnly:false};
     state.remote.reservations.status='ready';syncAuthState(state);
     for(const room of rooms.slice(0,preload))rememberCardMemo(room.id,{memo:null,version:0});
     window.__start=performance.now();render();

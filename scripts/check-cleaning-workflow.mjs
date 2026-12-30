@@ -23,7 +23,7 @@ const tomorrowDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'
 const afterTomorrowDate=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(Date.now()+172800000));
 const tokenSentinel='qa-access-token-never-log',pinSentinel='9274',guestSentinel='QA-GUEST-NEVER-LOG';
 const source=await readFile(resolve('WIREFRAME/index.html'),'utf8');
-const html=source.replace('\n      void bootApplication();',`window.__cleaningQA={setup:async role=>{LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_abcdefghijklmnopqrstuvwxyz1234',sessionPersistence:'session',featureFlags:{optionalCleaningWorkflow:true,supplementalMemoOnly:true,cleaningPerformerCorrections:false}});state.remote=initialRemoteState();state.remote.auth={...state.remote.auth,status:'authenticated',user:{profileId:'${ids.maid}',displayName:'QA 계정',role,mustChangePassword:false},session:{accessToken:'${tokenSentinel}',refreshToken:'qa-refresh-never-log',expiresAt:Date.now()+3600000}};state.remote.accounts={...state.remote.accounts,status:'ready',items:[{profileId:'${ids.maid}',displayName:'QA 메이드 1',role:'maid',status:'active'},{profileId:'${ids.maid2}',displayName:'QA 메이드 2',role:'maid',status:'active'}]};state.remote.rooms={...state.remote.rooms,status:'ready',items:[{id:'${ids.room}',roomNumber:'211',roomTypeCode:'standard',roomTypeName:'스탠다드',elevatorZone:'A',dataStatus:'verified',stateVersion:2,occupied:true,cleaningRequired:false,candleCount:0,pinSyncStatus:'verified',allocationBlocked:true,allocationReady:false,reasonCodes:['OCCUPIED']},{id:'${ids.room2}',roomNumber:'350',roomTypeCode:'standard',roomTypeName:'스탠다드',elevatorZone:'C',dataStatus:'verified',stateVersion:3,occupied:false,cleaningRequired:true,candleCount:0,pinSyncStatus:'verified',allocationBlocked:true,allocationReady:false,reasonCodes:['CLEANING_REQUIRED']},{id:'${ids.room3}',roomNumber:'516',roomTypeCode:'oceanPremium',roomTypeName:'파셜 오션뷰 프리미어',elevatorZone:'A',dataStatus:'verified',stateVersion:4,occupied:false,cleaningRequired:false,candleCount:0,pinSyncStatus:'verified',allocationBlocked:false,allocationReady:true,reasonCodes:[]},{id:'${ids.room4}',roomNumber:'629',roomTypeCode:'oceanFamily',roomTypeName:'파셜 오션뷰 패밀리 투룸',elevatorZone:'C',dataStatus:'verification_required',stateVersion:5,occupied:false,cleaningRequired:false,candleCount:0,pinSyncStatus:'unconfigured',allocationBlocked:true,allocationReady:false,reasonCodes:['DATA_UNCONFIRMED']}]};state.remote.reservations={...state.remote.reservations,status:'ready',items:[{id:'f0000000-0000-4000-8000-000000000001',roomId:'${ids.room}',checkInAt:'${date}T15:00:00+09:00',checkOutAt:'${tomorrowDate}T11:00:00+09:00',guestCount:2,status:'active',version:1,actualCheckInAt:null,actualCheckoutAt:null}]};state.role=role;state.liveView=role==='admin'?'cleaning':'my';syncAuthState(state);await Promise.all([loadLiveCleaning(),loadLiveCleaningHistory({quiet:true}),loadLiveWorkHistory({quiet:true}),loadLiveNotifications({quiet:true})]);render();},expireLease:()=>{const lease=cleaningState().leases.get('${ids.attempt}');lease.expiresAt=new Date(Date.now()+lease.serverOffsetMs-1).toISOString();render();},manage:openLiveAssignmentManagement,optimize:optimizeLivePhoto,api:apiRequest,mutate:mutationApiRequest,refresh:loadLiveCleaning,rerender:()=>render(),view:(view,filter='all')=>{state.liveView=view;state.remote.rooms.filter=filter;if(view!=='cleaning'){cleaningState().focusRoomId=null;cleaningState().inspectionDetail=null;}render();},get:()=>({queue:LIVE_PHOTO_QUEUE.map(job=>({slot:job.slotId,error:job.error?.code})),leases:[...cleaningState().leases.values()],offline:LIVE_OFFLINE_COMPLETIONS.size,busy:cleaningState().busy||livePhotoQueueRunning||liveOfflineSyncBusy,status:cleaningState().status,errorCode:cleaningState().error?.code,assignments:cleaningState().assignments,attempts:[...cleaningState().attempts.values()],slots:[...cleaningState().photoSlots.values()],submissions:[...cleaningState().submissions.values()],notifications:state.remote.notifications.items,cleaningHistory:state.remote.cleaningHistory.items,workHistory:state.remote.workHistory.items,inspectionPhotoUrlCount:LIVE_CLEANING_PHOTO_URLS.size,inspectionDetail:!!cleaningState().inspectionDetail})};`);
+const html=source.replace('\n      void bootApplication();',`window.__cleaningQA={reloadIncidents:()=>loadLiveCheckoutIncidents(),setup:async role=>{LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'${api}',supabaseUrl:'https://aodikrxcczbogjpsjwjt.supabase.co',supabasePublishableKey:'sb_publishable_abcdefghijklmnopqrstuvwxyz1234',sessionPersistence:'session',featureFlags:{optionalCleaningWorkflow:true,supplementalMemoOnly:true,cleaningPerformerCorrections:false,assignmentInstructionMemo:${process.env.RMS_QA_SCOPE==='admin-board'}}});state.remote=initialRemoteState();state.remote.auth={...state.remote.auth,status:'authenticated',user:{profileId:'${ids.maid}',displayName:'QA 계정',role,mustChangePassword:false},session:{accessToken:'${tokenSentinel}',refreshToken:'qa-refresh-never-log',expiresAt:Date.now()+3600000}};state.remote.accounts={...state.remote.accounts,status:'ready',items:[{profileId:'${ids.maid}',displayName:'QA 메이드 1',role:'maid',status:'active'},{profileId:'${ids.maid2}',displayName:'QA 메이드 2',role:'maid',status:'active'}]};state.remote.rooms={...state.remote.rooms,status:'ready',items:[{id:'${ids.room}',roomNumber:'211',roomTypeCode:'standard',roomTypeName:'스탠다드',elevatorZone:'A',dataStatus:'verified',stateVersion:2,occupied:true,cleaningRequired:false,candleCount:0,pinSyncStatus:'verified',allocationBlocked:true,allocationReady:false,reasonCodes:['OCCUPIED']},{id:'${ids.room2}',roomNumber:'350',roomTypeCode:'standard',roomTypeName:'스탠다드',elevatorZone:'C',dataStatus:'verified',stateVersion:3,occupied:false,cleaningRequired:true,candleCount:0,pinSyncStatus:'verified',allocationBlocked:true,allocationReady:false,reasonCodes:['CLEANING_REQUIRED']},{id:'${ids.room3}',roomNumber:'516',roomTypeCode:'oceanPremium',roomTypeName:'파셜 오션뷰 프리미어',elevatorZone:'A',dataStatus:'verified',stateVersion:4,occupied:false,cleaningRequired:false,candleCount:0,pinSyncStatus:'verified',allocationBlocked:false,allocationReady:true,reasonCodes:[]},{id:'${ids.room4}',roomNumber:'629',roomTypeCode:'oceanFamily',roomTypeName:'파셜 오션뷰 패밀리 투룸',elevatorZone:'C',dataStatus:'verification_required',stateVersion:5,occupied:false,cleaningRequired:false,candleCount:0,pinSyncStatus:'unconfigured',allocationBlocked:true,allocationReady:false,reasonCodes:['DATA_UNCONFIRMED']}]};state.remote.reservations={...state.remote.reservations,status:'ready',items:[{id:'f0000000-0000-4000-8000-000000000001',roomId:'${ids.room}',checkInAt:'${date}T15:00:00+09:00',checkOutAt:'${tomorrowDate}T11:00:00+09:00',guestCount:2,status:'active',version:1,actualCheckInAt:null,actualCheckoutAt:null}]};state.role=role;state.liveView=role==='admin'?'cleaning':'my';syncAuthState(state);await Promise.all([loadLiveCleaning(),loadLiveCleaningHistory({quiet:true}),loadLiveWorkHistory({quiet:true}),loadLiveNotifications({quiet:true})]);render();},expireLease:()=>{const lease=cleaningState().leases.get('${ids.attempt}');lease.expiresAt=new Date(Date.now()+lease.serverOffsetMs-1).toISOString();render();},manage:openLiveAssignmentManagement,optimize:optimizeLivePhoto,api:apiRequest,mutate:mutationApiRequest,refresh:loadLiveCleaning,rerender:()=>render(),view:(view,filter='all')=>{state.liveView=view;state.remote.rooms.filter=filter;if(view!=='cleaning'){cleaningState().focusRoomId=null;cleaningState().inspectionDetail=null;}render();},get:()=>({queue:LIVE_PHOTO_QUEUE.map(job=>({slot:job.slotId,error:job.error?.code})),leases:[...cleaningState().leases.values()],offline:LIVE_OFFLINE_COMPLETIONS.size,busy:cleaningState().busy||livePhotoQueueRunning||liveOfflineSyncBusy,status:cleaningState().status,errorCode:cleaningState().error?.code,assignments:cleaningState().assignments,attempts:[...cleaningState().attempts.values()],slots:[...cleaningState().photoSlots.values()],submissions:[...cleaningState().submissions.values()],notifications:state.remote.notifications.items,cleaningHistory:state.remote.cleaningHistory.items,workHistory:state.remote.workHistory.items,inspectionPhotoUrlCount:LIVE_CLEANING_PHOTO_URLS.size,inspectionDetail:!!cleaningState().inspectionDetail})};`);
 
 const htmlWithReservationCalendar=html.replace('state.role=role;',`const calendarRange=liveReservationCalendarRange();state.remote.reservations={...state.remote.reservations,calendarStatus:'ready',calendarItems:[...state.remote.reservations.items],calendarRangeKey:calendarRange.key,calendarServerTime:'${date}T10:00:00+09:00'};const primaryByRoom={211:'OCCUPIED',350:'CLEANING_REQUIRED',516:'READY',629:'BLOCKED'};state.remote.rooms.items=state.remote.rooms.items.map(room=>({...room,primaryDisplayStatus:primaryByRoom[room.roomNumber],projectionMode:'LIVE',serviceDate:liveOperationalDate(),arrival:{status:room.occupied?'CHECKED_IN':'NONE',reasonCodes:[]},blockingReasonCodes:room.roomNumber==='629'?['ROOM_INACTIVE']:[],readinessReasonCodes:[],allocationBlocked:room.roomNumber==='629',roomWorkflow:{incomplete:room.cleaningRequired,stages:[]},evaluatedAt:'${date}T10:00:00+09:00'}));state.remote.roomProjection={status:'ready',date:liveOperationalDate(),items:state.remote.rooms.items};state.role=role;`);
 
@@ -175,6 +175,45 @@ async function setup(role,{expand=true}={}){currentRole=role;await page.goto(`${
 const passed=[];
 console.log('[qa] cleaning API browser regression');
 try{
+  if(process.env.RMS_QA_SCOPE==='admin-board'){
+    changeRequests=[];
+    const maid='김민영',maid2='박지혜';
+    assignments=Array.from({length:6},(_,i)=>({...assignmentFixture(),assignmentId:ids.assignment.slice(0,-1)+(i+1),roomId:ids.room.slice(0,-1)+(i+1),cleaningTargetId:ids.target.slice(0,-1)+(i+1),
+      roomNumber:['211','350','516','629','823','917'][i],maidProfileId:i%2?ids.maid2:ids.maid,maidDisplayName:i%2?maid2:maid,
+      attemptStatus:!i?'approved':i===1?'in_progress':'scheduled',submissionStatus:i?null:'approved',instructionMemo:i===2?'욕실 바닥 물기 확인 후 수건 2장 추가':'',
+      dueAt:date+'T15:00:00+09:00',scheduleSnapshot:{plannedCheckoutAt:date+'T11:00:00+09:00',nextCheckInAt:date+'T15:00:00+09:00',isEarlyCheckIn:i===2},rolloverCount:i===2?1:0}));
+    await setup('admin');
+    await page.locator('.cl-board').waitFor();
+    assert.equal(await page.locator('.bottom-nav [data-action="alerts"]').count(),0);
+    assert.equal(await page.locator('.topbar [data-action="alerts"]').count(),1);
+    assert.equal(await page.locator('[data-tab="progress"]').count(),0);
+    for(const width of [1440,768,360,390]){
+      await page.setViewportSize({width,height:860});
+      await page.waitForTimeout(220);
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth && document.querySelector('.cl-table').getBoundingClientRect().right<=innerWidth));
+      if([1440,390].includes(width))await page.screenshot({path:'WIREFRAME/QA/screenshots/v28-cleaning-'+width+'.png'});
+    }
+    for(const [key,count] of [['work',1],['done',1],['open',0],['all',6]]){
+      await page.locator('[data-cl-filter="'+key+'"]').click();
+      assert.equal(await page.locator('[data-assignment-target]').count(),count);
+    }
+    await page.locator('[data-cl-week]').click();await page.locator('.cl-week').waitFor();
+    await page.locator('[data-cl-week]').click();
+    const memo=page.locator('.cl-table details.memo-fold').first();
+    await memo.locator('summary').click();await memo.locator('textarea').waitFor();
+    await memo.locator('summary').click();
+    await page.route('**/checkout-incidents?*',async route=>{
+      await new Promise(resolve=>setTimeout(resolve,100));
+      await json(route,{items:[{incidentId:ids.target,roomNumber:'350',reportedAt:date+'T12:00:00+09:00',status:'open'}],nextCursor:null});
+    });
+    await page.evaluate(()=>window.__cleaningQA.reloadIncidents());
+    await page.locator('[data-checkout-incidents] [data-action="cleaning-incident-open"]').waitFor();
+    await page.locator('[data-cl-receipt]').click();
+    await page.locator('[data-inspection-photo-status]').waitFor();
+    assert(requests.some(r=>r.path==='/v1/cleaning-history/'+ids.submission));
+    assert.deepEqual(pageErrors,[]);
+    console.log('PASS board filters, 4 widths, notification, schedule, memo, receipt');process.exit(0);
+  }
   if(process.env.RMS_QA_SCOPE==='assignment-list'){
     changeRequests=[];assignments[0].instructionMemo='욕실 바닥 물기 확인 후 수건 2장 추가';
     assignments[0].dueAt=date+'T15:00:00+09:00';
@@ -199,7 +238,7 @@ try{
     console.log('PASS collapsed assignment, explicit PIN, start once and open submission');process.exit(0);
   }
   if(process.env.RMS_QA_SCOPE==='no-show'){
-    const review=page.getByRole('button',{name:'노쇼로 청소 취소',exact:true});
+    const review=page.locator('[data-assignment-management], .maid-report-actions').getByRole('button',{name:'노쇼로 청소 취소',exact:true});
     const confirm=page.getByRole('button',{name:'노쇼로 취소',exact:true});
     const writes=()=>requests.filter(r=>r.method==='POST'&&r.path!=='/v1/attempts/current/batch');
     await mkdir('WIREFRAME/QA/screenshots',{recursive:true});
@@ -233,7 +272,7 @@ try{
         }
 
         if(role==='admin'){
-          await page.locator('[data-action="cleaning-tab"][data-tab="progress"]').click();
+          await page.locator('.cl-board').waitFor();
           await page.getByRole('button',{name:'배정 관리',exact:true}).click();
         }
         const area=page.locator(role==='admin'?'[data-assignment-management]':'.maid-report-actions');
@@ -620,7 +659,7 @@ try{
   const assignmentCount=assignments.length;await click('cleaning-preview');await settled();assert.equal(assignments.length,assignmentCount);assert(await page.locator('[data-cleaning-preview]').isVisible());
   await click('cleaning-save-notify');await settled();const draftRequest=requests.filter(item=>item.path==='/v1/assignments/drafts').at(-1);assert.equal(draftRequest.payload.expectedAssignmentVersion,1);assert(draftRequest.key);passed.push('관리자 배정 조회 · Preview 비영속 · CAS 초안 저장');
   assert(requests.some(item=>item.method==='GET'&&item.path==='/v1/assignments/commit-impact'));assert(await page.locator('#cleaning-section-summary').isVisible());assert(assignments.find(item=>item.assignmentId===ids.assignment2).notifiedAt);assert(requests.filter(item=>item.path==='/v1/assignments').length>=3);passed.push('진입 시 Commit impact 확인 · commit 직전 version/fingerprint 재확인 · 성공 후 재조회');
-  await page.locator('[data-action="cleaning-tab"][data-tab="progress"]').click();await page.locator(`[data-cleaning-assignment="${ids.assignment}"] [data-action="cleaning-history"]`).click();await page.getByRole('heading',{name:'배정 이력',exact:true}).waitFor();await page.keyboard.press('Escape');
+  await click('cleaning-assignment-manage');await click('cleaning-history');await page.getByRole('heading',{name:'배정 이력',exact:true}).waitFor();await page.keyboard.press('Escape');
   const progressCard=page.locator(`[data-cleaning-assignment="${ids.assignment}"]`),manageButton=progressCard.getByRole('button',{name:'배정 관리',exact:true});
   assert.deepEqual(await progressCard.locator('.live-operation-grid button').allTextContents(),['배정 이력','배정 관리']);
   await page.locator('#toast-region .toast').waitFor({state:'detached'});
