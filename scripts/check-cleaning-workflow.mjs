@@ -175,6 +175,29 @@ async function setup(role,{expand=true}={}){currentRole=role;await page.goto(`${
 const passed=[];
 console.log('[qa] cleaning API browser regression');
 try{
+  if(process.env.RMS_QA_SCOPE==='assignment-list'){
+    changeRequests=[];assignments[0].instructionMemo='욕실 바닥 물기 확인 후 수건 2장 추가';
+    assignments[0].dueAt=date+'T15:00:00+09:00';
+    await setup('maid',{expand:false});
+    const row=page.locator('[data-maid-room-task]').first();
+    await row.locator('[data-action="cleaning-start"]').waitFor();
+    for(const width of [1440,360,390]){
+      await page.setViewportSize({width,height:860});
+      assert(await row.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      assert.equal(await row.locator('[data-action="live-pin-show"]:visible').count(),1);
+      assert.match(await row.innerText(),/준비 마감 15:00/);
+    }
+    await page.screenshot({path:'WIREFRAME/QA/screenshots/v27-assignment-390.png'});
+    assert(!requests.some(x=>x.path.endsWith('/pin/reveal')));
+    await click('live-pin-show');await row.locator('.sensitive-value').waitFor();
+    assert.equal(requests.filter(x=>x.path.endsWith('/pin/reveal')).length,1);
+    await click('live-pin-hide');await row.locator('.sensitive-value').waitFor({state:'detached'});
+    await click('cleaning-start');await settled();await row.locator('[data-stage="in_progress"]').waitFor();
+    assert.equal(requests.filter(x=>x.path.endsWith('/start-with-lease')).length,1);
+    await click('cleaning-maid-room-open');await row.locator('[data-cleaning-submission]').waitFor();
+    assert.equal(attempt.status,'in_progress');assert.deepEqual(pageErrors,[]);
+    console.log('PASS collapsed assignment, explicit PIN, start once and open submission');process.exit(0);
+  }
   if(process.env.RMS_QA_SCOPE==='no-show'){
     const review=page.getByRole('button',{name:'노쇼로 청소 취소',exact:true});
     const confirm=page.getByRole('button',{name:'노쇼로 취소',exact:true});
