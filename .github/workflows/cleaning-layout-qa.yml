@@ -24,6 +24,12 @@ jobs:
           for s in board-layout admin-board admin-notice multi-room; do
             RMS_QA_SCOPE="$s" node scripts/check-cleaning-workflow.mjs
           done
+      - name: Inspect synthetic mobile board
+        if: always()
+        run: |
+          for f in WIREFRAME/QA/screenshots/layout-*-360.png; do
+            if [ -f "$f" ]; then echo "image $f"; convert "$f" -crop 360x580+0+0 -quality 82 jpg:- | base64 -w 0; echo; fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
