@@ -134,6 +134,14 @@ async function verifyArrivals(){
   for(const width of [1440,390,360]){
   await p.setViewportSize({width,height:880});
   await p.locator('[data-room-section="all"]').click();await wait(300);
+  const bar=p.locator('.topbar-actions');
+  assert.deepEqual(await bar.locator('button:visible').evaluateAll(btns=>btns.map(b=>b.dataset.action)),['alerts','logout']);
+  assert.equal(await p.locator('[data-action="alerts"]:visible').count(),1);
+  assert.equal(await p.locator('#date-picker-trigger:visible').count(),1);
+  const search=await p.locator('#live-room-search').boundingBox(),download=await p.locator('.room-export-trigger').boundingBox();
+  assert(download.x>=search.x+search.width && Math.abs(download.y-search.y)<4);
+  assert(download.y>=(await bar.boundingBox()).y+(await bar.boundingBox()).height);
+  if([390,1440].includes(width))await p.screenshot({path:'WIREFRAME/QA/screenshots/v29-rooms-'+width+'.png'});
   await p.locator('.room-list-identity').first().click();
   const dialog=p.locator('.catalog-dialog');await dialog.waitFor();
   for(const title of ['전체 상세','객실 정보','예약 정보','객실 상태','고정 메모','특이사항'])assert((await dialog.innerText()).includes(title),title);
@@ -149,12 +157,12 @@ async function verifyArrivals(){
   await p.locator('[data-arrival-filter="specialOnly"]').check();assert.equal(await rows.count(),1);
   if(width===390){
       await p.evaluate(()=>boardQA.setBadge(4));
-      assert.equal(await p.locator('.catalog-bell .count-dot').innerText(),'4');
+      assert.equal(await p.locator('.topbar [data-action="alerts"] .count-dot').innerText(),'4');
       await p.evaluate(()=>boardQA.setBadge(0));
-      assert.equal(await p.locator('.catalog-bell .count-dot').count(),0);
+      assert.equal(await p.locator('.topbar [data-action="alerts"] .count-dot').count(),0);
       await p.locator('[data-action="live-room-export"]').click();
       assert.equal(await p.locator('.bottom-nav [data-action="alerts"]').count(),0);
-      await p.locator('.catalog-heading [data-action="alerts"]').waitFor();
+      await p.locator('.topbar [data-action="alerts"]').waitFor();
       const panel=p.locator('[data-live-room-export]');
       await panel.locator('[data-action="live-pin-transfer-export"]').waitFor();
       assert(await panel.locator('#export-arrivals').isChecked());

@@ -2593,15 +2593,25 @@
       .side-nav .nav-notice{margin-top:10px}
       .nav-notice i{position:absolute;width:9px;height:9px;border-radius:50%;background:#d73a45;border:1px solid white;top:7px;left:30px}
 
-      .workspace:has(.catalog-page,.catalog-dialog)>.topbar{display:none}
+
       .workspace:has(.catalog-page,.catalog-dialog)>main{max-width:none;padding-top:20px}
       .catalog-page.room-concept-layout{display:flex;flex-direction:column;gap:14px;min-width:0;color:#193a58}
       .catalog-heading,.catalog-toolbar,.catalog-filters,.room-sections,.catalog-day,.room-block-head,.room-fact,.issue-switch,.room-all-stays,.catalog-dialog>header,.catalog-dialog>footer{display:flex;align-items:center;gap:10px}
-      .catalog-heading h1{display:flex;gap:12px;align-items:baseline;margin:0 auto 0 0;font-size:23px;color:#142f48}
+
       .catalog-heading button,.room-sections button,.arrival-number,.ar-status,.room-pen,.issue-switch,.catalog-memo{cursor:pointer}
       .catalog-day,.room-sections button,.arrival-number,.ar-status,.room-pen,.issue-switch,.catalog-memo{font:inherit;background:none;border:0;color:inherit;padding:0}
-      .catalog-heading .catalog-day{font-size:15px;color:#486681;min-height:44px}
-      .catalog-search{width:264px;min-width:0}
+      .topbar .catalog-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+      .topbar .catalog-day{cursor:pointer;font-size:15px;font-weight:650;color:#486681;min-height:44px;white-space:nowrap}
+      .catalog-heading{display:grid;grid-template-columns:minmax(0,460px) auto;justify-content:start;gap:10px}
+      @media(max-width:850px){
+        .topbar .catalog-title{gap:0 7px}
+        .topbar .catalog-day{font-size:13px;min-height:32px}
+      }
+      @media(max-width:359px){
+        .topbar .catalog-day{min-height:22px}
+        .catalog-heading .room-export-trigger svg{display:none}
+      }
+      .catalog-search{width:100%;min-width:0}
       .catalog-search .input-control{font-size:15px;background:#fff}
       .catalog-toolbar{flex-wrap:wrap;gap:20px;min-width:0}
       .catalog-filters select,.catalog-filters .btn,.catalog-heading .btn{height:44px;background:white;font-size:15px;border:1px solid #bdcddb;font-weight:700}
@@ -2699,9 +2709,9 @@
         .workspace:has(.catalog-page)>main{padding:12px 12px calc(var(--bottom-nav) + 24px + env(safe-area-inset-bottom))}
         .catalog-page.room-concept-layout{gap:12px}
         .catalog-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
-        .catalog-heading h1{font-size:20px;gap:6px}
-        .catalog-heading .catalog-day{font-size:13px}
-        .catalog-search{grid-column:1/-1;grid-row:2;width:100%}
+
+
+      .catalog-heading .catalog-search{grid-row:1;grid-column:1}
         .catalog-heading .room-export-trigger{width:auto;padding:8px 10px}
         .catalog-toolbar{gap:8px}
         .catalog-page .room-sections,.catalog-filters{width:100%}
@@ -2724,7 +2734,7 @@
         .catalog-page .room-list-main .room-list-cell{min-height:64px}
       }
       @media(max-width:680px){
-        .catalog-heading h1{white-space:nowrap}
+
         .catalog-columns{grid-template-columns:minmax(0,1fr)}
         .catalog-scroll{padding:12px}
         .catalog-dialog>header,.catalog-dialog>footer{padding:10px 14px}
@@ -2828,12 +2838,12 @@
       .maid-room-task:has(.maid-inline-action[data-stage=in_progress]){background:#f2f7ff;border-color:#8ab7ef;box-shadow:inset 4px 0 #2679c7}
       @media(max-width:359px){.maid-room-task:not(.is-expanded)>[data-cleaning-pin]{grid-column:1/-1;grid-row:2;margin:0 12px 6px;max-width:100%}}
     /* 관리자 화면 · 객실 내보내기 및 청소 */
-    .catalog-heading .catalog-bell{position:relative;flex-shrink:0}
-    .catalog-heading .catalog-bell .count-dot{right:-4px;top:-4px}
+
+
     @media(max-width:900px){
-      .catalog-page .catalog-heading{grid-template-columns:minmax(0,1fr) auto 44px;gap:6px}
-      .catalog-page .catalog-heading h1{flex-wrap:wrap;gap:0 6px;line-height:1.2}
-      .catalog-heading h1 .catalog-day{min-height:28px}
+
+
+
       .catalog-page .room-export-trigger{padding-inline:8px;font-size:14px}
     }
     .modal-backdrop:has(.ex-panel){padding:12px;align-items:center}
@@ -6942,9 +6952,9 @@
       }
       function catalogHeading(slice){
         const query=slice.arrivalsOnly?slice.arrivalSearch:slice.query;
-        return `<div class="catalog-heading"><h1>객실 현황 <button type="button" class="catalog-day" id="date-picker-trigger" data-action="open-calendar" aria-haspopup="dialog">${esc(dateLabel(liveOperationalDate()))}</button></h1>
+        return `<div class="catalog-heading">
           <label class="catalog-search"><span class="sr-only">호실, 객실 유형, 메모 검색</span><input class="input-control" type="search" id="live-room-search" data-control="${slice.arrivalsOnly?'arrival-search':'live-room-search'}" value="${esc(query||'')}" placeholder="호실, 객실 유형, 메모 검색" autocomplete="off"></label>
-          <button type="button" class="btn btn-outline room-export-trigger" data-action="live-room-export">${icon('download','icon-sm')}내보내기</button>${catalogAlerts()}</div>`;
+          <button type="button" class="btn btn-outline room-export-trigger" data-action="live-room-export">${icon('download','icon-sm')}내보내기</button></div>`;
       }
       function arrivalNoteKeys(room){
         const memo=state.remote.roomCardMemos.get(room.id);
@@ -7163,9 +7173,9 @@
 
 
         const recoveryListButton=button('객실 상태 초기화','recovery-list','ghost');
-        const slice=state.remote.rooms,stateMarkup=renderLiveRemoteState(slice,{label:'객실 현황',retryAction:'refresh-live-rooms'});if(stateMarkup)return `<div class="room-concept-layout">${renderLiveDateTools()}<div class="room-recovery-tools">${recoveryListButton}</div>${stateMarkup}</div>`;
+        const slice=state.remote.rooms,stateMarkup=renderLiveRemoteState(slice,{label:'객실 현황',retryAction:'refresh-live-rooms'});if(stateMarkup)return `<div class="room-concept-layout"><div class="room-recovery-tools">${recoveryListButton}</div>${stateMarkup}</div>`;
         const projection=state.remote.roomProjection,projectionReady=projection?.date===liveOperationalDate()&&projection.status==='ready';
-        if(liveOperationalDate()!==liveKstIsoDate()&&!projectionReady)return `<div class="room-concept-layout">${renderLiveDateTools()}${liveDateContextMarkup()}</div>`;
+        if(liveOperationalDate()!==liveKstIsoDate()&&!projectionReady)return `<div class="room-concept-layout">${liveDateContextMarkup()}</div>`;
         if(slice.arrivalsOnly===undefined)slice.arrivalsOnly=(!slice.query&&(!slice.typeFilter||slice.typeFilter==='all')&&(!slice.filter||slice.filter==='all')&&new URLSearchParams(location.search).get('scope')!=='all');
         const items=liveRoomsForDate(),typeFilter=slice.typeFilter||'all';
         const typeTabs=LIVE_ROOM_TYPE_ORDER.map(id=>({id,name:LIVE_ROOM_TYPE_LABELS[id],count:items.filter(room=>room.roomTypeCode===id).length}));
@@ -8272,10 +8282,10 @@
 
 
 
-      function catalogAlerts(){
-        const badge=liveBadgeDisplay();
-        return `<button type="button" class="icon-btn catalog-bell" data-action="alerts" aria-label="운영 알림함 열기 · ${esc(badge.label)}">${icon('bell')}${badge.text?'<span class="count-dot">'+esc(badge.text)+'</span>':''}</button>`;
-      }
+
+
+
+
       function renderBottomNav(nav) {
         return `<nav class="bottom-nav" aria-label="모바일 주요 내비게이션">${nav.map(n=>`<button type="button" data-action="nav" data-view="${n.id}" ${currentView()===n.id&&!state.detail?'aria-current="page"':''}>${icon(n.icon)}<span>${n.mobileLabel||n.label}</span></button>`).join('')}</nav>`;
       }
@@ -9176,7 +9186,9 @@
       function renderTopbar() {
         if(liveMode()){
           const lastChecked=state.role==='maid'?null:liveConnectionCheckedAt(),badge=liveBadgeDisplay(),countMarkup=badge.text?`<span class="count-dot">${badge.text}</span>`:'',notificationButton=state.role==='developer'?`<button class="icon-btn" type="button" data-action="nav" data-view="more" aria-label="앱 설정 열기">${icon('bell')}</button>`:`<button class="icon-btn" type="button" data-action="alerts" aria-label="운영 알림함 열기 · ${badge.label}">${icon('bell')}${countMarkup}</button>`;
-          return `<header class="topbar"><div class="topbar-title"><h1>${esc(titleForView())}</h1>${lastChecked?`<p>마지막 업데이트 ${esc(liveTimeLabel(lastChecked))}</p>`:''}</div><div class="topbar-actions">${notificationButton}<button class="btn btn-outline" type="button" data-action="logout" aria-label="로그아웃">${icon('logout','icon-sm')}<span>로그아웃</span></button></div></header>`;
+          const catalog=state.role==='admin'&&currentView()==='rooms'&&!liveRoomDetail;
+          const heading=`<h1>${esc(titleForView())}</h1>`;
+          return `<header class="topbar"><div class="topbar-title">${catalog?`<div class="catalog-title">${heading}<button type="button" class="catalog-day" id="date-picker-trigger" data-action="open-calendar" aria-haspopup="dialog">${esc(dateLabel(liveOperationalDate()))}</button></div>`:heading}${lastChecked?`<p>마지막 업데이트 ${esc(liveTimeLabel(lastChecked))}</p>`:''}</div><div class="topbar-actions">${notificationButton}<button class="btn btn-outline" type="button" data-action="logout" aria-label="로그아웃">${icon('logout','icon-sm')}<span>로그아웃</span></button></div></header>`;
         }
         const alertCount=notificationUnreadCount(notificationAudienceKey()),countMarkup=alertCount?`<span class="count-dot">${alertCount}</span>`:'';
         return `<header class="topbar"><div class="topbar-title"><h1>${esc(titleForView())}</h1><p>한국시간 · 마지막 동기화 ${state.selectedDate.replaceAll('-','.')} ${state.network==='online'?state.time:'09:48'} ${state.network==='online'?'':'· 읽기 전용'}</p></div><div class="topbar-actions"><button class="icon-btn" type="button" data-action="alerts" aria-label="알림함 열기 · 안 읽음 ${alertCount}건">${icon('bell')}${countMarkup}</button><button class="btn btn-outline" type="button" data-action="logout" aria-label="로그아웃">${icon('logout','icon-sm')}<span>로그아웃</span></button></div></header>`;
@@ -14838,7 +14850,7 @@
       function syncLiveNotificationBadge(){
         if(!liveRoleAllowed('admin','maid'))return;
         const badge=liveBadgeDisplay();
-        for(const button of document.querySelectorAll('.topbar [data-action="alerts"],.catalog-bell[data-action="alerts"]')){
+        for(const button of document.querySelectorAll('.topbar [data-action="alerts"]')){
           button.setAttribute('aria-label','운영 알림함 열기 · '+badge.label);button.querySelector('.count-dot')?.remove();
           if(badge.text){const dot=document.createElement('span');dot.className='count-dot';dot.textContent=badge.text;button.append(dot);}
         }
