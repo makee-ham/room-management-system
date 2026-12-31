@@ -25,6 +25,7 @@ const setup = `      window.qa={
           Object.assign(state.remote.reservations,{items:[row],calendarItems:[{...row}],calendarStatus:'ready',calendarRangeKey:liveReservationCalendarRange().key,calendarServerTime:'${now}'});
           syncAuthState(state);render();writePageHistory(historyRouteSnapshot(),'replace');
         },
+        create:()=>openLiveReservationCreate('${room.id}',document.activeElement,{checkInAt:'2026-12-12T16:00',checkOutAt:'2026-12-13T11:00'}),
         open:()=>openLiveReservationDetail('${base.id}'),
         review:()=>openLiveReservationCancelReview('${base.id}',5),
         send:()=>cancelLiveReservation('${base.id}',5),
@@ -98,14 +99,25 @@ function pauseDetail() {
 }
 try {
   await page.goto(origin + '/index.html');
+  await reset();await page.evaluate(()=>qa.create());
+  await page.locator('#live-reservation-type').selectOption('day_use');
+  assert.equal(await page.locator('#live-reservation-checkin').inputValue(),'2026-12-12T13:00');
+  assert.equal(await page.locator('#live-reservation-checkout').inputValue(),'2026-12-12T17:00');
+  await page.locator('#live-reservation-type').selectOption('long_stay');
+  assert.equal(await page.locator('#live-reservation-checkout').inputValue(),'');
+  await page.keyboard.press('Escape');
   for (const width of [360, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });await reset();
     nextDetail = { ...base, actualCheckInAt: undefined };
     await page.evaluate(() => qa.open());
+    assert.ok(await page.locator('#live-reservation-type').isDisabled());
+    assert.equal(await page.locator('#live-reservation-guests').inputValue(),'2');
+    assert.ok(await page.locator('.modal').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     assert.equal(reads.filter(path => path === detail).length, 2);
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     await review.focus();assert(await review.evaluate(button=>button===document.activeElement));await review.press('Enter');
     await confirm.waitFor();assert.equal(await confirm.innerText(), '예약 취소');
+    assert.match(await page.locator('.modal').innerText(), /같은 객실의 다른 예약/);
     await page.waitForFunction(() => document.querySelector('.modal').contains(document.activeElement));assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.keyboard.press('Escape');await confirm.waitFor({ state: 'hidden' });
     assert.equal(writes.length, 0);
