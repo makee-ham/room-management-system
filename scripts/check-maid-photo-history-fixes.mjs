@@ -46,7 +46,7 @@ await page.route('**/*',async route=>{
   if(path==='/v1/cleaning-history/'+submission.id){await wait(detailDelay);return reply(route,failDetail?{error:{code:'CLEANING_HISTORY_ACCESS_REQUIRED'}}:{submission},failDetail?403:200);}
   if(path.startsWith('/v1/photos/')){photoActive++;photoMax=Math.max(photoMax,photoActive);await wait(photoDelay&&path.includes(id(26))?photoDelay*4:photoDelay);photoActive--;if(path.includes(failPhoto))return reply(route,{error:{code:'PHOTO_CONTENT_UNAVAILABLE'}},503);return route.fulfill({contentType:'image/jpeg',body:jpeg});}
   if(path.endsWith('/supplemental-room-issues'))return reply(route,{source:{sourceSubmissionId:submission.id,sourceStatus:submission.status},reports:[]});
-  if(path==='/v1/rooms/candles')return reply(route,{items:[candle],nextCursor:null});
+  if(path==='/v1/rooms/candles')return reply(route,{items:failCandle?[]:[candle],nextCursor:null});
   if(path===`/v1/rooms/${room.id}/candles`){assert.equal(body.expectedRoomVersion,candle.roomStateVersion);if(failCandle)return reply(route,{error:{code:'STALE_VERSION'}},409);if(body.count<candle.count)assert.equal(body.physicallyVerified,true);candle={...candle,count:body.count,roomStateVersion:candle.roomStateVersion+1};return reply(route,{operation:{roomId:room.id,roomStateVersion:candle.roomStateVersion}});}
   if(path==='/v1/assignments')return reply(route,{assignments:assignedToMaid?[assignment]:[]});
   if(path==='/v1/assignment-change-requests')return reply(route,{requests:[],nextCursor:null});
@@ -85,8 +85,8 @@ try{
     await setup('maid','done',{...historyItem,inspectionStatus:status,submissionId,submittedAt:null,decidedAt:null});
     assert(await page.locator('[data-live-cleaning-history]').getByText(timing,{exact:true}).isVisible());
   }
-  await setup();detailDelay=650;photoDelay=450;failPhoto=id(21);await click('live-cleaning-history-detail');assert(await page.getByText('제출 내역을 불러오는 중입니다.',{exact:true}).isVisible());assert.equal(await page.title(),'청소 상세 · CASTLE THE ART');await page.getByRole('heading',{name:'청소 사진',exact:true}).waitFor();assert.equal(await page.locator('.inspection-gallery img').count(),0);await page.locator('.inspection-gallery img').first().waitFor();assert(await page.getByText('불러오는 중',{exact:true}).count()>0);await page.locator('[data-action="live-inspection-photo-retry"]').waitFor();await page.waitForFunction(()=>!document.querySelector('.inspection-gallery')?.textContent.includes('불러오는 중'));assert.equal(photoMax,4);assert.equal(requests.filter(r=>r.path.includes(id(27))).length,0,'expired photo never fetched');
-  failPhoto=null;await click('live-inspection-photo-retry');await page.waitForFunction(()=>document.querySelectorAll('.inspection-gallery img').length===7);assert.equal(await page.locator('.inspection-gallery img').evaluateAll(imgs=>imgs.every(img=>img.complete&&img.naturalWidth>0)),true);assert.equal(await page.locator('.candle-stepper-value strong').innerText(),'1개','do not restore an old submission over recovered candles');
+  await setup();detailDelay=650;photoDelay=450;failPhoto=id(21);await click('live-cleaning-history-detail');assert(await page.getByText('제출 내역을 불러오는 중입니다.',{exact:true}).isVisible());assert.equal(await page.title(),'제출 내역 · CASTLE THE ART');await page.getByRole('heading',{name:'청소 사진',exact:true}).waitFor();assert.equal(await page.locator('.inspection-gallery img').count(),0);await page.locator('.inspection-gallery img').first().waitFor();assert(await page.getByText('불러오는 중',{exact:true}).count()>0);await page.locator('[data-action="live-inspection-photo-retry"]').waitFor();await page.waitForFunction(()=>!document.querySelector('.inspection-gallery')?.textContent.includes('불러오는 중'));assert.equal(photoMax,4);assert.equal(requests.filter(r=>r.path.includes(id(27))).length,0,'expired photo never fetched');
+  failPhoto=null;await click('live-inspection-photo-retry');await page.waitForFunction(()=>document.querySelectorAll('.inspection-gallery img').length===7);assert.equal(await page.locator('.inspection-gallery img').evaluateAll(imgs=>imgs.every(img=>img.complete&&img.naturalWidth>0)),true);assert.equal(await page.locator('.candle-stepper-value').count(),0);assert.equal(candle.count,1);
   await click('live-inspection-photo');await page.locator('.photo-viewer-visual img').waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});await click('back');await page.getByRole('button',{name:'제출 내역 보기',exact:true}).waitFor();assert.equal(await page.evaluate(()=>__fixQA.state().photoUrls),0);
   failDetail=true;await click('live-cleaning-history-detail');await page.getByRole('button',{name:'다시 불러오기'}).waitFor();failDetail=false;detailDelay=0;photoDelay=0;await click('live-cleaning-history-detail');await page.getByRole('heading',{name:'청소 사진',exact:true}).waitFor();await page.waitForFunction(()=>!document.querySelector('.inspection-gallery')?.textContent.includes('불러오는 중'));await shot('history-390');console.log('[ok] 내역 버튼 즉시 진입 · 4개 제한 점진 표시 · 실패 재시도 · 만료/확대/뒤로가기');
   await setup('maid','my');
@@ -96,7 +96,7 @@ try{
   assert.equal(await submit.count(),1);
   assert(await submit.isDisabled(),'required photos must be verified before review submission');
   assert.equal(attempt.status,'in_progress');
-  const input=page.locator('[id^="cleaning-candles-"]');await input.fill('3');const beforeUploads=requests.length;await page.locator('[data-upload-source="gallery"]').first().setInputFiles(Array.from({length:20},(_,i)=>({name:`qa-${i}.jpg`,mimeType:'image/jpeg',buffer:jpeg})));await settled();assert.equal(slot.photos.length,20);assert.equal(uploadsMax,1);assert.equal(await input.inputValue(),'3','upload rerenders retain candle draft');
+  const input=page.locator('[id^="cleaning-candles-"]');assert.equal(await input.count(),0);candle.count=3;const beforeUploads=requests.length;await page.locator('[data-upload-source="gallery"]').first().setInputFiles(Array.from({length:20},(_,i)=>({name:`qa-${i}.jpg`,mimeType:'image/jpeg',buffer:jpeg})));await settled();assert.equal(slot.photos.length,20);assert.equal(uploadsMax,1);assert.equal(await input.count(),0);
   const batch=requests.slice(beforeUploads),reads=batch.filter(r=>r.path.endsWith('/photo-slots')).length,contents=batch.filter(r=>r.path.startsWith('/v1/photos/')).length,uploads=batch.filter(r=>r.path.endsWith('/upload'));assert.equal(reads,21);assert.equal(contents,0);assert(uploads.every(r=>r.bytes<jpeg.length));console.log(`[ok] 20장 일괄 업로드: metadata GET 40→${reads}, 재다운로드 20→${contents}, 동시 쓰기 ${uploadsMax}, bytes ${jpeg.length}→${uploads[0].bytes}`);
   for(const width of [360,390,768,1440]){
     await page.setViewportSize({width,height:900});
@@ -114,21 +114,21 @@ try{
   await submit.press('Enter');await settled();
   assert.deepEqual(attemptPosts(),[completePath,submitPath]);
   assert.equal(attempt.status,'submitted');assert.equal(candle.count,3);assert.equal(submission.candleCount,3);
-  await page.waitForFunction(()=>document.querySelector('.candle-stepper-value strong')?.textContent==='3개');
-  console.log('[ok] 청소 제출 한 번으로 기존 검수 대기 처리 · 촛불 초안 유지 · 제출/현재 수량 3개 동기화 · 4개 폭');
-  submitted=false;attempt.status='field_completed';await setup('maid','my');await input.fill('1');await click('cleaning-submit');await page.getByRole('heading',{name:'촛불을 회수했나요?',exact:true}).waitFor();assert.equal(submitted,false);candle.roomStateVersion++;await click('cleaning-submit-confirm');await settled();assert.equal(submitted,false,'stale confirmation cannot submit');await click('cleaning-submit');await page.getByRole('heading',{name:'촛불을 회수했나요?',exact:true}).waitFor();await click('cleaning-submit-confirm');await settled();assert.equal(submitted,true);assert.equal(candle.count,1);
-  submitted=false;attempt.status='field_completed';await setup('maid','my');await input.fill('3');failCandle=true;await click('cleaning-submit');await settled();assert.equal(submitted,false);assert.equal(candle.count,1);failCandle=false;console.log('[ok] 촛불 감소 물리 확인 · stale CAS/저장 실패 시 제출 차단');
-  await setup('maid','my');await input.fill('0');await click('cleaning-submit');
-  await page.getByRole('heading',{name:'촛불을 회수했나요?',exact:true}).waitFor();
-  candle.roomStateVersion++;assignedToMaid=false;
-  const beforeRevocation=requests.length;
-  await click('cleaning-submit-confirm');await settled();
-  await page.getByRole('heading',{name:'배정된 청소가 없습니다'}).waitFor();
+  assert.equal(await page.locator('.candle-stepper-value').count(),0);
+  assert(!requests.some(r=>r.method==='POST'&&r.path.endsWith('/candles')));console.log('[ok] 서버 수량 보존 · 제출 1회 · 4개 폭');
+  submitted=false;attempt.status='field_completed';await setup('maid','my');failCandle=true;const beforeFailure=requests.length;await click('cleaning-submit');await settled();assert(!submitted);assert(!requests.slice(beforeFailure).some(row=>row.path.endsWith('/submissions')));failCandle=false;
+  assignedToMaid=false;const beforeRevocation=requests.length;await page.evaluate(()=>__fixQA.refresh());await settled();
+
+
+
+
+
+  await page.getByText('통보된 업무가 없습니다',{exact:true}).waitFor();assert.equal(await page.locator('[data-maid-room-task]').count(),0);
   const afterRevocation=requests.slice(beforeRevocation);
   assert(afterRevocation.some(row=>row.path==='/v1/assignments'));
   assert(!afterRevocation.some(row=>row.path.startsWith('/v1/attempts/')));
   assert(!submitted);assignedToMaid=true;
-  console.log('[ok] 수량 충돌 중 배정이 회수되면 목록에서 제거하고 해당 업무 조회·제출 중단');
+  console.log('[ok] 수량 조회 실패 시 제출 차단 · 배정 회수 후 해당 업무 조회 중단');
   await setup();detailDelay=300;await click('live-cleaning-history-detail');await page.locator('[data-action="nav"][data-view="more"]:visible').first().click();await wait(800);assert.equal(await page.locator('.inspection-gallery').count(),0);assert.equal(await page.evaluate(()=>__fixQA.state().photoUrls),0);assert(!JSON.stringify(await page.evaluate(()=>history.state)).includes('blob:'));
   assert.deepEqual(missing,[]);assert.deepEqual(errors,[]);assert.deepEqual(warnings,[]);console.log('[ok] 조회 중 이동·늦은 응답 차단 · history 사진 원문 없음 · console/page error 없음');
 }finally{await browser.close();}
