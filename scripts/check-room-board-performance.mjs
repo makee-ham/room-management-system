@@ -219,7 +219,7 @@ async function verifyArrivals(){
     await p.locator('[data-arrival-filter="specialOnly"]').uncheck();await p.locator('[data-arrival-filter="beforeArrival"]').uncheck();
   }
   await p.locator('[data-room-section="all"]').click();await p.locator('[data-card-edit]').first().click();await p.locator('#room-fixed-memo-input').waitFor();
-  const [bounds,n]=await p.evaluate(()=>boardQA.calendar());assert.equal(bounds.end,'2027-02-28');assert.equal(n,5);assert.equal(f.control.chunks.length,3);for(let i=1;i<3;i++)assert.equal(f.control.chunks[i][0],f.control.chunks[i-1][1]);console.log('ok 3 windows, deduplicated, month-end');
+  const [bounds,n]=await p.evaluate(()=>boardQA.calendar());assert.equal(bounds.end,'2027-02-20','future anchor stays capped at two months from the frozen KST date');assert.equal(n,5);assert.equal(f.control.chunks.length,3);for(let i=1;i<3;i++)assert.equal(f.control.chunks[i][0],f.control.chunks[i-1][1]);console.log('ok 3 windows, deduplicated, today-based cap');
   await f.close();console.log('ok')
 }
 async function measure(html,expected){

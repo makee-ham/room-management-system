@@ -779,12 +779,12 @@ for (const action of ['room-reservation-status','operation-status','room-detail'
 }
 for (const contract of [
   'data-action="open-live-room-reservation-status"',
-  'function liveRoomReservationStatusMarkup(room,reservations,{singleDate=false}={})',
+  "function liveRoomReservationStatusMarkup(room,reservations,{singleDate=false,date=''}={})",
   'function liveQuickRoundIndex(items,dates)',
   'roundsByRoom.get(room.id)?.get(iso)',
   'async function openLiveRoomReservationStatus(roomId',
   "new URLSearchParams({roomId})",
-  "confirmLabel:'새 예약 등록'",
+  "button('+ 예약 등록','open-live-reservation-create','primary'",
   "if(a==='open-live-room-reservation-status')",
 ]) {
   if (!html.includes(contract)) throw new Error(`Room reservation status contract missing: ${contract}`);
