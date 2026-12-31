@@ -127,6 +127,38 @@ async function fixture(html,{timed=false,arrivals=false}={}){
   },close:async()=>{await ctx.close();assert.deepEqual(errors,[]);}};
 }
 const bookings=[0,1,2,3,4].map(i=>({id:'booking-'+i,version:1,roomId:rooms[i].id,guestCount:i===0?4:2,reservationType:'stay',status:i===3?'cancelled':'active',actualCheckInAt:i===1?now:null,checkInAt:(i===4?next:day)+'T'+(i===0?'15':'16')+':00:00+09:00',checkOutAt:next+'T'+(i===0?'12':'11')+':00:00+09:00'}));
+async function verifyRoomBadges(){
+  // Long current stay and a second arrival with guest and time adjustments.
+  const saved=rooms.slice(0,2);
+  rooms[0]={...saved[0],occupied:true,arrival:{status:'CHECKED_IN',actualCheckInAt:'2026-11-28T17:00:00+09:00',reasonCodes:[],checkInReady:false},primaryDisplayStatus:'OCCUPIED',reservationPhase:'current',allocationReady:false,
+    displayReservationId:'long-stay',displayCheckInAt:'2026-11-28T17:00:00+09:00',displayCheckOutAt:'2027-02-17T11:00:00+09:00',displayGuestCount:2};
+  rooms[1]={...saved[1],displayReservationId:'arrival',displayCheckInAt:day+'T15:00:00+09:00',displayCheckOutAt:next+'T12:00:00+09:00',displayGuestCount:4};
+  const f=await fixture(hook(source)),p=f.page;
+  try{
+    await f.start();
+    const first=p.locator('[data-live-room="300"]');
+    await first.getByText('81박 23일차',{exact:true}).waitFor({timeout:4500});
+    for(const width of [360,390,768,1440]){
+      await p.setViewportSize({width,height:880});
+      const badges=await p.locator('.room-reservation-highlights .schedule-priority-badge').evaluateAll(nodes=>nodes.map(node=>{
+        const style=getComputedStyle(node),icon=node.querySelector('svg');
+        const luminance=color=>color.match(/\d+/g).slice(0,3).reduce((v,c,i)=>{
+          const x=Number(c)/255;
+          return v+[0.2126,0.7152,0.0722][i]*(x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4);
+        },0);
+        const a=luminance(style.color),b=luminance(style.backgroundColor);
+        return {type:node.classList[1],ratio:(Math.max(a,b)+0.05)/(Math.min(a,b)+0.05),display:style.display,
+          color:style.color,stroke:getComputedStyle(icon).stroke,fits:node.scrollWidth<=node.clientWidth+1};
+      }));
+      assert.deepEqual(badges.map(b=>b.type).sort(),['early','guests','late','stayover']);
+      for(const badge of badges){
+        assert(badge.ratio>=4.5&&badge.stroke===badge.color&&badge.fits&&badge.display.includes('flex'),JSON.stringify({width,badge}));
+      }
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(width===390)await first.screenshot({path:'WIREFRAME/QA/screenshots/v33-room-badge-390.png'});
+    }
+  }finally{rooms.splice(0,2,...saved);await f.close();}
+}
 async function verifyArrivals(){
   const f=await fixture(hook(source),{arrivals:true}),p=f.page;
   p.on('pageerror',e=>console.log('error',e.message));await f.start();
@@ -304,4 +336,5 @@ try{
   if(before)await measure(before,Number(process.env.RMS_BEFORE_ROOM_READS||2));
   await measure(after,1);
   await verifyArrivals();
+  await verifyRoomBadges();
 }finally{await browser.close();}
