@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {webcrypto} from 'node:crypto';
 import vm from 'node:vm';
 const source=readFileSync(new URL('../WIREFRAME/index.html',import.meta.url),'utf8');
-const functions=['maidCancelCandidate','reviewLiveCancelRequest','saveLiveCancelRequest','noShowCommand','noShowButton','noShowAssignment','reviewNoShow','clearCancelledNoShow','submitNoShow',
+const functions=['cancellationAssignment','canApproveCancellation','decideLiveAssignmentRequest','cleaningAssignmentForTarget','renderAdminChangeRequests','maidCancelCandidate','reviewLiveCancelRequest','saveLiveCancelRequest','noShowCommand','noShowButton','noShowAssignment','reviewNoShow','clearCancelledNoShow','submitNoShow',
   'recallVersion','recallId','liveMode','liveRoleAllowed','cleaningActor','cleaningState','cleaningWorkflowEnabled',
   'currentMaidAssignment','cleaningAttemptForAssignment','cleaningCurrentSubmission','liveMaidAssignmentReadOnly',
   'unfinishedMaidAttempt','liveAssignmentCleaningDate','liveAttemptPhotoPending','mutationApiRequest','apiRequest',
@@ -126,3 +126,47 @@ for(const stage of ['field_completed','submitted','approved','interrupted']){
   const f=fixture('maid',stage);assert.equal(f.ctx.maidCancelCandidate(f.row.assignmentId),null);
 }
 console.log('PASS maid request only, pending ownership, foreign or completed assignment blocked');
+
+function pendingRequest(stage=null){
+  const f=fixture('admin',stage),{ctx,row,slice}=f;
+  const request={requestId:uuid(12),assignmentId:row.assignmentId,cleaningTargetId:row.cleaningTargetId,
+    status:'pending',requestType:'cancel_assignment',maidProfileId:row.maidProfileId,reasonCode:'PERSONAL_REASON',
+    requestedAt:date,reasonDetail:'추가 설명'};
+  row.maidDisplayName='QA 메이드';slice.changeRequests=[request];
+  Object.assign(ctx,{liveKstDateTimeLabel:x=>x,CLEANING_CHANGE_REASON_LABELS:{PERSONAL_REASON:'개인 사유'}});
+  ctx.runLiveCleaningMutation=async({path,body,canSend,validateResult})=>{
+    ctx.response={...request,status:body.decision,decision:body.decision,...ctx.override};
+    ctx.beforeSend?.();
+    return ctx.mutationApiRequest(path,{body,canSend,validateResult});
+  };
+  const send=decision=>ctx.decideLiveAssignmentRequest(request.requestId,decision,8);
+  return {...f,request,send};
+}
+for(const stage of [null,'scheduled','in_progress']){
+  const f=pendingRequest(stage),markup=f.ctx.renderAdminChangeRequests();
+  assert.match(markup,/303호 · QA 메이드/);assert.match(markup,/추가 설명/);
+  assert.equal(markup.includes('cleaning-change-request-approve'),!stage);
+  assert.match(markup,/cleaning-change-request-reject/);
+  await f.send('approved');
+  if(stage){assert.equal(f.writes.length,0);await f.send('rejected');}
+  assert.equal(f.writes.length,1);
+  assert.equal(f.writes[0].url,'https://demo.invalid/v1/assignment-change-requests/'+uuid(12)+'/decision');
+  assert.deepEqual(f.writes[0].body,{expectedCurrentAssignmentId:uuid(1),expectedAssignmentVersion:8,decision:stage?'rejected':'approved'});
+}
+for(const change of [f=>f.row.maidProfileId=uuid(14),f=>f.row.assignmentId=uuid(6),f=>f.row.targetAssignmentVersion++,
+  f=>f.row.attemptStatus='in_progress',f=>f.row.isCurrent=false,f=>f.user.role='maid',f=>f.user.status='inactive',
+  f=>f.request.status='superseded',f=>f.request.maidProfileId=uuid(14)]){
+  const f=pendingRequest();f.ctx.beforeSend=()=>change(f);
+  await assert.rejects(f.send('approved'),e=>e.code==='SESSION_CHANGED');assert.equal(f.writes.length,0);
+}
+{
+  const f=pendingRequest();f.row.assignmentId=uuid(7);
+  assert.doesNotMatch(f.ctx.renderAdminChangeRequests(),/cleaning-change-request-(approve|reject)/);
+  await f.send('rejected');assert.equal(f.writes.length,0);assert.equal(f.ctx.loads,1);
+}
+{
+  const f=pendingRequest('in_progress');f.ctx.override={requestId:uuid(20)};
+  await assert.rejects(f.send('rejected'),e=>e.code==='INVALID_RESPONSE');
+  assert.equal(f.ctx.uncertainLiveMutation.path,'/v1/assignment-change-requests/'+uuid(12)+'/decision');
+}
+console.log('PASS administrator pending request identification, stale changes, decision permissions and receipt validation');

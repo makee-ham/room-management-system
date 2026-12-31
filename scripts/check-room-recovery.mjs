@@ -11,7 +11,7 @@ assert(!beforeMulti||before,'set RMS_QA_BASE_REF to the revision before the mult
 const source=before?execFileSync('git',['show',before+':WIREFRAME/index.html'],{encoding:'utf8',maxBuffer:8*1024*1024}):await readFile('WIREFRAME/index.html','utf8');
 const assets=process.env.RMS_QA_OUTPUT;
 if(assets)await mkdir(assets,{recursive:true});
-const room={id:'80000000-0000-4000-8000-000000000001',roomNumber:'901',roomTypeCode:'standard',roomTypeName:'스탠다드',elevatorZone:'A',stateVersion:3,dataStatus:'verified',cleaningRequired:true,candleCount:2,reasonCodes:[],readinessReasonCodes:['CLEANING_REQUIRED'],primaryDisplayStatus:'READY',detailConditionCodes:[],occupied:false,allocationReady:false};
+const room={id:'80000000-0000-4000-8000-000000000001',roomNumber:'901',roomTypeCode:'standard',roomTypeName:'스탠다드',elevatorZone:'A',stateVersion:3,projectionMode:'LIVE',allocationBlocked:false,arrival:{status:'NONE',reasonCodes:[]},dataStatus:'verified',cleaningRequired:true,candleCount:2,reasonCodes:[],readinessReasonCodes:['CLEANING_REQUIRED'],primaryDisplayStatus:'READY',detailConditionCodes:[],occupied:false,allocationReady:false};
 const catalog=['1203','902','101','1012','207','305'].map((number,index)=>({
     ...room,id:'80000000-0000-4000-8000-'+String(index+10).padStart(12,'0'),roomNumber:number,stateVersion:index+10
   }));
@@ -25,7 +25,7 @@ const hook=`
   const originalRecoveryApi=apiRequest;
   window.qa={
     mode:'ok', calls:[], setup(rooms,scenario={}){
-      qa.mode='ok';qa.calls=[];qa.previewReceipts={};qa.resolve=null;qa.scenario=scenario;
+      qa.mode='ok';qa.retried=0;qa.calls=[];qa.previewReceipts={};qa.resolve=null;qa.scenario=scenario;
       clearLiveAuthSurface();
       LIVE_RUNTIME.authGeneration++;rawCloseModal();LIVE_RUNTIME.mode='live';LIVE_RUNTIME.status='ready';
       LIVE_RUNTIME.config=normalizeRuntimeConfig({apiBaseUrl:'https://example.invalid/functions/v1/api',supabaseUrl:'https://example.invalid',supabasePublishableKey:'sb_publishable_abcdefghijklmnopqrstuvwxyz1234',featureFlags:{optionalCleaningWorkflow:true}});
@@ -43,6 +43,13 @@ const hook=`
         }
         const plan=scenario.plans?.[room?.id]||{};
         qa.calls.push({path,method:options.method||'GET',body:options.body,idempotencyKey:options.idempotencyKey});
+        if(scenario.correction&&path.startsWith('/v1/reservations?'))return {data:{reservations:[{id:'80000000-0000-4000-8000-000000000022',roomId:rooms[0].id,reservationType:'standard',status:'active',checkInAt:'2026-03-01T10:00:00+09:00',checkOutAt:'2026-03-02T11:00:00+09:00',version:3}]}};
+        if(path.endsWith('/occupancy-corrections')){
+          if(mode==='conflict')throw new ApiRequestError('stale',{status:409,code:'STALE_VERSION'});
+          const {reservationId,occupied,effectiveAt}=options.body;
+          rooms=rooms.map(r=>({...r,occupied,stateVersion:r.stateVersion+1}));
+          return {data:{correction:{roomId:room.id,reservationId,occupied,effectiveAt,correctionId:'80000000-0000-4000-8000-000000000099',recordedAt:new Date().toISOString(),roomStateVersion:room.stateVersion+1}}};
+        }
         if(path.endsWith('/recovery-candidates')){
           if(mode==='delay')await new Promise(resolve=>qa.resolve=resolve);
           if(mode==='error')throw new ApiRequestError('synthetic error',{status:503});
@@ -60,7 +67,7 @@ const hook=`
           const blocked=mode==='blocked'||plan.blocked===true;
           const earnings=plan.earnings??true,candles=plan.candles??2;
           const preview={roomId:room.id,targetStatus:'READY',roomStateVersion:room.stateVersion,canApply:!blocked,blockingReasons:blocked?['RESERVATION_CURRENT']:[],requiresConfirmation:true,
-            requiresEarningAcknowledgement:earnings,effects:{cleaningTargets:earnings?[{cleaningTargetId:'target',assignmentId:'assignment',attemptId:'attempt',attemptStatus:'field_completed',fieldCompleted:true,hasSubmission:false}]:[],
+            requiresEarningAcknowledgement:earnings,effects:{cleaningTargets:scenario.single?[{cleaningTargetId:'target',assignmentId:null,attemptId:null,attemptStatus:null,fieldCompleted:false,hasSubmission:false}]:earnings?[{cleaningTargetId:'target',assignmentId:'assignment',attemptId:'attempt',attemptStatus:'field_completed',fieldCompleted:true,hasSubmission:false}]:[],
               operationBlockIds:plan.unchanged?[]:['block'],roomIssueIds:plan.unchanged?[]:['issue'],candleCount:candles,displayStatusOverride:plan.unchanged?null:'READY'},
             warnings:[...(earnings?['CANCEL_WITHOUT_NEW_EARNINGS']:[]),...(candles?['PHYSICAL_CANDLE_REMOVAL_REQUIRED']:[])],impactFingerprint:scenario.plans?room.stateVersion.toString(16).padStart(64,'0'):'c'.repeat(64),
             evaluatedAt:new Date(at).toISOString().replace('Z','123Z'),expiresAt:new Date(at+300000).toISOString().replace('Z','456Z')};
@@ -69,18 +76,25 @@ const hook=`
         }
         if(path.endsWith('/ready-correction')){
           if(!room)throw Error('Unexpected correction room');
+          if(scenario.single){
+            if(options.method!=='POST'||options.body?.confirmed!==true||options.body.expectedRoomVersion!==room.stateVersion||options.body.targetStatus!=='READY'||!options.idempotencyKey)throw Error('invalid ready command');
+          }
           if(plan.holdApply)await new Promise(resolve=>qa.resolve=resolve);
           if(mode==='conflict'||plan.conflict)throw new ApiRequestError('race',{status:409,code:'ROOM_READY_PREVIEW_STALE'});
           if(mode==='lost'||plan.lost)throw new ApiRequestError('lost',{timeout:true});
           if(plan.failed)throw new ApiRequestError('denied',{status:403,code:'ROOM_READY_CORRECTION_FORBIDDEN'});
-          if(!scenario.plans)qa.mode='empty';
-          return {data:{correction:{roomId:room.id,targetStatus:'READY',roomStateVersion:room.stateVersion+1,recordedAt:new Date().toISOString(),cancelledCleaningTargetIds:['target'],releasedOperationBlockIds:[],resolvedRoomIssueIds:[],candlesCleared:true}}};
+          if(!scenario.plans||scenario.single){
+            qa.mode='empty';
+            rooms=rooms.map(r=>r.id===room.id?{...room,serviceDate:date,stateVersion:room.stateVersion+1,cleaningRequired:false,allocationReady:true,candleCount:0,readinessReasonCodes:[]}:r);
+          }
+          return {data:{correction:{roomId:room.id,targetStatus:'READY',roomStateVersion:room.stateVersion+1,recordedAt:new Date().toISOString(),cancelledCleaningTargetIds:['target'],releasedOperationBlockIds:[],resolvedRoomIssueIds:[],candlesCleared:!scenario.single}}};
         }
         if(path==='/v1/rooms'||path.startsWith('/v1/rooms?')){
-          if(scenario.catalogError)throw new ApiRequestError('catalog unavailable',{status:503});
+          if(scenario.catalogError||scenario.delayRead&&qa.mode==='empty'&&!qa.retried++){throw new ApiRequestError('catalog unavailable',{status:503});}
           return {data:{rooms,serviceDate:date}};
         }
         if(room&&path==='/v1/rooms/'+room.id)return {data:{room}};
+        if(room&&path.startsWith('/v1/rooms/'+room.id+'/'))return {data:{roomId:room.id,roomStateVersion:room.stateVersion,items:[],nextCursor:null}};
         return {data:{operations:[],blocks:[],issues:[],items:[],assignments:[],reservations:[],inspections:[],changeRequests:[],nextCursor:null}};
       };
       render();
@@ -112,8 +126,12 @@ try{
   });
   await page.goto('http://127.0.0.1/index.html');
   const action=a=>page.locator('[data-action="'+a+'"]').last(), mode=v=>page.evaluate(v=>window.qa.mode=v,v), calls=()=>page.evaluate(()=>window.qa.calls);
-  const dialog=page.getByRole('dialog'), close=async()=>{await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});};
-  const setup=(rooms=[room],scenario={})=>page.evaluate(([rooms,scenario])=>qa.setup(rooms,scenario),[rooms,scenario]);
+  const dialog=page.locator('#modal-root [role=dialog]'), close=async()=>{await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});};
+  const setup=async(rooms=[room],scenario={})=>{
+    await page.evaluate(([rooms,scenario])=>qa.setup(rooms,scenario),[rooms,scenario]);
+    const more=page.locator('details.catalog-other:not([open]) > summary').first();
+    if(await more.count())await more.click();
+  };
   const begin=async()=>{await page.evaluate(id=>qa.open(id),room.id);await action('recovery-apply').waitFor();};
   const ack=async()=>{await page.locator('#recovery-earnings').check();await page.locator('#recovery-candles').check();};
   if(beforeMulti){
@@ -138,14 +156,14 @@ try{
   }else{
   for(const width of [390,1440]){
     await setup();await page.setViewportSize({width,height:900});await action('open-live-room-detail').click();
-    await action('recovery-room').scrollIntoViewIfNeeded();
+    await page.locator('.detail-extra > summary').click();await action('recovery-room').scrollIntoViewIfNeeded();
     if(assets)await page.screenshot({path:assets+'/room-recovery-detail-'+width+'.png'});
     await action('recovery-room').click();await page.getByText('취소 대상 청소 1건').waitFor();await close();
   }
   for(const width of [360,390,768,1440]){
     await setup();await page.setViewportSize({width,height:900});
     await action('open-live-room-detail').click();
-    await action('recovery-room').focus();await page.keyboard.press('Enter');
+    await page.locator('.detail-extra > summary').click();await action('recovery-room').focus();await page.keyboard.press('Enter');
     await page.getByText('취소 대상 청소 1건').waitFor();
     assert(await action('recovery-apply').isDisabled());
     assert.match(await dialog.innerText(),/새 수당이 발생하지 않습니다/);
@@ -157,6 +175,77 @@ try{
     if(assets&&[390,1440].includes(width))await page.screenshot({path:assets+'/room-recovery-'+width+'.png'});
     await close();assert.equal((await calls()).filter(c=>c.path.endsWith('/ready-correction')).length,0);
   }
+  for(const width of [360,390,768,1440]){
+    const simple={...room,candleCount:0,roomWorkflow:{complete:true,stages:[]}};
+    await setup([simple],{single:true,plans:{[room.id]:{unchanged:true,earnings:false,candles:0}}});
+    await page.setViewportSize({width,height:850});
+    await action('open-live-room-detail').click();
+    await action('live-room-operations').click();
+    await dialog.locator('[data-action="recovery-room"]:enabled').waitFor();
+    if(assets&&width===390){
+      await page.locator('#toast-region .toast').waitFor({state:'hidden'});
+      await dialog.screenshot({path:assets+'/status-390.png'});
+    }
+    await dialog.locator('[data-action="recovery-room"]').click();
+    await dialog.getByText('운영 서버에 바로 반영돼요.').waitFor();
+    assert.match(await dialog.locator('.ready-transition').innerText(),/청소 필요/);
+    if(assets&&width===390)await dialog.screenshot({path:assets+'/ready-390.png'});
+    await action('recovery-apply').click();
+    await dialog.waitFor({state:'hidden'});
+    assert.equal((await calls()).filter(c=>c.path.endsWith('/ready-correction')).length,1);
+    assert(!(await calls()).some(c=>c.path.endsWith('/recovery-candidates')));
+    assert.equal(await page.locator('.room-detail-page').count(),1);
+    assert.match(await page.locator('.room-detail-page').innerText(),/현재 상태\s+입실 가능/);
+  }
+  for(const width of [360,390,768,1440]){
+    const simple={...room,pinSyncStatus:'unconfigured',candleCount:0,roomWorkflow:{complete:true,stages:[]}};
+    await setup([simple],{correction:true});
+    await page.setViewportSize({width,height:850});
+    if(width===390){
+      await page.locator('[data-action="live-pin-edit"]:visible').first().click();
+      const digits=page.locator('#live-room-pin-digits');
+      await digits.fill('000');
+      assert(!(await digits.evaluate(el=>el.checkValidity())));
+      for(const value of ['0012','01234','0123456789']){
+        await digits.fill(value);assert(await digits.evaluate(el=>el.checkValidity()));
+        assert.equal(await digits.inputValue(),value);
+      }
+      assert.equal(await digits.getAttribute('maxlength'),'10');
+      await close();
+    }
+    if(width>=768)await action('open-live-room-detail').click();
+    await page.locator('[data-action="live-room-operations"]:visible').last().click();
+    await dialog.locator('[data-action="room-correction-open"]:enabled').click();
+    const form=dialog.locator('#room-correction-at'),choice=dialog.locator('#room-correction-value');
+    await form.waitFor();
+    await choice.selectOption(width===360?'vacant':'occupied');
+    await form.fill('2099-03-01T10:00');await action('room-correction-review').click();
+    assert.equal(await action('room-correction-save').count(),0);
+    await form.fill('2026-03-01T10:00');
+    assert(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+    if(assets&&width===390){
+      await page.locator('#toast-region .toast').waitFor({state:'hidden'});
+      await dialog.screenshot({path:assets+'/occupancy-390.png'});
+    }
+    await action('room-correction-review').click();
+    await action('room-correction-edit').click();
+    assert.equal(await form.inputValue(),'2026-03-01T10:00');
+    await action('room-correction-review').click();
+    const posts=async()=>(await calls()).filter(c=>c.path.endsWith('/occupancy-corrections'));
+    assert.equal((await posts()).length,0);
+    if(width===1440){
+      await page.evaluate(()=>qa.changeSession());
+      await action('room-correction-save').click();assert.equal((await posts()).length,0);
+      await close();continue;
+    }
+    if(width===768)await mode('conflict');
+    await action('room-correction-save').evaluate(b=>{b.click();b.click();});
+    if(width===768){await action('room-correction-reload').waitFor();await close();}
+    else await dialog.waitFor({state:'hidden'});
+    const writes=await posts();assert.equal(writes.length,1);assert(writes[0].idempotencyKey);
+    assert.deepEqual(writes[0].body,{reservationId:'80000000-0000-4000-8000-000000000022',occupied:width!==360,effectiveAt:'2026-03-01T10:00:00+09:00',expectedRoomVersion:room.stateVersion,reasonCode:'ADMIN_OCCUPANCY_CORRECTION'});
+  }
+  console.log('PASS occupancy confirmation, list/detail, KST, conflict, double click, session switch, 4–10 digit PIN');
   await setup();await mode('blocked');await page.evaluate(id=>qa.open(id),room.id);
   await action('recovery-reservations').waitFor();assert.equal(await action('recovery-apply').count(),0);await close();
   await mode('expired');await begin();await ack();await mode('ok');await action('recovery-apply').click();await page.getByText('확인 시간이 지났습니다.',{exact:false}).waitFor();
@@ -164,12 +253,17 @@ try{
   await ack();await mode('conflict');await action('recovery-apply').click();await page.getByRole('alert').waitFor();
   assert.match(await dialog.innerText(),/다시 조회/);
   await mode('ok');await action('recovery-refresh').click();await ack();await mode('lost');await action('recovery-apply').click();await page.getByRole('button',{name:'처리 결과 확인',exact:true}).last().waitFor();
-  await mode('ok');await action('recovery-apply').click();await page.getByText('객실 상태를 초기화했습니다.').waitFor();await page.locator('[data-recovery-room-selector]').waitFor();
+  await mode('ok');await action('recovery-apply').click();await dialog.waitFor({state:'hidden'});assert.equal(await page.locator('[data-recovery-room-selector]').count(),0);
   const all=await calls(),commits=all.filter(c=>c.path.endsWith('/ready-correction'));assert.equal(commits.length,3);
   assert.deepEqual(commits[1].body,commits[2].body);assert.equal(commits[1].idempotencyKey,commits[2].idempotencyKey);assert.notEqual(commits[0].idempotencyKey,commits[1].idempotencyKey);
   assert.match(commits[2].body.evaluatedAt,/\d{6}Z$/);assert.equal(Object.keys(commits[2].body).length,9);
-  for(const endpoint of ['/v1/rooms','/v1/reservations','/v1/cleaning-history','/v1/rooms/recovery-candidates'])assert(all.slice(all.indexOf(commits[2])+1).some(c=>c.path.startsWith(endpoint)));
-  await close();await setup();await mode('delay');await action('recovery-list').click();await page.waitForFunction(()=>typeof qa.resolve==='function');
+  for(const endpoint of ['/v1/rooms','/v1/reservations','/v1/cleaning-history'])assert(all.slice(all.indexOf(commits[2])+1).some(c=>c.path.startsWith(endpoint)));
+  await setup([room],{delayRead:true});await begin();await ack();await action('recovery-apply').click();
+  await dialog.getByText(/변경은 서버에 저장됐지만/).waitFor();
+  assert.equal(await action('recovery-apply').count(),0);
+  await action('recovery-refresh').click();await dialog.waitFor({state:'hidden'});
+  assert.equal((await calls()).filter(c=>c.path.endsWith('/ready-correction')).length,1);
+  await setup();await mode('delay');await action('recovery-list').click();await page.waitForFunction(()=>typeof qa.resolve==='function');
   await page.goBack();await dialog.waitFor({state:'hidden'});await page.evaluate(()=>qa.resolve());assert.equal(await dialog.count(),0);
   for(const role of ['maid','developer']){
     await setup();await page.evaluate(role=>qa.role(role),role);
