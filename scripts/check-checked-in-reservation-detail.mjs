@@ -127,8 +127,8 @@ passed.push('preview 503/일반409/지속 exclude409: 상세 보존, 저장 차�
   Object.assign(c,{liveOperationalDate:()=> '2026-12-10',liveIsoToInput:value=>value?new Date(Date.parse(value)+9*3600000).toISOString().slice(0,16):'',addIsoDays:()=> '2026-12-11',liveReservationAvailableRooms:()=>[c.liveRoomById(rootId)],liveReservationsForRoom:()=>[]});
   vm.runInContext(declaration('liveReservationForm'),c);
   const occupied=c.liveReservationForm({reservation:{...initial,guestName:'합성 고객 · 데모'}}),future=c.liveReservationForm({reservation:{...initial,actualCheckInAt:null}});
-  const checkin=occupied.match(/<input id="live-reservation-checkin"[^>]*>/)[0],type=occupied.match(/<input id="live-reservation-long-stay"[^>]*>/)[0];
-  assert(checkin.includes('value="2026-12-09T16:00"'));assert(checkin.includes('readonly aria-readonly="true"'));assert(type.includes('disabled'));assert(occupied.includes('예약 체크인 일시'));assert(occupied.includes('입실 처리 기록 '+initial.actualCheckInAt));assert(!future.match(/<input id="live-reservation-checkin"[^>]*>/)[0].includes('readonly'));
+  const checkin=occupied.match(/<input id="live-reservation-checkin"[^>]*>/)[0],type=occupied.match(/<select id="live-reservation-type"[^>]*>/)[0];
+  assert(checkin.includes('value="2026-12-09T16:00"'));assert(checkin.includes('readonly aria-readonly="true"'));assert(type.includes('disabled'));assert(occupied.includes('<select id="live-reservation-guests"'));assert(occupied.includes('class="booking-room-line"'));assert(occupied.includes('예약 체크인 일시'));assert(occupied.includes('입실 처리 기록 '+initial.actualCheckInAt));assert(!future.match(/<input id="live-reservation-checkin"[^>]*>/)[0].includes('readonly'));
   passed.push('실제 form HTML: 예약 체크인 값·읽기 전용·별도 입실 처리 기록, 입실 전 편집 유지');
 }
 console.log(JSON.stringify({result:'PASS',checks:passed.length,passed},null,2));

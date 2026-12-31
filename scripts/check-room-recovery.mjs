@@ -43,6 +43,13 @@ const hook=`
         }
         const plan=scenario.plans?.[room?.id]||{};
         qa.calls.push({path,method:options.method||'GET',body:options.body,idempotencyKey:options.idempotencyKey});
+        if(scenario.correction&&path.startsWith('/v1/reservations?'))return {data:{reservations:[{id:'80000000-0000-4000-8000-000000000022',roomId:rooms[0].id,reservationType:'standard',status:'active',checkInAt:'2026-03-01T10:00:00+09:00',checkOutAt:'2026-03-02T11:00:00+09:00',version:3}]}};
+        if(path.endsWith('/occupancy-corrections')){
+          if(mode==='conflict')throw new ApiRequestError('stale',{status:409,code:'STALE_VERSION'});
+          const {reservationId,occupied,effectiveAt}=options.body;
+          rooms=rooms.map(r=>({...r,occupied,stateVersion:r.stateVersion+1}));
+          return {data:{correction:{roomId:room.id,reservationId,occupied,effectiveAt,correctionId:'80000000-0000-4000-8000-000000000099',recordedAt:new Date().toISOString(),roomStateVersion:room.stateVersion+1}}};
+        }
         if(path.endsWith('/recovery-candidates')){
           if(mode==='delay')await new Promise(resolve=>qa.resolve=resolve);
           if(mode==='error')throw new ApiRequestError('synthetic error',{status:503});
@@ -190,6 +197,55 @@ try{
     assert.equal(await page.locator('.room-detail-page').count(),1);
     assert.match(await page.locator('.room-detail-page').innerText(),/현재 상태\s+입실 가능/);
   }
+  for(const width of [360,390,768,1440]){
+    const simple={...room,pinSyncStatus:'unconfigured',candleCount:0,roomWorkflow:{complete:true,stages:[]}};
+    await setup([simple],{correction:true});
+    await page.setViewportSize({width,height:850});
+    if(width===390){
+      await page.locator('[data-action="live-pin-edit"]:visible').first().click();
+      const digits=page.locator('#live-room-pin-digits');
+      await digits.fill('000');
+      assert(!(await digits.evaluate(el=>el.checkValidity())));
+      for(const value of ['0012','01234','0123456789']){
+        await digits.fill(value);assert(await digits.evaluate(el=>el.checkValidity()));
+        assert.equal(await digits.inputValue(),value);
+      }
+      assert.equal(await digits.getAttribute('maxlength'),'10');
+      await close();
+    }
+    if(width>=768)await action('open-live-room-detail').click();
+    await page.locator('[data-action="live-room-operations"]:visible').last().click();
+    await dialog.locator('[data-action="room-correction-open"]:enabled').click();
+    const form=dialog.locator('#room-correction-at'),choice=dialog.locator('#room-correction-value');
+    await form.waitFor();
+    await choice.selectOption(width===360?'vacant':'occupied');
+    await form.fill('2099-03-01T10:00');await action('room-correction-review').click();
+    assert.equal(await action('room-correction-save').count(),0);
+    await form.fill('2026-03-01T10:00');
+    assert(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+    if(assets&&width===390){
+      await page.locator('#toast-region .toast').waitFor({state:'hidden'});
+      await dialog.screenshot({path:assets+'/occupancy-390.png'});
+    }
+    await action('room-correction-review').click();
+    await action('room-correction-edit').click();
+    assert.equal(await form.inputValue(),'2026-03-01T10:00');
+    await action('room-correction-review').click();
+    const posts=async()=>(await calls()).filter(c=>c.path.endsWith('/occupancy-corrections'));
+    assert.equal((await posts()).length,0);
+    if(width===1440){
+      await page.evaluate(()=>qa.changeSession());
+      await action('room-correction-save').click();assert.equal((await posts()).length,0);
+      await close();continue;
+    }
+    if(width===768)await mode('conflict');
+    await action('room-correction-save').evaluate(b=>{b.click();b.click();});
+    if(width===768){await action('room-correction-reload').waitFor();await close();}
+    else await dialog.waitFor({state:'hidden'});
+    const writes=await posts();assert.equal(writes.length,1);assert(writes[0].idempotencyKey);
+    assert.deepEqual(writes[0].body,{reservationId:'80000000-0000-4000-8000-000000000022',occupied:width!==360,effectiveAt:'2026-03-01T10:00:00+09:00',expectedRoomVersion:room.stateVersion,reasonCode:'ADMIN_OCCUPANCY_CORRECTION'});
+  }
+  console.log('PASS occupancy confirmation, list/detail, KST, conflict, double click, session switch, 4–10 digit PIN');
   await setup();await mode('blocked');await page.evaluate(id=>qa.open(id),room.id);
   await action('recovery-reservations').waitFor();assert.equal(await action('recovery-apply').count(),0);await close();
   await mode('expired');await begin();await ack();await mode('ok');await action('recovery-apply').click();await page.getByText('확인 시간이 지났습니다.',{exact:false}).waitFor();
