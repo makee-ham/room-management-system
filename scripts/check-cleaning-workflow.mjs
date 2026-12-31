@@ -65,6 +65,10 @@ await page.route(`${api}/**`,async route=>{
   if(forceNext&&path===forceNext.path&&method===forceNext.method){const forced=forceNext;forceNext=null;return json(route,{error:{code:forced.code,message:'SAFE CONTRACT MESSAGE'},requestId:'qa-request-forced'},forced.status);}
   if(method==='POST'&&key&&receipts.has(key)){const receipt=receipts.get(key);assert.equal(receipt.path,path);assert.deepEqual(receipt.payload,payload);return json(route,receipt.value,receipt.status,{'idempotency-replayed':'true'});}
   const sendMutation=(value,status=200)=>{assert(key,`Missing Idempotency-Key for ${method} ${path}`);receipts.set(key,{path,payload,value,status});if(loseOncePath===path){loseOncePath=null;return route.abort('failed');}return json(route,value,status);};
+  if(process.env.RMS_QA_SCOPE==='multi-room'){
+    if(path==='/v1/assignments/commit-impact')return json(route,{impact:{serviceDate:date,impactFingerprint:'d'.repeat(64),committableDrafts:[],blockedDrafts:[],remainingUnassignedTargets:[]}});
+    if(path==='/v1/reservations/cleaning-requests'&&method==='POST')return sendMutation({cleaningRequest:{...payload,id:payload.roomId,version:1,status:'created'}},201);
+  }
   if(method==='POST'&&path==='/v1/assignments/'+ids.target+'/cancellation-requests'){
     assert.equal(currentRole,'maid');
     assert.deepEqual(payload,{expectedCurrentAssignmentId:ids.assignment,expectedAssignmentVersion:assignments[0].targetAssignmentVersion});
@@ -179,9 +183,9 @@ try{
   if(['maid-layout','admin-ledger'].includes(process.env.RMS_QA_SCOPE)){
     // 합성 자료만 사용한다. 금액과 호실, 사진은 데모 값이다.
     const cycle={maidProfileId:ids.maid,maidDisplayName:'QA 메이드 1',totalAmount:67000,payableAmount:67000,itemCount:1,adjustmentCount:1,adjustmentAmount:3000,carryInAmount:0,lateEarningAmount:0,status:'open',baseAmount:52000,bombAmount:12000};
-    await page.route(api+'/v1/payroll?*',r=>json(r,{payroll:[{...cycle,weekStart:new URL(r.request().url()).searchParams.get('weekStart')}],nextCursor:null}));
+    await page.route(api+'/v1/payroll?*',r=>json(r,{payroll:[{...cycle,items:[{earnedOn:date}],weekStart:new URL(r.request().url()).searchParams.get('weekStart')},...(currentRole==='admin'?[{...cycle,maidProfileId:ids.maid2,weekStart:new URL(r.request().url()).searchParams.get('weekStart'),itemCount:0,items:[],totalAmount:-5000,payableAmount:-5000,adjustmentAmount:-5000}]:[])],nextCursor:null}));
     Object.assign(cycle,{accrualAmount:67000,expectedAmount:67000,pendingAmount:0,pendingCount:0});
-    await page.route(api+'/v1/payroll/remittance-markers?*',r=>{const weekStart=new URL(r.request().url()).searchParams.get('weekStart');return json(r,{weekStart,markers:[{weekStart,maidProfileId:ids.maid,version:1,marked:false,canSet:false,canClear:false,canReconfirm:false,needsReconfirmation:false,basisFingerprint:'a'.repeat(64)}]})});
+    await page.route(api+'/v1/payroll/remittance-markers?*',r=>{const weekStart=new URL(r.request().url()).searchParams.get('weekStart');return json(r,{weekStart,markers:new URL(r.request().url()).searchParams.get('maidProfileIds').split(',').map(maidProfileId=>({weekStart,maidProfileId,version:1,marked:false,canSet:false,canClear:false,canReconfirm:false,needsReconfirmation:false,basisFingerprint:'a'.repeat(64)}))})});
     await page.route(api+'/v1/payroll/entries?*',r=>json(r,{entries:new URL(r.request().url()).searchParams.get('kind')==='adjustments'?[{id:'1',amount:3000,reasonCode:'MANUAL_PAYROLL_ADDITION',reason:'QA-HIDDEN-REASON',createdAt:date+'T11:00:00+09:00'}]:[],nextCursor:null}));
     await page.route(api+'/v1/payroll/work-details?*',r=>{const q=new URL(r.request().url()).searchParams,kind=q.get('kind');return json(r,{weekStart:q.get('weekStart'),maidProfileId:ids.maid,kind,summary:cycle,entries:kind==='earnings'?[{earningId:'earning',roomNumber:'211',cleaningKind:'checkout',roomTypeName:'스탠다드',entryDate:date,baseAmount:52000,bombRoomBonus:12000,totalAmount:64000}]:[],nextCursor:null})});
     await page.route(api+'/v1/complaints?*',r=>json(r,{complaints:[{id:'complaint',maidProfileId:ids.maid,status:'closed',currentDecision:{penaltyScore:4}}],nextCursor:null}));
@@ -199,6 +203,8 @@ try{
     };
     if(process.env.RMS_QA_SCOPE==='admin-ledger'){
     await setup('admin');
+    await nav('more');await page.locator('.settings-grid').first().waitFor();
+    assert.equal(await page.locator('[data-action="live-room-export"]:visible,[data-action="bomb-archive"]:visible').count(),0);
     await nav('maids');
     const week=page.locator('[data-admin-week]');
     await week.waitFor();
@@ -218,18 +224,45 @@ try{
     for(const width of [360,390,768,1440]){
       await page.setViewportSize({width,height:900});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'pay'+width);
     }
+    await page.route(api+'/v1/payroll/adjustment-book?*',r=>json(r,{adjustmentBook:{maidProfileId:ids.maid,weekStart:new URL(r.request().url()).searchParams.get('weekStart'),currentBookVersion:4}}));
+    const deductions=[];
+    await page.route(api+'/v1/payroll/adjustments/corrections',async r=>{
+      const body=r.request().postDataJSON();deductions.push(body);
+      return json(r,{adjustment:{adjustmentId:'correction',maidProfileId:ids.maid,amount:body.amount,correctionOfEarningId:body.sourceEarningId,bookVersion:5}});
+    });
+    await page.setViewportSize({width:390,height:900});
+    assert.equal(await page.locator('.w-total strong').innerText(),'67,000원');
+    assert.match(await page.locator('.w-list').innerText(),/정산 잔액/);
+    await page.locator('.w-panel').screenshot({path:'WIREFRAME/QA/screenshots/v38-pay-390.png'});
     await click('live-payroll-addition-open');
     await page.locator('#pay-add-maid').selectOption(ids.maid);
+    await page.locator('#pay-add-amount').fill('2000');
+    assert.match(await page.locator('.pay-preview').innerText(),/69,000/);
     await page.locator('#pay-add-choice').selectOption('correction');
-    await click('live-payroll-addition-save');
+    await page.locator('#pay-source option').nth(1).waitFor({state:'attached'});
+    assert.equal(await page.locator('#pay-add-amount').inputValue(),'');
+    await page.locator('#pay-add-amount').fill('1000');
+    assert.match(await page.locator('.pay-preview').innerText(),/66,000/);
+    for(const width of [360,390,768,1440]){
+      await page.setViewportSize({width,height:880});
+      assert(await page.getByRole('dialog').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+      if(width===390)await page.getByRole('dialog').screenshot({path:'WIREFRAME/QA/screenshots/v38-adjust-390.png'});
+    }
+    await page.locator('#pay-add-amount').fill('0');
+    await click('live-payroll-addition-save');assert.equal(deductions.length,0);
+    await page.locator('#pay-add-amount').fill('1000');
+    await page.locator('[data-action="live-payroll-addition-save"]').evaluate(e=>{e.click();e.click()});
+    await page.locator('#pay-add-amount').waitFor({state:'hidden'});await settled();
+    assert.deepEqual(deductions,[{sourceEarningId:'earning',amount:-1000,expectedVersion:4}]);
+    await click('live-payroll-detail');
     await page.locator('[data-action="live-payroll-correction-review"]').first().waitFor();
-    await page.route(api+'/v1/payroll/adjustment-book?*',r=>json(r,{adjustmentBook:{maidProfileId:ids.maid,weekStart:new URL(r.request().url()).searchParams.get('weekStart'),currentBookVersion:4}}));
     await click('live-payroll-correction-review');
     await page.locator('#pay-change-sign').selectOption('minus');
     await page.locator('#live-payroll-correction-amount').fill('1000');
     await page.keyboard.press('Escape');
     await click('live-payroll-addition-open');
     assert.equal(await page.locator('#pay-add-maid').inputValue(),ids.maid);
+    assert(await page.locator('#pay-add-maid').isDisabled());
     assert.deepEqual(pageErrors,[]);console.log('PASS admin schedule, feedback, payroll, adjustment');
     await browser.close();process.exit(0);
     }
@@ -277,6 +310,76 @@ try{
     console.log('PASS maid layout, report controls, availability payload, dates, payroll, feedback, four widths');
     await browser.close();process.exit(0);
   }
+        if(process.env.RMS_QA_SCOPE==='history38'){
+          resetMaid();assignments[0].instructionMemo='수건 2장 추가';submissions=[{...submissionFixture({status:'approved'}),performerDisplayName:'QA 메이드 1',roomIssues:[{memo:'[시설] 전등 점검',evidencePhotoIds:[]}]}];
+          await setup('admin');await page.locator('[data-action="cleaning-tab"][data-tab="done"]').click();
+          await page.locator('[data-jr-room]').first().waitFor();
+          for(const width of [360,390,768,1440]){
+            await page.setViewportSize({width,height:880});await settled();
+            assert(await page.locator('.jr-panel').evaluate(e=>e.scrollWidth<=e.clientWidth+1),String(width));
+            if(width===390||width===1440)await page.screenshot({path:'WIREFRAME/QA/screenshots/clean-log-'+width+'.png'});
+          }
+          await page.locator('[data-jr-room]').click();
+          await page.locator('[data-jr-event="notice"]').waitFor();
+          assert.match(await page.locator('.jr-table').innerText(),/수건 2장/);
+          assert.match(await page.locator('.jr-table').innerText(),/전등 점검/);
+          assert.equal(await page.locator('[name=roomNumber]').inputValue(),'211');
+          await page.locator('[name=eventKind]').selectOption('memo');await settled();
+          const search=page.locator('#archive-filters [name=query]');
+          await search.fill('전등');await search.press('Enter');
+          await page.locator('[data-jr-event="memo"]').waitFor();
+          assert.equal(await page.locator('.jr-table tbody tr').count(),1);
+          assert(!requests.some(r=>r.path==='/v1/cleaning-history'&&r.url.includes('query=')));
+          await click('history-reset');await page.locator('[data-jr-room]').first().waitFor();
+          await click('live-cleaning-history-detail');await page.locator('.jr-proof').waitFor();await settled();
+          for(const width of [360,390,768,1440]){
+            await page.setViewportSize({width,height:880});await settled();
+            assert(await page.locator('.jr-proof').evaluate(e=>e.scrollWidth<=e.clientWidth+1),String(width));
+            if(width===390)await page.screenshot({path:'WIREFRAME/QA/screenshots/clean-proof-390.png'});
+          }
+          await page.keyboard.press('Escape');await page.locator('[data-jr-room]').first().waitFor();
+          assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
+          console.log('PASS cleaning journal, room history, memo, submission, 4 widths');await browser.close();process.exit(0);
+        }
+        if(process.env.RMS_QA_SCOPE==='multi-room'){
+          page.setDefaultTimeout(5500);
+          const path='/v1/reservations/cleaning-requests',form=page.locator('#cleaning-batch');
+          const submit=page.locator('[data-action="cleaning-add-room"]'),choose=id=>page.locator('.add-cleaning-pool [data-add-id="'+id+'"]').click();
+          const writes=()=>requests.filter(r=>r.path===path);
+          resetMaid();assignments=[];changeRequests=[];await setup('admin');await click('cleaning-add-review');
+          await choose(ids.room3);await page.locator('#cleaning-add-room-search').fill('스탠');await choose(ids.room2);
+          await page.locator('#cleaning-add-room-search').fill('');
+          assert.equal(await submit.innerText(),'2실 추가');
+          for(const width of [360,390,768,1440]){
+            await page.setViewportSize({width,height:844});
+            assert(await form.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+            if(width===390)await page.getByRole('dialog').screenshot({path:'WIREFRAME/QA/screenshots/v38-batch-390.png'});
+          }
+          await page.locator('#cleaning-batch-due').fill('10:30');await submit.click();
+          assert.equal(writes().length,0);
+          await page.locator('#cleaning-batch-due').fill('15:00');
+          forceNext={path,method:'POST',status:409,code:'VERSION_CONFLICT'};
+          await submit.evaluate(e=>{e.click();e.click();});
+          await page.getByText('1실 다시 시도').waitFor();
+          assert.deepEqual(writes().map(r=>r.payload.roomId),[ids.room3,ids.room2]);
+          assert(writes().every(r=>r.payload.reservationId===null&&r.payload.cleaningKind==='additional'));
+          await submit.click();await form.waitFor({state:'hidden'});
+          assert.deepEqual(writes().map(r=>r.payload.roomId),[ids.room3,ids.room2,ids.room3]);
+          await setup('admin');await click('cleaning-add-review');await choose(ids.room);
+          await page.locator('#cleaning-batch-kind').selectOption('stayover');
+          await page.locator('[data-add-reservation] option').nth(2).waitFor({state:'attached'});
+          assert(await submit.isDisabled());
+          await page.locator('[data-add-reservation]').selectOption({index:1});
+          loseOncePath=path;await submit.click();await page.waitForFunction(()=>document.querySelector('[data-action="cleaning-add-room"]')?.textContent==='처리 결과 확인');
+          await submit.click();await form.waitFor({state:'hidden'});
+          assert.equal(writes().length,5);assert.equal(writes().at(-1).key,writes().at(-2).key);
+          assert.equal(writes().at(-1).payload.reservationId,'f0000000-0000-4000-8000-000000000001');
+          await setup('admin');await click('cleaning-add-review');await choose(ids.room3);
+          await submit.evaluate(el=>{el.click();window.__cleaningQA.setup('maid');});
+          await page.waitForFunction(()=>window.__cleaningQA.get().status==='ready');
+          assert.equal(writes().length,5);
+          assert.deepEqual(pageErrors,[]);console.log('PASS batch selection, 4 sizes, time validation, duplicate click, partial retry, stayover reservation, lost response, session switch');await browser.close();process.exit(0);
+        }
   if(process.env.RMS_QA_SCOPE==='notice-stale'){
           resetMaid();changeRequests=[];
           await setup('admin');await click('cleaning-preview');await settled();
@@ -311,7 +414,27 @@ try{
     console.log('PASS notice cancel, changed snapshot, one draft + commit, four widths');
     await browser.close();process.exit(0);
   }
-  if(process.env.RMS_QA_SCOPE==='admin-board'){
+  if(process.env.RMS_QA_SCOPE==='board-change'){
+          resetMaid();changeRequests=[];
+          await setup('admin');
+          const picker=page.locator('[data-control="live-assignment-maid"][data-target="'+ids.target+'"]');
+          const posts=()=>requests.filter(item=>item.method==='POST'&&item.path.endsWith('/change'));
+          await picker.selectOption(ids.maid2);
+          await page.locator('[data-cl-change]').waitFor();
+          await page.evaluate(()=>window.__cleaningQA.get().assignments[0].targetAssignmentVersion++);
+          await page.locator('[data-cl-change]').click();await settled();
+          assert.equal(posts().length,0);
+          await page.evaluate(()=>window.__cleaningQA.get().assignments[0].targetAssignmentVersion--);
+          await picker.selectOption(ids.maid2);
+          await page.locator('[data-cl-change]').evaluate(el=>{el.click();el.click()});
+          await settled();
+          assert.equal(posts().length,1);
+          assert.equal(posts()[0].payload.maidProfileId,ids.maid2);
+          assert.equal(posts()[0].payload.expectedCurrentAssignmentId,ids.assignment);
+          assert.deepEqual(pageErrors,[]);
+          console.log('PASS notified change, stale version, double click');await browser.close();process.exit(0);
+        }
+        if(process.env.RMS_QA_SCOPE==='admin-board'){
     changeRequests=[];
     const maid='김민영',maid2='박지혜';
     assignments=Array.from({length:6},(_,i)=>({...assignmentFixture(),assignmentId:ids.assignment.slice(0,-1)+(i+1),roomId:ids.room.slice(0,-1)+(i+1),cleaningTargetId:ids.target.slice(0,-1)+(i+1),
@@ -327,14 +450,25 @@ try{
       await page.setViewportSize({width,height:860});
       await page.waitForTimeout(220);
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth && document.querySelector('.cl-table').getBoundingClientRect().right<=innerWidth));
-      if([1440,390].includes(width))await page.screenshot({path:'WIREFRAME/QA/screenshots/v28-cleaning-'+width+'.png'});
+      if([1440,390].includes(width))await page.screenshot({path:'WIREFRAME/QA/screenshots/v38-cleaning-'+width+'.png'});
     }
     for(const [key,count] of [['work',1],['done',1],['open',0],['all',6]]){
       await page.locator('[data-cl-filter="'+key+'"]').click();
       assert.equal(await page.locator('[data-assignment-target]').count(),count);
     }
-    await page.locator('[data-cl-week]').click();await page.locator('.cl-week').waitFor();
-    await page.locator('[data-cl-week]').click();
+    await page.locator('[data-cl-week]').click();await page.getByRole('dialog').locator('.cl-week').waitFor();
+    await page.keyboard.press('Escape');await page.locator('.cl-week').waitFor({state:'hidden'});
+          await page.locator('[data-cl-room]').first().click();
+          await page.locator('.cl-room-brief').waitFor();
+          assert.match(await page.getByRole('dialog').innerText(),/준비 마감/);
+          await page.keyboard.press('Escape');await page.locator('.cl-room-brief').waitFor({state:'hidden'});
+          const picker=page.locator('.cl-table [data-control="live-assignment-maid"]:enabled').first();
+          await picker.selectOption(ids.maid2);
+          await page.locator('[data-cl-change]').waitFor();
+          assert.match(await page.getByRole('dialog').innerText(),/김민영 →/);
+          await page.keyboard.press('Escape');await page.locator('[data-cl-change]').waitFor({state:'hidden'});
+          assert.equal(await picker.inputValue(),ids.maid);
+          assert.equal(requests.filter(item=>item.method==='POST'&&item.path.endsWith('/change')).length,0);
     const memo=page.locator('.cl-table details.memo-fold').first();
     await memo.locator('summary').click();await memo.locator('textarea').waitFor();
     await memo.locator('summary').click();
