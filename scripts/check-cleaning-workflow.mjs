@@ -190,6 +190,40 @@ async function setup(role,{expand=true}={}){currentRole=role;await page.goto(`${
 const passed=[];
 console.log('[qa] cleaning API browser regression');
 try{
+  if(process.env.RMS_QA_SCOPE==='board-layout'){
+    changeRequests=[];assignments=[];
+    await page.route('**/assignments/commit-impact?*',route=>json(route,{impact:{serviceDate:date,impactFingerprint:'a'.repeat(64),committableDrafts:[],blockedDrafts:[],remainingUnassignedTargets:[]}}));
+    await setup('admin');
+    const widths=[320,360,375,390,412,768,1024,1440];
+    const checkBoard=async(label)=>{
+      for(const width of widths){
+        await page.setViewportSize({width,height:860});
+        await page.locator('.cl-board').waitFor();
+        await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+        const result=await page.locator('.cl-board').evaluate(b=>{
+          const buttons=[...b.querySelectorAll('.cl-actions > button')];
+          const wide=[...b.querySelectorAll('.cl-tools button,.cl-actions button,.cl-counts button,.assignment-type-filter,.assignment-type-filters')].filter(e=>e.scrollWidth>e.clientWidth+1||e.getBoundingClientRect().right>innerWidth+1).map(e=>e.innerText);
+          return {wide,row:new Set(buttons.map(e=>e.offsetTop)).size,small:buttons.filter(e=>e.offsetHeight<44).length,actions:buttons.map(e=>e.dataset.action),overflow:document.documentElement.scrollWidth>innerWidth};
+        });
+        console.log(label,width,JSON.stringify(result));
+        assert.deepEqual(result,{wide:[],row:1,small:0,actions:['cleaning-add-review','cleaning-preview','cleaning-save-notify'],overflow:false});
+        if([360,390,1440].includes(width))await page.screenshot({path:'WIREFRAME/QA/screenshots/layout-'+label+'-'+width+'.png'});
+      }
+    };
+    await page.locator('.cl-empty').waitFor();await checkBoard('empty');
+    assert.equal(await page.locator('.cl-types').count(),0);
+    assert(await page.locator('.cl-empty').evaluate(e=>e.offsetWidth>e.closest('tr').offsetWidth*.95));
+    await page.locator('[data-tab="assignment-tomorrow"]').click();await settled();
+    await page.locator('[data-tab="assignment-tomorrow"][aria-selected="true"]').waitFor();await checkBoard('tomorrow');
+    await page.unroute('**/assignments/commit-impact?*');
+    assignments=[assignmentFixture()];await setup('admin');await checkBoard('rows');
+    await page.locator('.cl-types [data-type="premium"]').click();await page.locator('[data-cl-reset]').click();
+    await page.locator('[data-assignment-target]').first().waitFor();
+    await click('cleaning-preview');await settled();await page.locator('[data-action="cleaning-preview-clear"]').waitFor();await checkBoard('preview');
+    await click('cleaning-preview-clear');await settled();
+    assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
+    console.log('PASS board layout, empty, next day, filters, preview');await browser.close();process.exit(0);
+  }
   if(process.env.RMS_QA_SCOPE==='maid-receipt39'){
     const completion={revision:1,canEdit:true,editableUntil:tomorrowDate+'T00:00:00+09:00'};
     Object.assign(historyItems[0],{completion});

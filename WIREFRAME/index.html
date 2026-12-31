@@ -3338,8 +3338,20 @@
     .cl-counts button:is(:nth-child(2),:last-child) b,.cl-checkout{color:#087365}
     .cl-counts button:nth-child(3) b{color:#b62e3b}
     .cl-counts button:nth-child(4) b{color:#155cad}
-    .cl-actions{margin-left:auto}
-    .cl-actions [data-cleaning-preview-errors]:empty{display:none}
+    .cl-tools,.cl-date{display:flex;gap:10px;align-items:center}
+    .cl-date{flex-wrap:wrap}
+    .cl-tools .btn{color:#395872;padding:6px;gap:5px;min-height:44px}
+    .cl-tools .btn+.btn{position:relative}
+    .cl-tools .btn+.btn:before{content:"";position:absolute;left:-6px;top:50%;height:14px;border-left:1px solid #cdd9e5;transform:translateY(-50%)}
+    .cl-head .cl-actions{display:grid;grid-template-columns:auto auto auto;margin-left:auto}
+    .cl-actions>.btn{min-height:44px;min-width:0}
+    .cl-actions>.btn:disabled{background:#f1f4f7;color:#617387;border:1px solid #dce3ec;opacity:1;box-shadow:none}
+    .cl-actions>.btn-primary:disabled{background:#e7edf3;color:#586e83}
+    .cl-review{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap;border-top:1px solid #dce5ef;background:#f5f9fe;padding:4px 16px}
+    .cl-review>.btn{min-height:44px;color:#27577c}
+    .cl-review [data-cleaning-preview-errors]{flex:1 0 100%;min-width:0;overflow-wrap:anywhere}
+    .cl-review [data-cleaning-preview-errors]:empty{display:none}
+    .cl-type-short{display:none}
     .cl-week{padding:12px;overflow:auto}
     .cl-lanes{background:#f7f9fc;border-block:1px solid #dce5ef;padding:8px 16px}
     .cl-lane{display:grid;align-items:center;grid-template-columns:94px 56px 102px minmax(0,1fr);min-height:34px}
@@ -3351,7 +3363,7 @@
     .cl-types .assignment-type-filters{display:flex;flex-wrap:nowrap;flex:1;margin:0;gap:2px;overflow-x:auto;min-width:0;padding:0;scrollbar-width:thin}
     .cl-types .assignment-type-filter{display:flex;flex:none;align-items:center;gap:6px;min-height:38px;min-width:0;width:auto;white-space:nowrap;border:0;background:none;padding:7px 10px;border-radius:8px;color:#425e77}
     .cl-types .assignment-type-filter :is(strong,span){font-size:14px;color:inherit}
-    .cl-types>.btn{flex:none}
+    .cl-types .assignment-type-filter{min-height:44px}
     .cl-table{border-collapse:collapse;table-layout:fixed;width:100%;text-align:left}
     .cl-table th,.cl-table td{border-top:1px solid #dbe4ee;padding:12px 15px;vertical-align:middle;overflow-wrap:anywhere;line-height:1.55}
     .cl-table th{font-size:13px;color:#48617c;background:#f5f8fb;font-weight:700;text-align:left}
@@ -3392,9 +3404,12 @@
       .cl-head h2{font-size:16px}
       .cl-counts{width:100%;flex-wrap:nowrap;justify-content:space-between}
       .cl-counts button{flex:1;flex-direction:column;white-space:nowrap;font-size:13px;padding:6px 2px;gap:4px}
-      .cl-actions{width:100%;gap:5px}
-      .cl-actions .btn,.cl-types>.btn{font-size:13px;padding:7px 9px}
-      .cl-actions [data-cl-week]{margin-right:auto;padding-inline:2px}
+      .cl-head .cl-actions{width:100%;grid-template-columns:1fr 1fr 1.26fr;gap:6px}
+      .cl-actions>.btn{font-size:14px;padding:8px 3px;white-space:normal;word-break:keep-all;line-height:1.3;overflow-wrap:anywhere}
+      .cl-date{width:100%;justify-content:space-between;gap:0 6px}
+      .cl-tools{margin-left:auto}
+      .cl-tools .btn{font-size:13px;padding-inline:3px}
+      .cl-review{padding-inline:10px}
       .cl-lanes{padding:6px 10px}
       .cl-lane{grid-template-columns:52px 36px 70px minmax(0,1fr);font-size:13px}
       .cl-lane>div{padding-left:6px;gap:0}
@@ -3527,11 +3542,31 @@
   .cl-table tr:has(.memo-fold[open]) td:last-child{grid-column:2;grid-row:2;text-align:right}
   .cl-table .cl-assignee .btn{min-height:40px;min-width:40px}
   .cl-table .cl-assignee .cl-adjust{min-width:40px}
-  .cl-actions .btn{min-height:42px}
-  .cl-types .assignment-type-filter{min-height:42px}
+  .cl-board .cl-head{padding:4px 10px 12px;gap:6px}
+  .cl-head .cl-actions{margin-top:4px}
+  .cl-types .assignment-type-filters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));overflow:visible;gap:2px}
+  .cl-types .assignment-type-filter{flex-direction:column;white-space:normal;gap:2px;padding:4px 0;line-height:1.35;min-height:44px;overflow-wrap:anywhere}
+  .cl-types .assignment-type-filter :is(strong,span){font-size:13px;letter-spacing:-.35px}
+  .cl-types .assignment-type-filter .cl-type-short{display:block}
+  .cl-types .assignment-type-filter .cl-type-full{display:none}
+  .cl-board .cl-table tr:has(.cl-empty){display:block;padding:0}
+  .cl-board .cl-table td.cl-empty{width:100%;padding:28px 12px;text-align:center;word-break:keep-all;font-size:14px}
+  .cl-empty [data-cl-reset]{display:flex;margin:10px auto 0;min-height:44px}
+  .cl-head .cl-counts button{min-width:0;white-space:normal;word-break:keep-all;line-height:1.4;overflow-wrap:anywhere}
   .cl-table .memo-fold summary{min-height:42px}
 }
 
+@media(max-width:375px){
+  .cl-head .cl-counts button,.cl-types .assignment-type-filter :is(strong,span){font-size:12px;letter-spacing:-.4px}
+  .cl-tools .btn{padding-inline:2px}
+  .cl-tools .icon-sm{display:none}
+  .cl-actions>.btn{font-size:13px}
+}
+@media(min-width:761px) and (max-width:1280px){
+  .cl-board .cl-head{display:grid;grid-template-columns:auto 1fr;gap:6px 12px}
+  .cl-head .cl-counts{grid-row:1;grid-column:2;justify-content:flex-end}
+  .cl-head .cl-actions{grid-column:1/-1;grid-template-columns:repeat(3,1fr);width:100%}
+}
 .cl-table .cl-pending-checkout{color:#8b4110}
 @media(max-width:760px){
   .cl-table td:nth-child(3){position:relative}
@@ -16955,10 +16990,10 @@ document.addEventListener('click',event=>{
         const eligible=slice.planningAvailability?.status==='ready'?slice.planningAvailability.candidates:null;
         const unavailable=!eligible?.length||(!active&&!loading&&!unassigned.length)||!!uncertainLiveMutation;
 
-        const actions=button(active?'다시 배정':'자동 배정','cleaning-preview','outline',slice.busy||unavailable?'disabled':'')+(active?button('자동 배정 취소','cleaning-preview-clear','outline',slice.busy?'disabled':''):'');
+        const actions=button(active?'다시 배정':'자동 배정','cleaning-preview','outline',slice.busy||unavailable?'disabled':'');
         const proposals=slice.preview?.proposedAssignments||[];
 
-        return actions+(active?'<div data-cleaning-preview-errors>'+(proposals.length?'':'<p class="room-action-reason">제안 0건</p>')+[...(slice.preview.blockedTargets||[]),...(slice.preview.remainingUnassignedTargets||[])].map(row=>'<p class="room-action-reason">'+esc(cleaningTargetLabel(row))+' · '+esc(cleaningTargetReason(row))+'</p>').join('')+'</div>':'')+(slice.commitImpactStatus==='error'?cleaningErrorMarkup(slice.commitImpactError):'');
+        return {actions,alerts:(active?'<div class="cl-review"><strong>자동 배정안</strong>'+button('자동 배정 취소','cleaning-preview-clear','ghost',slice.busy?'disabled':'')+'<div data-cleaning-preview-errors>'+(proposals.length?'':'<p class="room-action-reason">제안 0건</p>')+[...(slice.preview.blockedTargets||[]),...(slice.preview.remainingUnassignedTargets||[])].map(row=>'<p class="room-action-reason">'+esc(cleaningTargetLabel(row))+' · '+esc(cleaningTargetReason(row))+'</p>').join('')+'</div></div>':'')+(slice.commitImpactStatus==='error'?cleaningErrorMarkup(slice.commitImpactError):'')};
       }
       function isRejectedAssignmentRound(row){
         return (row.targetStatus??row.attemptStatus??row.submissionStatus)==='rejected';
@@ -17204,27 +17239,30 @@ document.addEventListener('click',event=>{
         const dayWord=today?'오늘':'내일';
 
 
-        const board=renderLiveMaidOrderBoard(targets);
+        const board=renderLiveMaidOrderBoard(targets),automatic=renderLiveRandomAssignmentCard();
         const stats=[['all','전체'],['assigned','배정 완료'],['open','미배정']];if(today)stats.push(['work','청소 중'],['done','청소 완료']);
         const count=key=>targets.filter(row=>key==='all'||(key==='assigned'?row.maidProfileId:assignmentPhase(row)===key)).length;
         const notices=state.cleaningTab==='assignment-today'?renderLiveCheckoutIncidents():'';
         return notices+(slice.changeRequests.some(item=>item.status==='pending')?renderAdminChangeRequests():'')+`
         <section class="cl-board" aria-label="${dayWord} 청소 배정">
-          <div class="cl-head"><h2>${esc(dateLabel(slice.serviceDate))}</h2>
+          <div class="cl-head">
+            <div class="cl-date"><h2>${esc(dateLabel(slice.serviceDate))}</h2>
+              <div class="cl-tools"><button class="btn btn-ghost" type="button" data-cl-week aria-haspopup="dialog">${icon('calendar','icon-sm')}주간 근무표</button>${button('폭탄방 신고','bomb-archive','ghost')}</div>
+            </div>
             <div class="cl-counts">${stats.map(([key,label])=>`<button type="button" aria-pressed="${(slice.boardFilter||'all')===key}" data-cl-filter="${key}">${label}<b>${count(key)}</b></button>`).join('')}</div>
-            <div class="cl-actions"><button class="btn btn-ghost" type="button" data-cl-week aria-haspopup="dialog">${icon('calendar','icon-sm')}주간 근무표</button>${renderLiveRandomAssignmentCard()}${button('폭탄방 신고','bomb-archive','ghost')}${board.action}</div>
+            <div class="cl-actions" role="group" aria-label="청소 배정 작업">${button('＋ 객실 추가','cleaning-add-review','outline',slice.busy?'disabled':'')}${automatic.actions}${board.action}</div>
           </div>
 
-          ${board.alerts}
+          ${automatic.alerts}${board.alerts}
           ${board.lanes?`<div class="cl-lanes" aria-label="메이드별 배정 객실">${board.lanes}</div>`:''}
-          <div class="cl-types">${renderLiveAssignmentTypeFilters(subset)}${button('＋ 객실 추가','cleaning-add-review','outline',slice.busy?'disabled':'')}</div>
+          ${targets.length?'<div class="cl-types">'+renderLiveAssignmentTypeFilters(subset)+'</div>':''}
           <table class="cl-table"><thead><tr><th>객실</th><th>청소 일정</th><th>담당 메이드</th><th>작업 메모</th><th><span class="sr-only">작업</span></th></tr></thead>
-          <tbody>${visibleTargets.map(renderLiveAssignmentTableRow).join('')||'<tr><td class="cl-empty" colspan="5">해당하는 청소 객실이 없습니다. '+(filter!=='all'||state.assignmentTypeFilter!=='all'?'<button class="btn btn-outline" type="button" data-cl-reset>전체 보기</button>':'')+'</td></tr>'}</tbody></table>
+          <tbody>${visibleTargets.map(renderLiveAssignmentTableRow).join('')||'<tr><td class="cl-empty" colspan="5">'+(targets.length?'조건에 맞는 객실이 없어요.':'청소할 객실이 없어요.')+(targets.length&&(filter!=='all'||state.assignmentTypeFilter!=='all')?'<button class="btn btn-outline" type="button" data-cl-reset>전체 보기</button>':'')+'</td></tr>'}</tbody></table>
         </section>`;
 
       }
       function renderLiveAssignmentTypeFilters(assignments){
-        const types=['all',...new Set([...LIVE_ROOM_TYPE_ORDER,...assignments.map(row=>row.roomTypeCode).filter(Boolean)])];return `<div class="assignment-type-filters" role="group" aria-label="청소대상 객실 타입 필터">${types.map(type=>{const items=assignments.filter(item=>type==='all'||item.roomTypeCode===type);return `<button type="button" class="assignment-type-filter" data-action="assignment-type-filter" data-type="${esc(type)}" aria-pressed="${(state.assignmentTypeFilter||'all')===type}"><strong>${type==='all'?'전체':esc(LIVE_ROOM_TYPE_LABELS[type]||items[0]?.roomTypeName||type)}</strong><span>${items.length}</span></button>`;}).join('')}</div>`;
+        const types=['all',...new Set([...LIVE_ROOM_TYPE_ORDER,...assignments.map(row=>row.roomTypeCode).filter(Boolean)])];return `<div class="assignment-type-filters" role="group" aria-label="청소대상 객실 타입 필터">${types.map(type=>{const items=assignments.filter(item=>type==='all'||item.roomTypeCode===type);return `<button type="button" class="assignment-type-filter" data-action="assignment-type-filter" data-type="${esc(type)}" aria-pressed="${(state.assignmentTypeFilter||'all')===type}"><strong>${type==='all'?'전체':type==='oceanPremium'||type==='oceanFamily'?'<span class="cl-type-full">'+esc(LIVE_ROOM_TYPE_LABELS[type])+'</span><span class="cl-type-short">'+(type==='oceanPremium'?'파셜':'투룸')+'</span>':esc(LIVE_ROOM_TYPE_LABELS[type]||items[0]?.roomTypeName||type)}</strong><span>${items.length}</span></button>`;}).join('')}</div>`;
       }
       function canDecideLiveInspection(id,approve=false){const detail=cleaningState().inspectionDetail,submission=detail?.submission;return cleaningActor('admin')&&detail?.status==='ready'&&!detail.readOnly&&!cleaningState().busy&&!uncertainLiveMutation&&submission?.current!==false&&submission?.id===id&&submission.status==='submitted'&&!((submission.bombReport||submission.bombReportId)&&!submission.bombDecision)&&(!approve||((detail.photos||[]).filter(photo=>!photo.evidenceOnly&&!['bomb-proof','issue-proof'].includes(photo.slotKey)).length>=1&&(detail.photos||[]).filter(photo=>!photo.evidenceOnly&&!['bomb-proof','issue-proof'].includes(photo.slotKey)).length<=20&&(detail.photos||[]).filter(photo=>!photo.evidenceOnly&&!['bomb-proof','issue-proof'].includes(photo.slotKey)).every(photo=>photo.url)));}
       function renderLiveRoomCleaningDetailPage(room){
