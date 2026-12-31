@@ -175,6 +175,64 @@ async function setup(role,{expand=true}={}){currentRole=role;await page.goto(`${
 const passed=[];
 console.log('[qa] cleaning API browser regression');
 try{
+  if(process.env.RMS_QA_SCOPE==='maid-layout'){
+    // 합성 자료만 사용한다. 금액과 호실, 사진은 데모 값이다.
+    const cycle={maidProfileId:ids.maid,maidDisplayName:'QA 메이드 1',totalAmount:67000,payableAmount:67000,itemCount:1,adjustmentCount:1,adjustmentAmount:3000,carryInAmount:0,lateEarningAmount:0,status:'open',baseAmount:52000,bombAmount:12000};
+    await page.route(api+'/v1/payroll?*',r=>json(r,{payroll:[{...cycle,weekStart:new URL(r.request().url()).searchParams.get('weekStart')}],nextCursor:null}));
+    Object.assign(cycle,{accrualAmount:67000,expectedAmount:67000,pendingAmount:0,pendingCount:0});
+    await page.route(api+'/v1/payroll/remittance-markers?*',r=>{const weekStart=new URL(r.request().url()).searchParams.get('weekStart');return json(r,{weekStart,markers:[{weekStart,maidProfileId:ids.maid,version:1,marked:false,canSet:false,canClear:false,canReconfirm:false,needsReconfirmation:false,basisFingerprint:'a'.repeat(64)}]})});
+    await page.route(api+'/v1/payroll/entries?*',r=>json(r,{entries:new URL(r.request().url()).searchParams.get('kind')==='adjustments'?[{id:'1',amount:3000,reasonCode:'MANUAL_PAYROLL_ADDITION',reason:'QA-HIDDEN-REASON',createdAt:date+'T11:00:00+09:00'}]:[],nextCursor:null}));
+    await page.route(api+'/v1/payroll/work-details?*',r=>{const q=new URL(r.request().url()).searchParams,kind=q.get('kind');return json(r,{weekStart:q.get('weekStart'),maidProfileId:ids.maid,kind,summary:cycle,entries:kind==='earnings'?[{earningId:'earning',roomNumber:'211',cleaningKind:'checkout',roomTypeName:'스탠다드',entryDate:date,baseAmount:52000,bombRoomBonus:12000,totalAmount:64000}]:[],nextCursor:null})});
+    await page.route(api+'/v1/complaints?*',r=>json(r,{complaints:[{id:'complaint',maidProfileId:ids.maid,status:'closed',currentDecision:{penaltyScore:4}}],nextCursor:null}));
+    const nav=async view=>page.locator('[data-action="nav"][data-view="'+view+'"]:visible').first().click();
+    const shot=async name=>{
+      for(const width of [360,390,768,1440]){
+        await page.setViewportSize({width,height:900});
+        await page.evaluate(()=>document.getElementById('toast-region').replaceChildren());
+        await page.waitForTimeout(90);
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),name+width);
+        if(name==='pay')assert(await page.locator('[data-action="refresh-live-payroll"]').isVisible());
+        if(width===390)await page.screenshot({path:'WIREFRAME/QA/screenshots/v32-maid-'+name+'.png'});
+      }
+      await page.setViewportSize({width:390,height:900});
+    };
+    resetMaid();changeRequests=[];attempt.status='in_progress';
+    Object.assign(assignments[0],{attemptStatus:'in_progress',dueAt:date+'T16:00:00+09:00',scheduleSnapshot:{plannedCheckoutAt:date+'T11:00:00+09:00'},instructionMemo:'수건 2장 추가'});
+    photoSlots=['issue-proof','bomb-proof','cleaning-proof'].map((slotKey,i)=>({...collectionSlot(),slotId:[ids.slot3,ids.slot2,ids.slot1][i],slotKey,displayOrder:i,required:i===2,maxPhotos:i===2?20:10}));
+    await setup('maid');
+    await page.locator('[data-issue-type]').first().waitFor();
+    assert.equal(await page.locator('[data-issue-type]').count(),4);
+    assert.equal(await page.locator('textarea:visible').count(),1);
+    assert.equal(await page.locator('[id^=cleaning-candles]').count(),0);
+    assert.equal(await page.locator('.maid-problems[open]').count(),0);
+    assert.equal(await page.locator('[data-slot-kind="bomb-proof"]').isVisible(),false);
+    await page.locator('[data-issue-type]').first().click();
+    await page.locator('[data-control="cleaning-issue-memo"]').fill('환기 후 창문 확인');
+    await page.locator('textarea').first().blur();
+    await page.evaluate(()=>{window.scrollTo(0,0);document.querySelector('#main-content').scrollTop=0;});
+    await shot('submit');
+    await nav('schedule');await page.locator('[data-week="current"]').first().click();
+    await page.getByRole('button',{name:'변경 요청',exact:true}).waitFor();
+    assert.equal(await page.locator('#availability-reason').count(),0);
+    await page.locator('[data-control="live-availability-date"]:enabled').last().check({force:true});
+    await click('submit-live-availability');await page.waitForTimeout(350);
+    const request=requests.find(row=>row.method==='POST'&&row.path==='/v1/availability/change-requests');
+    assert(request&&!('reasonCode' in request.payload));
+    await nav('done');await page.locator('.past-range').waitFor();await shot('history');
+    await page.locator('.past-week button').first().click();
+    await page.locator('.past-range').waitFor();
+    assert(requests.some(row=>row.path==='/v1/cleaning-history'&&row.url.includes('fromDate=')&&row.url.includes('toDate=')));
+    await nav('pay');await page.getByText('폭탄방 추가금',{exact:true}).waitFor();await shot('pay');
+    assert((await page.locator('.staff-slip').innerText()).includes('67,000원'));
+    await click('live-payroll-detail');await page.getByText('급여 정정 내역',{exact:true}).waitFor();
+    assert(!(await page.locator('body').innerText()).includes('QA-HIDDEN-REASON'));
+    await click('back');await page.locator('.w-range').waitFor();
+    await nav('more');await click('go-complaints');await page.locator('.complaint-row').waitFor();
+    assert(!(await page.locator('body').innerText()).includes('벌점'));
+    assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
+    console.log('PASS maid layout, report controls, availability payload, dates, payroll, feedback, four widths');
+    await browser.close();process.exit(0);
+  }
   if(process.env.RMS_QA_SCOPE==='admin-board'){
     changeRequests=[];
     const maid='김민영',maid2='박지혜';
@@ -254,9 +312,10 @@ try{
         if(enabled)assignments[0].noShowCancellation={attemptId:attempt.attemptId,executionVersion:attempt.executionVersion};
         await setup(role);
         if(role==='maid'){
+      await page.locator('.maid-problems > summary').first().click();
           const request=page.getByRole('button',{name:'담당 취소 요청',exact:true});
           await request.waitFor();assert.equal(await review.count(),0);
-          if(startHere){await click('cleaning-start');await settled();assert.equal(attempt.status,'in_progress');}
+          if(startHere){await click('cleaning-start');await settled();assert.equal(attempt.status,'in_progress');if(await page.locator('.maid-problems:not([open])').count())await page.locator('.maid-problems>summary').first().click();}
           await request.waitFor();assert.equal(await review.count(),0);
           for(const width of [360,390,768,1440]){
             await page.setViewportSize({width,height:900});
@@ -358,8 +417,9 @@ try{
     attempt.status='in_progress';
     photoSlots=['issue-proof','bomb-proof','cleaning-proof'].map((slotKey,i)=>({...collectionSlot(),slotId:[ids.slot3,ids.slot2,ids.slot1][i],slotKey,displayOrder:i,required:i===2,maxPhotos:i===2?20:10}));
     await setup('maid');
+      await page.locator('.maid-problems > summary').first().click();
     const task=page.locator('[data-maid-room-task]').first();
-    const overview=task.locator('.maid-work-overview');
+    const overview=task.locator('.maid-work-form');
     const report=task.locator('.maid-report-actions');
     const submit=task.getByRole('button',{name:'청소 제출'});
     const send=report.getByRole('button',{name:'폭탄방 신고',exact:true});
@@ -406,8 +466,8 @@ try{
     assert.equal(await page.locator('tr[data-assignment-target]').count(),1);
     assert.match(await row.innerText(),/139호/);
     assert.match(await row.innerText(),/재청소/);
-    assert.match(await tab('assignment-today').innerText(),/1$/);
-    assert.equal(await page.locator('.assignment-history-row').count(),1);
+    assert.equal((await tab('assignment-today').innerText()).trim(),'오늘 배정');
+    assert.equal(await tab('progress').count(),0);
     for(const width of [360,390,768,1440]){
       await page.setViewportSize({width,height:900});
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -416,14 +476,14 @@ try{
         await row.screenshot({path:resolve('WIREFRAME/QA/screenshots/active-reclean-board-1440.png')});
       }
     }
-    await tab('progress').click();
-    await page.locator('[data-cleaning-assignment="'+nextRetry.assignmentId+'"]').waitFor();
-    assert.equal(await page.locator('[data-cleaning-assignment]').count(),1);
+    assert.equal(await page.locator('tr[data-assignment-target]').count(),1);
+    assert.equal(await row.getAttribute('data-assignment-target'),nextRetry.cleaningTargetId);
+
     historyItems.push({...historyBase,roomNumber:room,cleaningKind:'reclean',inspectionStatus:'approved',
       cleaningTargetId:nextRetry.cleaningTargetId,attemptId:queueAttemptId,submissionId:ids.photo3});
     await tab('done').click();
-    const search=page.locator('[data-control="cleaning-history-search"]');
-    await search.fill(room);
+    const search=page.locator('#archive-filters input[name=query]');
+    await search.fill(room);await search.press('Enter');
     const cards=page.locator('[data-live-cleaning-history]');
     await cards.first().waitFor();
     assert.equal(await cards.count(),3);
@@ -432,7 +492,7 @@ try{
     assert.equal(await cards.getByRole('heading',{name:'139호 · 퇴실 청소'}).count(),1);
     assert.equal(await cards.getByRole('heading',{name:'139호 · 재청소'}).count(),2);
     assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
-    console.log('PASS: one actionable reclean in planning and progress, two rejected rounds and final approval in room history, four widths');
+    console.log('PASS: one actionable reclean on the combined board, two rejected rounds and final approval in room history, four widths');
     await browser.close();process.exit(0);
   }
   if(process.env.RMS_QA_SCOPE==='checkout-report'){
@@ -442,6 +502,7 @@ try{
     for(const kind of ['reclean','stayover','additional']){
       resetMaid();assignments[0].cleaningKind=kind;
       await setup('maid');
+      await page.locator('.maid-problems > summary').first().click();
       await page.getByRole('button',{name:'폭탄방 신고',exact:true}).waitFor();
       assert.equal(await report.count(),0);
       if(kind==='reclean'){
@@ -456,6 +517,7 @@ try{
     for(const status of ['scheduled','in_progress']){
       resetMaid();attempt.status=status;
       await setup('maid');
+      await page.locator('.maid-problems > summary').first().click();
       await report.press('Enter');
       await confirm.waitFor();
       await page.keyboard.press('Escape');
@@ -470,7 +532,7 @@ try{
       assert.deepEqual(posts().at(-1).payload,{expectedAssignmentId:ids.assignment,expectedAssignmentRevision:2,expectedExecutionVersion:3});
       await page.getByText('고객 미퇴실 신고 완료',{exact:true}).first().waitFor();
     }
-    resetMaid();await setup('maid');await report.click();await confirm.waitFor();
+    resetMaid();await setup('maid');await page.locator('.maid-problems > summary').first().click();await report.click();await confirm.waitFor();
     const before=posts().length;
     attempt.executionVersion++;
     await page.evaluate(()=>__cleaningQA.refresh());
@@ -647,6 +709,7 @@ try{
     await browser.close();
     process.exit(0);
   }
+  if(process.env.RMS_QA_SCOPE!=='maid-actions'){
   await setup('admin');
   await page.evaluate(()=>__cleaningQA.view('quickReservation'));await page.locator('.quick-booking-page').waitFor();assert(await page.getByRole('heading',{name:'간편 예약',exact:true}).first().isVisible());assert.equal(await page.locator('.live-reservation-grid').count(),0);assert(await page.locator('.quick-grid').first().isVisible());assert(await page.locator('.quick-date-cell.is-reserved').first().isVisible());
   for(const width of [360,390,768,1440]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`quick reservation horizontal overflow at ${width}`);}
@@ -683,20 +746,23 @@ try{
   await page.waitForFunction(()=>document.activeElement?.dataset.action==='cleaning-assignment-manage');
   await manageButton.click();await page.getByRole('dialog').locator('[data-action="cleaning-change-review"]').click();await page.locator('#cleaning-change-maid').selectOption(ids.maid2);assert.equal(await page.locator('#cleaning-change-sequence').count(),0);await click('cleaning-change-save');await settled();assert.equal(assignments[0].maidProfileId,ids.maid2);
   await page.locator('[data-action="cleaning-tab"][data-tab="assignment-today"]').click();await click('cleaning-change-request-reject');await settled();assert.equal(changeRequests[0].status,'rejected');passed.push('진행중 두 버튼 · 관리 4개 목적지 · 키보드/모달/Back/포커스 · 담당 변경 CAS·취소 요청 결정');
+  }
 
   resetMaid();await setup('maid',{expand:false});const beforeDenied=requests.length;await page.evaluate(id=>__cleaningQA.manage(id),ids.assignment);assert.equal(await page.getByRole('dialog').count(),0);assert.equal(requests.length,beforeDenied);assert.equal((await page.evaluate(()=>__cleaningQA.get().assignments.length)),1);assert(!(await page.locator('body').innerText()).includes('212호'));
-  const roomToggle=page.locator(`[data-action="cleaning-maid-room-toggle"][data-id="${ids.assignment}"]`),roomBody=page.locator(`#maid-room-task-${ids.assignment}`);assert.equal(await roomToggle.getAttribute('aria-expanded'),'false');assert.equal(await roomBody.isHidden(),true);await roomToggle.press('Enter');assert.equal(await roomToggle.getAttribute('aria-expanded'),'true');assert.equal(await roomBody.isVisible(),true);await page.locator('[data-cleaning-assignment]').waitFor();const cameraInput=page.locator(`[data-slot="${ids.slot1}"][data-upload-source="camera"]`),galleryInput=page.locator(`[data-slot="${ids.slot1}"][data-upload-source="gallery"]`);assert.equal(await cameraInput.getAttribute('capture'),'environment');assert.equal(await galleryInput.getAttribute('capture'),null);assert.equal(await cameraInput.getAttribute('accept'),'image/jpeg,image/webp,image/heic,image/heif');assert.equal(await galleryInput.getAttribute('accept'),'image/jpeg,image/webp,image/heic,image/heif');passed.push('객실 업무 접기·펼치기 · 키보드 · 카메라/갤러리 입력 분리');
+  const roomToggle=page.locator(`[data-action="cleaning-maid-room-toggle"][data-id="${ids.assignment}"]`),roomBody=page.locator(`#maid-room-task-${ids.assignment}`);assert.equal(await roomToggle.getAttribute('aria-expanded'),'false');assert.equal(await roomBody.isHidden(),true);await roomToggle.press('Enter');assert.equal(await roomToggle.getAttribute('aria-expanded'),'true');assert.equal(await roomBody.isVisible(),true);await page.locator('[data-cleaning-assignment]').waitFor();assert.equal(await page.locator('[data-cleaning-upload]').count(),0);passed.push('객실 업무 접기·펼치기 · 키보드 · 시작 전 업로드 없음');
   await page.locator(`[data-cleaning-assignment="${ids.assignment}"] [data-action="live-pin-show"]`).click();await page.getByText(`211-${pinSentinel}`,{exact:true}).waitFor();const maidPinRequest=requests.filter(item=>item.path===`/v1/rooms/${ids.room}/pin/reveal`).at(-1);assert.deepEqual(maidPinRequest.payload,{assignmentId:ids.assignment});assert.equal('attemptId' in maidPinRequest.payload||'accessLeaseId' in maidPinRequest.payload,false);
   await page.locator('[data-action="nav"][data-view="done"]:visible').click();await page.getByText('내 청소 내역 1건',{exact:true}).waitFor();assert(!(await page.locator('body').innerText()).includes(pinSentinel));assert.equal(await page.locator('[data-action="live-cleaning-history-detail"]').isDisabled(),false);assert.equal(await page.evaluate(secret=>Object.values(localStorage).join('\n').includes(secret)||Object.values(sessionStorage).join('\n').includes(secret),pinSentinel),false);for(const width of [360,390,768,1440]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`maid history horizontal overflow at ${width}`);}assert.equal(await page.locator('button:visible').evaluateAll(buttons=>buttons.filter(button=>!(button.getAttribute('aria-label')||button.textContent.trim())).length),0);assert(await page.locator('button:visible').evaluateAll(buttons=>buttons.every(button=>button.getBoundingClientRect().height>=44&&button.getBoundingClientRect().width>=44)));await page.setViewportSize({width:390,height:900});await page.evaluate(()=>{window.scrollTo(0,0);document.getElementById('toast-region').innerHTML='';});await page.screenshot({path:resolve('WIREFRAME/QA/screenshots/live-maid-cleaning-history-390.png'),fullPage:true});await page.locator('[data-action="nav"][data-view="my"]:visible').click();await settled();passed.push('메이드 exact assignment PIN 조회 · 이동 즉시 원문 제거 · 최근 7일 청소 내역');
   const forbidden=await page.evaluate(async attemptId=>{try{await __cleaningQA.api(`/v1/attempts/${attemptId}/photo-slots`,{retryAuth:false});return 'accepted';}catch(error){return `${error.status}:${error.code}`;}},ids.attemptOther);assert.equal(forbidden,'403:ATTEMPT_ACCESS_REQUIRED');passed.push('메이드 본인 통보 업무만 표시 · 다른 메이드 attempt 403');
-  assert.equal(await page.locator('[data-action="cleaning-start"]').count(),1);assert.equal(await page.locator('[data-action="cleaning-start-lease"]').count(),0);assert.equal(await page.locator('[data-action="cleaning-complete"]').count(),0);assert(await page.locator('[data-action="cleaning-submit"]').isDisabled());
+  assert.equal(await page.locator('[data-action="cleaning-start"]').count(),1);assert.equal(await page.locator('[data-action="cleaning-start-lease"]').count(),0);assert.equal(await page.locator('[data-action="cleaning-complete"]').count(),0);assert.equal(await page.locator('[data-action="cleaning-submit"]').count(),0);
   for(const width of [360,390,768,1440]){await page.setViewportSize({width,height:1000});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.equal(await page.locator('.maid-room-task button:visible').evaluateAll(items=>items.filter(item=>!(item.getAttribute('aria-label')||item.textContent.trim())).length),0);assert(await page.locator('.maid-room-task .btn:visible').evaluateAll(items=>items.every(item=>item.getBoundingClientRect().width>=44&&item.getBoundingClientRect().height>=44)));if([390,1440].includes(width)){await page.setViewportSize({width,height:1400});await page.locator('[data-cleaning-assignment]').screenshot({path:resolve(`WIREFRAME/QA/screenshots/maid-actions-after-${width}.png`)});}}
+      await page.locator('.maid-problems > summary').first().click();
   await page.setViewportSize({width:390,height:900});await page.locator('.maid-offline-help summary').press('Enter');assert(await page.getByText('사진 전송과 청소 제출에는 인터넷 연결이 필요합니다.',{exact:false}).isVisible());await page.locator('.maid-offline-help summary').press('Enter');
   await click('cleaning-report-review');await page.getByRole('dialog').waitFor();await page.keyboard.press('Escape');await page.waitForFunction(()=>document.activeElement?.dataset.action==='cleaning-report-review');
   passed.push('단일 시작 · 단계별 주 동작 · 통신 안내 키보드 · 신고 모달/포커스 · 4개 폭');
   loseOncePath=`/v1/attempts/${ids.attempt}/start-with-lease`;await click('cleaning-start');await settled();await page.locator('[data-action="confirm-uncertain-live-mutation"]:visible').waitFor();const lost=requests.filter(item=>item.path.endsWith('/start-with-lease')).at(-1);await click('confirm-uncertain-live-mutation');await page.waitForFunction(()=>!document.querySelector('[data-action="confirm-uncertain-live-mutation"]'));const replay=requests.filter(item=>item.path.endsWith('/start-with-lease')).at(-1);assert.equal(replay.key,lost.key);assert.deepEqual(replay.payload,lost.payload);assert.equal(await page.evaluate(()=>__cleaningQA.get().leases.length),1);passed.push('단일 시작 응답 유실 · 동일 key/payload replay · 통신 대비 복구');
   resetMaid();await setup('maid');forceNext={path:`/v1/attempts/${ids.attempt}/start-with-lease`,method:'POST',status:409,code:'ATTEMPT_VERSION_CONFLICT'};await click('cleaning-start');await settled();assert.equal((await page.evaluate(()=>__cleaningQA.get().errorCode)),'ATTEMPT_VERSION_CONFLICT');assert.equal(attempt.status,'scheduled');passed.push('409 version conflict에서 로컬 성공 전이 금지');
-  await click('cleaning-start');await settled();assert.equal(await page.locator('[data-action="cleaning-start"]').count(),0);assert.equal(await page.locator('[data-action="cleaning-complete"]').count(),0);assert.equal(await page.locator(`#cleaning-candles-${ids.attempt}`).isDisabled(),false);assert.equal(attempt.status,'in_progress');passed.push('시작 후 완료 버튼 없음 · 촛불 입력과 사진 등록을 바로 진행');
+  await click('cleaning-start');await settled();assert.equal(await page.locator('[data-action="cleaning-start"]').count(),0);assert.equal(await page.locator('[data-action="cleaning-complete"]').count(),0);assert.equal(await page.locator('[id^=cleaning-candles]').count(),0);assert.equal(attempt.status,'in_progress');passed.push('시작 후 완료 버튼 없음 · 수량 입력 없이 사진 등록');
+  const cameraInput=page.locator('[data-upload-source=camera]').first(),galleryInput=page.locator('[data-upload-source=gallery]').first();assert.equal(await cameraInput.getAttribute('capture'),'environment');assert.equal(await galleryInput.getAttribute('capture'),null);assert.equal(await cameraInput.getAttribute('accept'),'image/jpeg,image/webp,image/heic,image/heif');
   await mkdir(resolve('WIREFRAME/QA/screenshots'),{recursive:true});for(const width of [360,390,768,1440]){await page.setViewportSize({width,height:900});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`maid room task horizontal overflow at ${width}`);assert(await page.locator('.maid-room-task .btn:visible, .maid-room-task-toggle:visible').evaluateAll(buttons=>buttons.every(button=>button.getBoundingClientRect().height>=44&&button.getBoundingClientRect().width>=44)));}await page.setViewportSize({width:390,height:900});await page.evaluate(()=>{window.scrollTo(0,0);document.getElementById('toast-region').innerHTML='';});await page.screenshot({path:resolve('WIREFRAME/QA/screenshots/maid-room-collapse-camera-390.png'),fullPage:true});await page.setViewportSize({width:1440,height:1000});await page.evaluate(()=>window.scrollTo(0,0));await page.screenshot({path:resolve('WIREFRAME/QA/screenshots/maid-room-collapse-camera-1440.png'),fullPage:true});await page.setViewportSize({width:390,height:900});
   assert(await page.locator('[data-action="cleaning-submit"]').isDisabled());
   const uploadCountBefore=requests.filter(item=>item.path.includes('/photo-slots/')&&item.path.endsWith('/upload')).length;await page.locator(`[data-slot="${ids.slot1}"][data-upload-source="camera"]`).setInputFiles({name:'oversized.jpg',mimeType:'image/jpeg',buffer:Buffer.alloc(5*1024*1024+1)});await settled();assert.equal(requests.filter(item=>item.path.includes('/photo-slots/')&&item.path.endsWith('/upload')).length,uploadCountBefore);assert(await page.locator(`[data-photo-slot="${ids.slot1}"] [role="alert"]`).isVisible());
@@ -716,10 +782,10 @@ try{
     photoSlots.slice(0,2).forEach((slot,index)=>Object.assign(slot,{currentRevision:1,photoCount:1,uploadStatus:'verified',photoId:index?ids.photo2:ids.photo1}));
     await setup('maid');await page.locator('[data-action="cleaning-submit"]:enabled').waitFor();
   }
-  await readyToSubmit();await page.locator('details:has([id^=cleaning-candles]) summary').click();await page.locator(`#cleaning-candles-${ids.attempt}`).fill('-1');let checkpoint=requests.length;await click('cleaning-submit');await settled();assert.equal(postsSince(checkpoint).length,0);assert.equal(attempt.status,'in_progress');
-  await page.locator(`#cleaning-candles-${ids.attempt}`).fill('2');await context.setOffline(true);checkpoint=requests.length;await click('cleaning-submit');await settled();assert.equal(postsSince(checkpoint).length,0);assert.equal(attempt.status,'in_progress');assert.equal(await page.locator(`#cleaning-candles-${ids.attempt}`).inputValue(),'2');assert.equal(await page.evaluate(()=>__cleaningQA.get().offline),0);await context.setOffline(false);await settled();await click('cleaning-submit');await settled();assert.equal(attempt.status,'submitted');assert.equal(submissions[0].candleCount,2);passed.push('잘못된 촛불/오프라인에서 완료·제출 0회 · 입력 보존 · 재연결 후 제출');
-  await readyToSubmit();roomCandleCount=3;await page.locator('details:has([id^=cleaning-candles]) summary').click();await page.locator('#cleaning-candles-'+ids.attempt).fill('0');checkpoint=requests.length;await click('cleaning-submit');await settled();await page.getByRole('heading',{name:'촛불을 회수했나요?'}).waitFor();assert.equal(postsSince(checkpoint).length,0);await page.keyboard.press('Escape');assert.equal(attempt.status,'in_progress');await click('cleaning-submit');await settled();await click('cleaning-submit-confirm');await settled();assert.equal(attempt.status,'submitted');assert.equal(roomCandleCount,0);assert.equal(postsSince(checkpoint).filter(item=>item.path===completePath).length,1);passed.push('촛불 회수 확인/취소 전 완료 0회 · 확인 후 완료와 제출');
-  await readyToSubmit();roomCandleCount=3;await page.locator('details:has([id^=cleaning-candles]) summary').click();await page.locator('#cleaning-candles-'+ids.attempt).fill('0');await click('cleaning-submit');await settled();roomCandleVersion++;checkpoint=requests.length;await click('cleaning-submit-confirm');await settled();assert.equal(postsSince(checkpoint).length,0);assert.equal(attempt.status,'in_progress');passed.push('촛불 확인 중 version 변경 시 완료·제출 차단');
+  await readyToSubmit();roomCandleCount=2;let checkpoint=requests.length;assert.equal(await page.locator('[id^=cleaning-candles]').count(),0);
+  await context.setOffline(true);checkpoint=requests.length;await click('cleaning-submit');await settled();assert.equal(postsSince(checkpoint).length,0);assert.equal(attempt.status,'in_progress');assert.equal(roomCandleCount,2);assert.equal(await page.evaluate(()=>__cleaningQA.get().offline),0);await context.setOffline(false);await settled();await click('cleaning-submit');await settled();assert.equal(attempt.status,'submitted');assert.equal(submissions[0].candleCount,2);passed.push('오프라인에서 완료·제출 0회 · 재고 보존 · 재연결 후 제출');
+  await readyToSubmit();roomCandleCount=3;checkpoint=requests.length;await click('cleaning-submit');await settled();assert.equal(attempt.status,'submitted');assert.equal(roomCandleCount,3);assert.equal(submissions[0].candleCount,3);assert(!postsSince(checkpoint).some(row=>row.path.endsWith('/candles')));
+  await readyToSubmit();forceNext={path:'/v1/rooms/candles',method:'GET',status:409,code:'STALE_VERSION'};checkpoint=requests.length;await click('cleaning-submit');await settled();assert.equal(postsSince(checkpoint).length,0);assert.equal(attempt.status,'in_progress');passed.push('재고 조회 실패 시 완료·제출 차단');
   for(const [status,code] of [[409,'ATTEMPT_VERSION_CONFLICT'],[403,'ATTEMPT_ACCESS_REQUIRED']]){
     await readyToSubmit();forceNext={path:completePath,method:'POST',status,code};checkpoint=requests.length;await click('cleaning-submit');await settled();assert.equal(attempt.status,'in_progress');assert.equal(postsSince(checkpoint).filter(item=>item.path===submitPath).length,0);
   }
@@ -731,7 +797,7 @@ try{
     assert.equal(attempt.status,'submitted');assert.equal(submissions.length,1);
   }
   passed.push('완료/제출 응답 유실 동일 키 복구 · 이미 완료된 단계 재실행 없이 제출 재개');
-  await readyToSubmit();forceNext={path:submitPath,method:'POST',status:409,code:'STALE_VERSION'};await page.locator('details:has([id^=cleaning-candles]) summary').click();await page.locator(`#cleaning-candles-${ids.attempt}`).fill('2');await click('cleaning-submit');await settled();assert.equal(attempt.status,'field_completed');assert.equal(await page.locator(`#cleaning-candles-${ids.attempt}`).inputValue(),'2');checkpoint=requests.length;await click('cleaning-submit');await settled();assert.equal(attempt.status,'submitted');assert.equal(postsSince(checkpoint).filter(item=>item.path===completePath).length,0);passed.push('완료 성공 후 제출 실패 · 촛불 보존 · 제출만 재시도');
+  await readyToSubmit();forceNext={path:submitPath,method:'POST',status:409,code:'STALE_VERSION'};roomCandleCount=2;await click('cleaning-submit');await settled();assert.equal(attempt.status,'field_completed');assert.equal(roomCandleCount,2);checkpoint=requests.length;await click('cleaning-submit');await settled();assert.equal(attempt.status,'submitted');assert.equal(postsSince(checkpoint).filter(item=>item.path===completePath).length,0);passed.push('완료 성공 후 제출 실패 · 촛불 보존 · 제출만 재시도');
   for(const status of ['field_completed','upload_pending','rejected']){await readyToSubmit(status);checkpoint=requests.length;await click('cleaning-submit');await settled();assert.equal(attempt.status,'submitted');assert.equal(postsSince(checkpoint).filter(item=>item.path===completePath).length,0);}
   passed.push('기존 현장 완료·업로드 대기·반려 작업은 완료 재호출 없이 제출');
   await readyToSubmit();
@@ -743,11 +809,11 @@ try{
   assert.deepEqual(pageErrors,[]);assert.deepEqual(consoleProblems,[]);
   checkpoint=requests.length;
   await page.getByRole('button',{name:'제출 수정',exact:true}).click();
-  await page.locator('#cleaning-candles-'+ids.attempt).fill('5');
+  roomCandleCount=5;assert.equal(await page.locator('[id^=cleaning-candles]').count(),0);
   assert.equal(await page.locator('[data-cleaning-upload]').first().isEnabled(),true);
-  await page.getByRole('button',{name:'수정 제출',exact:true}).click();
+  await page.getByRole('button',{name:'수정 저장',exact:true}).click();
   await settled();
-  assert.equal(submissions[0].version,2);assert.equal(submissions[0].candleCount,5);
+  assert.equal(submissions[0].version,2);assert.equal(submissions[0].candleCount,0);assert.equal(roomCandleCount,5);
   assert.deepEqual(postsSince(checkpoint).map(item=>item.path),[submitPath]);
   for(const change of [{submittedBy:ids.maid2},{bombReportId:ids.target},{submittedAt:'2020-01-01T23:59:59+09:00'}]){
     submissions=[{...submissionFixture(),...change}];
