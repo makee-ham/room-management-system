@@ -1153,6 +1153,13 @@
     .room-recovery-tools { display:grid; align-items:center; justify-items:end; }
     .room-recovery-tools .concept-filter-row { width:100%; }
     .room-recovery-tools [data-action="recovery-list"] { min-height:44px; padding:6px 8px; font-size:13px; font-weight:500; }
+    .ready-transition{display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;padding:15px 10px;border-radius:10px;background:#f1f6fa;font-size:16px}
+    .ready-transition b:last-child{color:#00674d}
+    .ready-warning{padding:12px 14px;background:#fff7e7;border:1px solid #e6cc8e;border-radius:10px;color:#704400;line-height:1.55;word-break:keep-all}
+    .ready-warning p{margin:4px 0 0;color:inherit}
+    .room-ready-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+    .room-ready-row .btn{min-height:44px;color:#9d2735;border-color:#d4a7ac}
+
     .room-recovery-tools [data-action="recovery-list"]:is(:hover,:focus-visible) { text-decoration:underline; }
     @media (min-width:960px) {
       .room-view-controls.room-recovery-tools { grid-template-columns:minmax(0,1fr) auto; column-gap:8px; }
@@ -12790,7 +12797,7 @@ function renderWeekTools(start,closed){
             replaceModal({title:`${esc(liveRoomLabel(reservation.roomId))} 예약 상세`,subtitle:reservation.status==='checked_out'?'종료된 예약 · 퇴실 완료':'종료된 예약은 수정할 수 없습니다.',large:true,closeLabel:'닫기',body:`<section class="card card-pad"><div class="info-grid">${row('상태',liveReservationStatusLabel(reservation.status))}${row('체크인',liveKstDateTimeLabel(reservation.checkInAt))}${row('체크아웃',reservation.checkOutAt?liveKstDateTimeLabel(reservation.checkOutAt):'종료일 미정')}${row('숙박 인원',String(reservation.guestCount)+'명')}${row('고객 이름',guestName||'미입력')}${typeof liveDayUseLabel==='function'&&liveDayUseLabel(reservation)?row('이용 구분',liveDayUseLabel(reservation)):''}</div>${typeof liveStayRecordMarkup==='function'?liveStayRecordMarkup(reservation,liveRoomById(reservation.roomId)):''}</section>${extensionControls(reservation)}`});return;
           }
           await ensureLiveRoomGuestPolicy(liveRoomById(reservation.roomId));if(!current())return;
-          const active=reservation.status==='active',canCancel=liveReservationCanCancel(reservation),actionPanel=active?`${canCancel?'':'<p>실제 입실 또는 퇴실 기록이 있는 예약은 취소할 수 없습니다.</p>'}<details class="booking-other"><summary>다른 작업</summary><div class="live-operation-grid" style="margin-top:12px"><button class="btn btn-outline" type="button" data-action="open-live-reservation-room-move" data-id="${esc(reservation.id)}" data-version="${Number(reservation.version)}">객실 이동</button><button class="btn btn-outline" type="button" data-action="live-reservation-checkout-review" data-id="${esc(reservation.id)}" data-version="${Number(reservation.version)}">수동 체크아웃</button></div></details>`:'';
+          const active=reservation.status==='active',canCancel=liveReservationCanCancel(reservation),actionPanel=active?`${canCancel?'':'<p>예약 취소는 현재 서버에 입실·퇴실 기록이 없는 경우에만 가능해요. 자동 입실도 입실 기록에 포함돼요.</p>'}<details class="booking-other"><summary>다른 작업</summary><div class="live-operation-grid" style="margin-top:12px"><button class="btn btn-outline" type="button" data-action="open-live-reservation-room-move" data-id="${esc(reservation.id)}" data-version="${Number(reservation.version)}">객실 이동</button><button class="btn btn-outline" type="button" data-action="live-reservation-checkout-review" data-id="${esc(reservation.id)}" data-version="${Number(reservation.version)}">수동 체크아웃</button></div></details>`:'';
           if(!current())return;replaceModal({title:`${esc(liveRoomLabel(reservation.roomId))} ${active?'· 예약 수정':'· 예약 상세'}`,subtitle:'',large:true,closeLabel:'닫기',body:`${liveReservationForm({reservation,preview})}${actionPanel}`,secondaryLabel:canCancel?'예약 취소':'',secondaryAction:canCancel?'live-reservation-cancel-review':'',secondaryVariant:'danger',secondaryExtra:canCancel?`data-id="${esc(reservation.id)}" data-version="${Number(reservation.version)}"`:'',auxiliaryLabel:active?'다음 예약 등록':'',auxiliaryAction:active?'open-live-reservation-create':'',auxiliaryVariant:'outline',auxiliaryExtra:active?`data-room="${esc(reservation.roomId)}"`:'',confirmLabel:active?'예약 변경 저장':'',confirmAction:active?'submit-live-reservation-update':''});
           const form=document.getElementById('live-reservation-form');if(form)LIVE_RESERVATION_EDIT_CONTEXTS.set(form,{generation,reservation:Object.freeze({...safeReservation})});
           const confirm=document.querySelector('[data-action="submit-live-reservation-update"]');confirm?.setAttribute('data-id',reservation.id);confirm?.setAttribute('data-version',String(reservation.version));
@@ -13812,7 +13819,7 @@ function renderWeekTools(start,closed){
           if(!batchRow)html+=button('검수 목록 보기','recovery-inspections','outline');
         }
         if(!p.canApply||p.blockingReasons.length){
-          html+='<h3>초기화할 수 없는 이유</h3><ul>'+p.blockingReasons.map(reason=>'<li>'+esc(READY_RECOVERY_BLOCKS[reason]||'다른 업무 상태를 확인해 주세요.')+'</li>').join('')+'</ul>';
+          html+='<h3>입실 가능으로 변경할 수 없는 이유</h3><ul>'+p.blockingReasons.map(reason=>'<li>'+esc(READY_RECOVERY_BLOCKS[reason]||'다른 업무 상태를 확인해 주세요.')+'</li>').join('')+'</ul>';
           if(!batchRow&&p.blockingReasons.some(x=>['OCCUPIED','RESERVATION_CURRENT','CHECKOUT_NOT_COMPLETED'].includes(x)))html+=button('예약·퇴실 확인','recovery-reservations','outline');
           if(!batchRow&&p.blockingReasons.some(x=>['ASSIGNMENT_CHANGE_PENDING','UNSUPPORTED_CLEANING_CHAIN','PHOTO_UPLOAD_IN_PROGRESS'].includes(x)))html+=button('청소 관리 보기','recovery-cleaning','outline');
           return html;
@@ -13978,21 +13985,29 @@ function renderWeekTools(start,closed){
       }
       function recoveryOptions(editor){
         const {roomNumber,roomId,preview,list,error,busy}=editor;
-        const title=roomId?`${esc(roomNumber)}호 객실 상태 초기화`:editor.stage==='review'?'선택한 객실 상태 초기화':editor.stage==='results'?'객실 상태 초기화 결과':'객실 상태 초기화';
+        const title=roomId?`${esc(roomNumber)}호 · 현재 상태 강제 변경`:editor.stage==='review'?'선택한 객실 상태 초기화':editor.stage==='results'?'객실 상태 초기화 결과':'객실 상태 초기화';
         let content='',confirm={};
         if(editor.message)content+=`<p role="status">${esc(editor.message)}</p>`;
         if(error)content+=`<p class="notice notice-danger" role="alert">${esc(apiErrorCopy(error,'객실 상태를 불러오지 못했습니다.'))}${error.requestId?' · 문의 번호 '+esc(error.requestId):''}</p>`;
         if(!roomId&&editor.stage&&editor.stage!=='select'){const batch=recoveryBatchMarkup(editor);content+=batch.content;confirm=batch.confirm||{};}
         else if(busy)content+='<p role="status" aria-busy="true">처리 중…</p>';
-        else if(editor.retry){
+        else if(editor.savedVersion){
+          content+='<p role="alert">변경은 서버에 저장됐지만 최신 객실 상태를 확인하지 못했어요. 다시 조회해 주세요.</p>';
+          confirm={confirmLabel:'객실 다시 조회',confirmAction:'recovery-refresh'};
+        }else if(editor.retry){
           content+='<p>확정 요청의 결과를 확인하지 못했습니다. 같은 요청으로 결과를 확인해 주세요.</p>';
           confirm={confirmLabel:'처리 결과 확인',confirmAction:'recovery-apply'};
         }else if(roomId&&preview){
-          if(preview.canApply&&!preview.blockingReasons.length)content+='<p>이 객실을 입실 가능 상태로 바꿉니다. 아래에서 함께 변경될 항목을 확인하세요.</p>';
+          if(preview.canApply&&!preview.blockingReasons.length){
+            const room=liveRoomById(roomId),from=room?.stateVersion===preview.roomStateVersion?catalogStatus(room).label:'현재 상태';
+            content+='<div class="ready-transition"><b>'+esc(from)+'</b><span aria-hidden="true">→</span><b>입실 가능</b></div>'+
+              '<div role="note" class="ready-warning"><strong>운영 서버에 바로 반영돼요.</strong><p>객실을 확인하고 청소가 필요 없을 때만 변경해 주세요.</p></div>'+
+              '<p>예약과 퇴실 기록은 유지돼요. 청소 완료 기록이나 새 청소비는 생기지 않아요.</p>';
+          }
           content+=recoveryImpactMarkup(preview);
           if(preview.canApply&&!preview.blockingReasons.length){
             const needsAcknowledgement=preview.requiresEarningAcknowledgement||preview.effects.candleCount>0;
-            confirm={confirmLabel:'입실 가능으로 초기화',confirmAction:'recovery-apply',confirmVariant:'danger',confirmExtra:needsAcknowledgement?'disabled':''};
+            confirm={confirmLabel:'입실 가능으로 변경',confirmAction:'recovery-apply',confirmVariant:'danger',confirmExtra:needsAcknowledgement?'disabled':''};
           }else confirm={confirmLabel:'다시 조회',confirmAction:'recovery-refresh'};
         }else if(list&&!roomId){
           content+=renderRecoveryRoomSelector(editor);
@@ -14041,6 +14056,7 @@ function renderWeekTools(start,closed){
         if(editor&&recoveryCurrent(editor)&&editor.preview&&save)save.disabled=!recoveryAcknowledgements(editor.preview);
       });
       async function refreshAfterReadyRecovery(roomId,changedRooms=[]){
+        invalidateLiveRoomReads();
         const lastPeriod=state.remote.reservations.bookabilityPreview;
         liveReservationBookabilityRequestSequence++;
         clearLiveReservationBookabilityCache();
@@ -14056,6 +14072,7 @@ function renderWeekTools(start,closed){
       async function applyReadyRecovery(editor){
         if(!recoveryCurrent(editor)||!editor.roomId||editor.busy||recoveryWriteActive())return;
         const p=editor.preview;
+        let savedVersion;
         const path='/v1/rooms/'+encodeURIComponent(editor.roomId)+'/ready-correction';
         let body=editor.retry;
         if(!body){
@@ -14069,7 +14086,8 @@ function renderWeekTools(start,closed){
         }
         recoveryWriteOwner=editor;editor.busy=true;editor.error=null;editor.message='';replaceModal(recoveryOptions(editor));
         try{
-          await mutationApiRequest(path,{body,keepModalOnUncertain:true,canSend:()=>recoveryCurrent(editor),validateResult:data=>validateRecoveryResult(data,editor.roomId,body.expectedRoomVersion)});
+          const {data}=await mutationApiRequest(path,{body,keepModalOnUncertain:true,canSend:()=>recoveryCurrent(editor),validateResult:data=>validateRecoveryResult(data,editor.roomId,body.expectedRoomVersion)});
+          savedVersion=data.correction.roomStateVersion;
         }catch(error){
           if(!recoveryCurrent(editor))return;
           editor.busy=false;editor.error=error;editor.preview=null;
@@ -14077,11 +14095,26 @@ function renderWeekTools(start,closed){
           replaceModal(recoveryOptions(editor));return;
         }finally{if(recoveryWriteOwner===editor)recoveryWriteOwner=null;}
         if(!recoveryActorCurrent(editor))return;
+        await finishRoomCorrection(editor,savedVersion);
+      }
+      async function finishRoomCorrection(editor,savedVersion){
+        editor.retry=null;
         await refreshAfterReadyRecovery(editor.roomId);
-        if(!recoveryCurrent(editor)){if(recoveryActorCurrent(editor))refreshVisibleRecoveryRooms();return;}
-        Object.assign(editor,{roomId:null,roomNumber:null,busy:false,retry:null,message:'객실 상태를 초기화했습니다.'});
+        if(!recoveryActorCurrent(editor))return;
+        if(!recoveryCurrent(editor)){refreshVisibleRecoveryRooms();return;}
+        const room=liveRoomById(editor.roomId),projection=state.remote.roomProjection;
+        const viewDate=currentView()==='quickReservation'?liveKstIsoDate():liveOperationalDate();
+        const current=state.remote.rooms.status==='ready'&&room?.stateVersion>=savedVersion&&
+          projection?.status==='ready'&&!projection.partial&&projection.date===viewDate&&
+          (viewDate!==liveKstIsoDate()||projection.items.some(r=>r.id===editor.roomId&&r.stateVersion===room.stateVersion));
+        if(!current){
+          editor.busy=false;editor.preview=null;editor.savedVersion=savedVersion;
+          replaceModal(recoveryOptions(editor));return;
+        }
+        const label=catalogStatus(catalogCurrentRoom(room)).label;
+        closeModal();
         if(!renderLiveSurface())render();
-        await readReadyRecovery(editor);
+        toast(editor.roomNumber+'호 변경을 서버에 저장했어요. 현재 상태는 ‘'+label+'’입니다.');
       }
 
       // Drafts and pending commands stay in memory and never enter modal history.
@@ -14105,7 +14138,7 @@ function renderWeekTools(start,closed){
         const room=catalogCurrentRoom(editor.room),record=editor.record,locked=editor.loading||editor.busy||!!editor.error||!!editor.pending||!!uncertainLiveMutation,disabled=locked?'disabled':'',reservation=livePrimaryReservation(room),pending=editor.pending;
         const review=pending?`<div id="room-operations-review" class="room-operations-review" tabindex="-1" aria-labelledby="room-operations-review-title"><h3 id="room-operations-review-title">${esc(pending.label)} 확인</h3><p>${esc(pending.description)}</p>${editor.commandError?`<p role="alert">${esc(editor.commandError)}</p>`:''}<div class="job-actions">${!uncertainLiveMutation?button('돌아가기','room-operations-cancel','outline',editor.busy?'disabled':''):''}${button(editor.busy?'저장 중…':uncertainLiveMutation?'처리 결과 확인':'확인 후 저장','room-operations-save',pending.kind==='block'?'danger':'primary',editor.busy?'disabled':'')}</div></div>`:'';
         const body=`<div class="room-operations-editor" aria-busy="${editor.loading||editor.busy}">${editor.loading?'<p role="status">객실 상태를 불러오는 중입니다.</p>':editor.error?`<div role="alert">${esc(apiErrorCopy(editor.error,'객실 상태를 불러오지 못했습니다.'))}${button('다시 불러오기','room-operations-retry','outline')}</div>`:''}${editor.viewDate!==liveKstIsoDate()?`<p class="notice notice-info">목록 조회일은 ${esc(editor.viewDate)}입니다. 여기서는 현재 운영 상태를 확인하며, 변경 사항은 지금부터 적용됩니다.</p>`:''}${editor.message?`<p role="status">${esc(editor.message)}</p>`:''}${review}<div class="room-operations-grid" ${editor.issuesOnly?'style="grid-template-columns:minmax(0,1fr)"':''}>
-          ${editor.issuesOnly?'':`<section class="room-operations-section"><h3>현재 상태</h3><p><strong>${esc(liveRoomPrimary(room).label)}</strong></p>${roomAxisBadges(liveRoomAxes(room),liveRoomPrimary(room))}${roomCandleSwitch(room,locked)}<div class="job-actions">${roomWorkButton(room)}${button('입실 가능으로 변경','recovery-room','outline',`data-id="${esc(room.id)}" ${disabled}`)}</div></section>
+          ${editor.issuesOnly?'':`<section class="room-operations-section"><div class="room-ready-row"><h3>현재 상태</h3><strong>${esc(catalogStatus(room).label)}</strong>${button('입실 가능으로 변경','recovery-room','outline',`data-id="${esc(room.id)}" ${disabled}`)}</div>${roomAxisBadges(liveRoomAxes(room),liveRoomPrimary(room))}${roomCandleSwitch(room,locked)}<div class="job-actions">${roomWorkButton(room)}${button('예약 현황','open-live-room-reservation-status','outline',`data-id="${esc(room.id)}" ${disabled}`)}</div></section>
           <fieldset class="room-operations-section" ${disabled}><legend>운영 중지</legend>${record?.blocks?.length?`<div class="rail-list">${record.blocks.map(item=>`<div class="rail-row"><div><strong>${item.status==='scheduled'?'운영 중지 예정':'운영 중지'}</strong><span>${esc(liveKstDateTimeLabel(item.startsAt))}</span></div>${button('중지 해제','room-operations-review','outline',`data-kind="release" data-id="${esc(item.id)}"`)}</div>`).join('')}</div>`:!editor.loading&&!editor.error?'<p class="meta">등록된 운영 중지가 없습니다.</p>':''}<div class="job-actions">${button('운영 중지 등록','room-operations-review','danger',`data-kind="block" ${record?.blocks?.some(item=>item.status==='active')?'disabled':''}`)}${reservation?button('예약을 다른 객실로 옮기기','open-live-reservation-room-move','outline',`data-id="${esc(reservation.id)}"`):''}</div></fieldset>`}
           <fieldset class="room-operations-section room-operations-issues" ${disabled}><legend>객실 특이사항</legend>${liveRoomActionableIssues(editor)}<div class="form-grid"><div class="field"><label for="live-room-issue-category">분류</label><select id="live-room-issue-category" class="select-control">${Object.entries(LIVE_ROOM_ISSUE_LABELS).map(([value,label])=>`<option value="${value}" ${editor.category===value?'selected':''}>${label}</option>`).join('')}</select></div><div class="field" style="grid-column:1/-1"><label for="live-room-issue-description">상세</label><textarea id="live-room-issue-description" class="input-control" maxlength="500" rows="3" aria-describedby="live-room-issue-description-help">${esc(editor.description)}</textarea><small id="live-room-issue-description-help">전화번호·이메일·고객 개인정보를 입력하지 마세요.</small></div></div><div class="job-actions">${button('특이사항 등록','room-operations-review','primary','data-kind="issue"')}</div>${renderLiveRegisteredReports(room,record)}</fieldset>
         </div></div>`;
@@ -17937,7 +17970,9 @@ function renderWeekTools(start,closed){
           else if(a==='recovery-select'){
             const item=editor.list?.candidates.find(c=>c.roomId===id);if(!item)return;
             Object.assign(editor,{roomId:id,roomNumber:item.roomNumber,message:''});void readReadyRecovery(editor);
-          }else if(a==='recovery-refresh'){editor.message='';void readReadyRecovery(editor);}
+          }else if(a==='recovery-refresh'){if(editor.savedVersion){
+              if(!editor.busy){editor.busy=true;replaceModal(recoveryOptions(editor));void finishRoomCorrection(editor,editor.savedVersion);}
+            }else{editor.message='';void readReadyRecovery(editor);}}
           else if(a==='recovery-apply')void applyReadyRecovery(editor);
           else if(a==='recovery-inspections'||a==='recovery-cleaning')navigateLiveCleaning(a==='recovery-inspections'?'inspection':'assignment-today');
           else if(a==='recovery-reservations'&&editor.roomId)void openLiveRoomReservationStatus(editor.roomId,modalTrigger);
