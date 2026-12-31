@@ -40,6 +40,47 @@ function harness({record={},cached=null,previewFailure=null,detailFailure=null,p
 }
 const passed=[];
 {
+  const record={...initial,status:'checked_out',actualCheckoutAt:initial.checkOutAt};
+  for(const mode of ['ok','conflict','malformed','assignment-failure','switched']){
+    const h=harness({record}),c=h.context;
+    const date='2099-01-02',button={dataset:{id:reservationId,version:'7'},isConnected:true};
+    await h.open();
+    h.elements.set('extend-stay-time',{value:date+'T01:00'});
+    h.elements.set('extend-stay-confirm',{checked:true});
+    const errorBox={};h.elements.set('extend-stay-error',errorBox);
+    const home=c.state.remote.homeAssignments={};
+    let writes=0;
+    Object.assign(c,{
+      uncertainLiveMutation:null,invalidateLiveCleaningReadModels(){},
+      cleaningState:()=>({serviceDate:'2099-01-01'}),liveOperationalDate:()=> '2099-01-01',addIsoDays:()=>date,
+      liveKstDateFromTimestamp:v=>v.slice(0,10),liveRoomReadScope:()=>1,currentRoomScope:()=>true,
+      readAssignmentList:async day=>{
+        assert.equal(day,date);
+        if(mode==='assignment-failure')throw error(503,'UNAVAILABLE');
+        if(mode==='switched')c.LIVE_RUNTIME.authGeneration++;
+        return {data:{assignments:[{isCurrent:false},{isCurrent:true,instructionMemo:'합성 메모',maidProfileId:'demo'}]}};
+      },
+      mutationApiRequest:async(path,o)=>{
+        writes++;assert.equal(path,'/v1/reservations/'+reservationId);assert.equal(o.method,'PATCH');assert(o.canSend());
+        assert.deepEqual(plain(o.body),{roomId:rootId,checkInAt:initial.checkInAt,guestCount:2,reservationType:'standard',checkOutAt:date+'T01:00:00+09:00',expectedVersion:7,reasonCode:'ADMIN_RESERVATION_UPDATED'});
+        if(mode==='conflict')throw error(409,'RESERVATION_EXTENSION_REPLAN_REQUIRED');
+        o.validateResult({reservation:{...initial,version:8,checkOutAt:o.body.checkOutAt,...(mode==='malformed'?{actualCheckoutAt:initial.checkOutAt}:{})}});
+      }
+    });
+    vm.runInContext(['extendStay','refreshExtendedStay'].map(declaration).join('\n'),c);
+    await Promise.all([c.extendStay(button),c.extendStay(button)]);
+    assert.equal(writes,1);assert.equal(h.events.filter(e=>e[0]==='GET').length,2);
+    if(mode==='malformed'){assert.equal(errorBox.textContent,'INVALID_RESPONSE');assert(!h.events.some(e=>e[0]==='closed'));continue;}
+    if(mode==='conflict')assert.equal(errorBox.textContent,'RESERVATION_EXTENSION_REPLAN_REQUIRED');
+    assert.equal(h.events.filter(e=>e[0]==='revalidate').length,1);
+    if(mode==='switched')assert.deepEqual(home,{});
+    else if(mode==='assignment-failure'){assert.equal(home.status,'error');assert(h.events.some(e=>e[0]==='toast'&&e[2]==='error'));}
+    else{assert.equal(home.date,date);assert.equal(home.items.length,1);assert.equal(home.items[0].instructionMemo,'합성 메모');}
+  }
+  passed.push('자동 퇴실 숙박 연장: 최신 예약 확인, 중복 방지, 잘못된 응답 거부, 충돌·익일 배정 갱신, 조회 실패와 계정 변경');
+}
+
+{
   const h=harness();await h.open();assert.equal(h.events.filter(e=>e[0]==='GET').length,1);assert.equal(h.events.filter(e=>e[0]==='preview').length,0);assert(h.events.find(e=>e[0]==='render')[1].title.includes('예약 수정'));assert.equal(h.elements.get('confirm').disabled,false);assert.equal(h.context.liveReservationEditContext().guestName,undefined);
   h.elements.get('live-reservation-checkin').value='2026-12-10T07:42';h.elements.get('live-reservation-room').value=movedId;h.elements.get('live-reservation-long-stay').checked=true;h.elements.get('live-reservation-guests').value='3';h.elements.get('live-reservation-checkout').value='2026-12-10T12:00';h.context.scheduleLiveReservationRoomSelection();await h.context.refreshLiveReservationRoomSelection();assert.equal(h.events.filter(e=>e[0]==='timer'||e[0]==='preview').length,0);assert.equal(h.context.liveReservationPreviewInput(),null);
   await h.context.submitLiveReservationUpdate(reservationId,7);const patch=h.events.find(e=>e[0]==='PATCH')[2];assert.equal(patch.checkInAt,initial.checkInAt);assert.equal(patch.roomId,rootId);assert.equal(patch.reservationType,'standard');assert.equal(patch.checkOutAt,'2026-12-10T12:00:00+09:00');assert.equal(patch.guestCount,3);assert.equal(patch.expectedVersion,7);assert.equal(Object.hasOwn(patch,'expectedRoomVersion'),false);assert.equal(h.events.filter(e=>e[0]==='PATCH').length,1);assert(h.events.some(e=>e[0]==='closed'));passed.push('637 입실 후 상세·입력·PATCH: 원래 체크인/현재 객실/유형/CAS 유지, preview 0회');
