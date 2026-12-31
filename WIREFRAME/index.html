@@ -7176,7 +7176,7 @@
         const slice=state.remote.rooms,stateMarkup=renderLiveRemoteState(slice,{label:'객실 현황',retryAction:'refresh-live-rooms'});if(stateMarkup)return `<div class="room-concept-layout"><div class="room-recovery-tools">${recoveryListButton}</div>${stateMarkup}</div>`;
         const projection=state.remote.roomProjection,projectionReady=projection?.date===liveOperationalDate()&&projection.status==='ready';
         if(liveOperationalDate()!==liveKstIsoDate()&&!projectionReady)return `<div class="room-concept-layout">${liveDateContextMarkup()}</div>`;
-        if(slice.arrivalsOnly===undefined)slice.arrivalsOnly=(!slice.query&&(!slice.typeFilter||slice.typeFilter==='all')&&(!slice.filter||slice.filter==='all')&&new URLSearchParams(location.search).get('scope')!=='all');
+        if(slice.arrivalsOnly===undefined)slice.arrivalsOnly=false;
         const items=liveRoomsForDate(),typeFilter=slice.typeFilter||'all';
         const typeTabs=LIVE_ROOM_TYPE_ORDER.map(id=>({id,name:LIVE_ROOM_TYPE_LABELS[id],count:items.filter(room=>room.roomTypeCode===id).length}));
         const bookings=state.remote.reservations,arrivals=arrivalRecords(items,bookings.items||[],liveOperationalDate()),arrivalTitle=liveOperationalDate()===liveKstIsoDate()?'오늘 입실':'선택일 입실';
