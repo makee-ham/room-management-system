@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const html=readFileSync(new URL('../WIREFRAME/index.html',import.meta.url),'utf8');
 function extract(name){
-  const start=html.indexOf('      function '+name+'(');
+  const start=Math.max(html.indexOf('      function '+name+'('),html.indexOf('      async function '+name+'('));
   assert(start>0,name);
   const code=html.slice(start);
   return code.slice(0,code.search(/\n      (?:async function |function |const |let |class |document\.|\/\/)/));
@@ -63,3 +63,50 @@ assert.equal(ctx.roomTimingSamples.length,0);
 ctx.collectRoomTiming('rooms_auth;dur=0, rooms_rpc;dur=2.5, api_total;dur=3, private;dur=8');
 assert.deepEqual({...ctx.roomTimingSamples[0]},{rooms_auth:0,rooms_rpc:2.5,api_total:3});
 console.log('PASS completion, KST midnight, ownership, search ranges, 0 amount/points, stale receipts, extension and timing allowlist');
+
+// The administrator's archive filters must not affect the selected maid's latest seven days.
+const archive={items:[],date:today,filters:{...range}},remote=ctx.state.remote;
+Object.assign(remote,{cleaningHistory:archive,accounts:{items:[{role:'maid',id:'A'},{role:'maid',id:'B'}]},payroll:{}});
+const requests=[];
+Object.assign(ctx,{LIVE_RUNTIME:{authGeneration:1},render(){},requestAnimationFrame(){},loadLivePayroll(){},
+  addIsoDays:()=> '2026-12-25',
+  apiRequest:async path=>{
+    const q=new URL(path,'https://example.invalid').searchParams;
+    requests.push(q);
+    const page=Number(q.get('cursor')||0);
+    return {data:{fromDate:range.fromDate,toDate:today,items:Array.from({length:100},()=>({performerProfileId:'B'})),nextCursor:page<20?String(page+1):null}};
+  }
+});
+vm.runInNewContext(['activeCleaningHistory','loadLiveCleaningHistory','openLiveMaidDetail','livePostRoomId'].map(extract).join('\n'),ctx);
+assert(await ctx.loadLiveCleaningHistory());
+assert.equal(archive.items.length,2100);
+assert.equal(requests.length,21);
+for(const [i,q] of requests.entries()){
+  assert.equal(q.get('cursor'),i?String(i):null);
+  for(const [key,value] of Object.entries(range))assert.equal(q.get(key),value);
+}
+let release;
+ctx.apiRequest=path=>{
+  const q=new URL(path,'https://example.invalid').searchParams;
+  requests.push(q);
+  if(q.get('maidProfileId')==='B')return new Promise(resolve=>{release=resolve;});
+  return {data:{items:[{performerProfileId:'A',submissionId:'S',roomId:'R'},{performerProfileId:'B'}],nextCursor:null}};
+};
+const previous=ctx.openLiveMaidDetail('B');
+await ctx.openLiveMaidDetail('A');
+release({data:{items:[{performerProfileId:'B'}],nextCursor:null}});
+await previous;
+assert.equal(ctx.activeCleaningHistory().items.length,1);
+assert.equal(ctx.livePostRoomId('S'),'R');
+assert(await ctx.loadLiveCleaningHistory({quiet:true}));
+assert.deepEqual(Object.fromEntries(requests.at(-1)),{date:today,maidProfileId:'A',limit:'100'});
+ctx.state.detail=null;
+assert.equal(ctx.activeCleaningHistory(),archive);
+assert.equal(archive.items.length,2100);
+assert.deepEqual(archive.filters,range);
+let calls=0;
+ctx.apiRequest=async()=>{calls++;return {data:{items:[],nextCursor:'stuck'}};};
+assert.equal(await ctx.loadLiveCleaningHistory(),false);
+assert.equal(calls,2);
+assert.equal(archive.status,'error');
+console.log('PASS 31-day pagination, repeated cursor, isolated maid history, stale profile response and refresh');

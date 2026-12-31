@@ -84,9 +84,14 @@ const status=page.locator('room-readiness'),field=action('live-field-readiness-r
 async function setup(nextRoom=baseRoom,nextResolution=baseResolution,records=[],selectedDay=day){
   room=nextRoom;resolution=nextResolution;items=records;
   await page.evaluate(input=>qa.setup(input),{room,items,selectedDay});
+  await expand();
+}
+async function expand(){
+  const summary=page.locator('.room-detail-page .detail-extra:not([open]) > summary');
+  if(await summary.count())await summary.first().click();
 }
 async function readComplete(){await page.waitForFunction(()=>{const el=document.querySelector('room-readiness');return el&&!el.querySelector('[role=status]');});}
-async function settled(){await page.waitForFunction(()=>!qa.busy()&&!document.querySelector('[role=dialog]'));await readComplete();}
+async function settled(){await page.waitForFunction(()=>!qa.busy()&&!document.querySelector('#modal-root [role=dialog]'));await readComplete();}
 async function widths(capture=''){
   for(const width of [360,390,768,1440]){
     await page.setViewportSize({width,height:860});
@@ -99,19 +104,19 @@ try{
   const observedRoom={...baseRoom,roomNumber:'142',stateVersion:10,readinessReasonCodes:confirmed.readinessReasonCodes};
   await setup(observedRoom,confirmed);await readComplete();
   assert.match(await status.innerText(),/현장 준비 확인 완료/);
-  assert.equal((await page.locator('.room-stay-overview').innerText()).match(/PIN 미설정/g)?.length,1);
+  assert.equal((await page.locator('.room-detail-page').innerText()).match(/PIN 미설정/g)?.length,1);
   assert.equal(await status.locator('button').count(),0);
   await widths('readiness-confirmed-pin');await page.setViewportSize({width:390,height:860});
   const initialReads=reads.filter(path=>path===resolutionPath).length;
   let resume;pauseResolution=new Promise(resolve=>{resume=resolve;});
-  await setup();await status.getByRole('status').waitFor();await page.evaluate(()=>qa.rerender());assert.equal(await field.count(),0);
+  await setup();await status.getByRole('status').waitFor();await page.evaluate(()=>qa.rerender());assert(await status.isVisible());assert.equal(await field.count(),0);
   resume();pauseResolution=null;await field.waitFor();assert.equal(reads.filter(path=>path===resolutionPath).length,initialReads+1);
   await widths();await field.focus();await page.keyboard.press('Enter');await save.waitFor();await widths();
   await page.keyboard.press('Escape');await page.waitForFunction(()=>document.activeElement.dataset.action==='live-field-readiness-review');
   assert.equal(writes.length,0);await field.click();await save.evaluate(button=>{button.click();button.click();});await settled();
   assert.equal(writes.length,1);assert(reads.includes(rooms)&&reads.includes(reservationPath));assert.equal(reads.filter(path=>path===resolutionPath).length,initialReads+2);
-  assert.match(await status.innerText(),/현장 준비 확인 완료/);assert.match(await page.locator('.room-stay-overview').innerText(),/PIN 미설정/);
-  assert.match(await page.locator('.room-stay-overview h3').first().innerText(),/입실 불가/);assert.equal(await field.count(),0);
+  assert.match(await status.innerText(),/현장 준비 확인 완료/);assert.match(await page.locator('.room-detail-page').innerText(),/PIN 미설정/);
+  assert.match(await page.locator('.room-detail-page').innerText(),/운영 제한/);assert.equal(await field.count(),0);
   await page.setViewportSize({width:390,height:860});
   await setup({...baseRoom,stateVersion:10},{...confirmed,allowedActions:['CONFIRM_FIELD_READINESS']});await readComplete();assert.equal(await field.count(),0);
   for(const [roomPatch,patch] of [
@@ -136,8 +141,9 @@ try{
   await setup();await field.click();await page.evaluate(()=>qa.wrongDay());await save.click();await page.waitForFunction(()=>!qa.busy());assert.equal(writes.length,1);
   mode='conflict';await setup();await field.click();await save.click();await settled();assert.equal(await field.count(),0);
   assert.match(await status.innerText(),/현장 준비 확인 완료/);assert.equal(writes.length,2);assert.notEqual(writes[0].key,writes[1].key);
-  mode='';await setup();await action('live-readiness-cleaning').click();
+  mode='';await setup(baseRoom,baseResolution,[reservation]);await action('live-readiness-cleaning').click();
   assert(await page.locator('#live-cleaning-kind').isDisabled());assert.equal(await page.locator('#live-cleaning-kind').inputValue(),'additional');
+  assert.equal(await page.locator('#live-cleaning-reservation option:checked').innerText(),'예약 없음 · 추가 청소');
   await page.locator('#live-cleaning-from').fill(day+'T18:30');await action('submit-live-cleaning-request').click();await save.click();await settled();
   assert.equal(writes.length,3);assert.match(await status.innerText(),/진행할 청소 1건/);assert.equal(await field.count(),0);
   const noActions={...baseResolution,allowedActions:[],readinessReasonCodes:[],fieldReadinessStatus:'NOT_APPLICABLE'};
@@ -155,8 +161,8 @@ try{
   const departed={...reservation,status:'checked_out',checkInAt:'2026-12-09T16:00:00+09:00',actualCheckInAt:'2026-12-09T17:00:00+09:00',checkOutAt:day+'T11:00:00+09:00',actualCheckoutAt:day+'T00:30:00Z'};
   await setup({...baseRoom,roomNumber:'637'},noActions,[departed,{...departed,id:id(10),roomId:id(9),actualCheckoutAt:now}]);
   await readComplete();assert.match(await page.locator('.room-detail-page').innerText(),/최근 실제 퇴실\s+.*09:30/);
-  await page.evaluate(()=>qa.detail());const dialog=page.getByRole('dialog');assert.match(await dialog.innerText(),/실제 퇴실.*09:30/);
-  assert.equal(await dialog.locator('input').count(),0);await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
+  await page.evaluate(()=>qa.detail());const dialog=page.locator('#modal-root [role=dialog]');assert.match(await dialog.innerText(),/실제 퇴실.*09:30/);
+  assert.equal(await dialog.locator('input:not(#extend-stay-time):not(#extend-stay-confirm)').count(),0);await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
   mode='invalid';await setup();await field.click();await save.click();await page.waitForFunction(()=>qa.uncertain()&&!qa.busy());
   assert.equal(writes.length,4);assert.deepEqual(errors,[]);
   console.log('PASS: current admin resolution, duplicate prevention, separate PIN, stale/date/role guards, conflict refresh, additional cleaning, receipt, check-in evidence and checkout, 360/390/768/1440px.');
