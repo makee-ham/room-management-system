@@ -130,7 +130,9 @@ const bookings=[0,1,2,3,4].map(i=>({id:'booking-'+i,version:1,roomId:rooms[i].id
 async function verifyArrivals(){
   const f=await fixture(hook(source),{arrivals:true}),p=f.page;
   p.on('pageerror',e=>console.log('error',e.message));await f.start();
-  await p.locator('[data-room-section="arrivals"][aria-pressed="true"]').waitFor();await wait(650);
+  await p.locator('[data-room-section="all"][aria-pressed="true"]').waitFor();await wait(650);
+  assert.equal(await p.locator('[data-live-room]').count(),121);
+  assert.equal(await p.locator('[data-room-section="arrivals"]').getAttribute('aria-pressed'),'false');
   for(const width of [1440,390,360]){
   await p.setViewportSize({width,height:880});
   await p.locator('[data-room-section="all"]').click();await wait(300);
@@ -141,7 +143,7 @@ async function verifyArrivals(){
   const search=await p.locator('#live-room-search').boundingBox(),download=await p.locator('.room-export-trigger').boundingBox();
   assert(download.x>=search.x+search.width && Math.abs(download.y-search.y)<4);
   assert(download.y>=(await bar.boundingBox()).y+(await bar.boundingBox()).height);
-  if([390,1440].includes(width))await p.screenshot({path:'WIREFRAME/QA/screenshots/v29-rooms-'+width+'.png'});
+  if([390,1440].includes(width))await p.screenshot({path:'WIREFRAME/QA/screenshots/v30-rooms-'+width+'.png'});
   await p.locator('.room-list-identity').first().click();
   const dialog=p.locator('.catalog-dialog');await dialog.waitFor();
   for(const title of ['전체 상세','객실 정보','예약 정보','객실 상태','고정 메모','특이사항'])assert((await dialog.innerText()).includes(title),title);
